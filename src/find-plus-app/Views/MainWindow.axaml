@@ -45,7 +45,7 @@
 		</NativeMenu>
 	</NativeMenu.Menu>
 	<Grid RowDefinitions="30,*">
-		<DockPanel Background="Cyan"
+		<DockPanel 
                  IsHitTestVisible="False"
                 ></DockPanel>
 		<DockPanel Name="TitleBar">

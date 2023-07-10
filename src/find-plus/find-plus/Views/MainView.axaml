@@ -1,0 +1,40 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="clr-namespace:find_plus.ViewModels"
+             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+             x:Class="find_plus.Views.MainView"
+             x:DataType="vm:MainViewModel">
+  <Design.DataContext>
+    <!-- This only sets the DataContext for the previewer in an IDE,
+         to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
+    <vm:MainViewModel />
+  </Design.DataContext>
+	
+	<Grid RowDefinitions="30,*">
+		<DockPanel
+                 IsHitTestVisible="False"
+                ></DockPanel>
+		<DockPanel Name="TitleBar">
+			<StackPanel Orientation="Horizontal"
+						DockPanel.Dock="Left"
+						Spacing="0">
+				<Image Source="/Assets/avalonia-logo.ico"
+					   Height="20"
+					   Width="20"
+					   VerticalAlignment="Center"
+					   Margin="5,0,3,0"
+					   Name="WindowIcon"></Image>
+				<NativeMenuBar DockPanel.Dock="Top"
+							   Width="100"
+							   HorizontalAlignment="Left"
+							   Name="SeamlessMenuBar"></NativeMenuBar>
+
+			</StackPanel>
+		</DockPanel>
+
+		<TextBlock Grid.Row="1" Text="{Binding Greeting}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+
+	</Grid>
+</UserControl>
