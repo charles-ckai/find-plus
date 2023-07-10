@@ -1,0 +1,9 @@
+<Project>
+    <PropertyGroup>
+        <VersionMajor>7</VersionMajor>
+        <VersionMinor>0</VersionMinor>
+        <VersionPatch>88</VersionPatch>
+        <VersionPrefix>$(VersionMajor).$(VersionMinor).$(VersionPatch)</VersionPrefix>
+        <VersionSuffix></VersionSuffix>
+    </PropertyGroup>
+</Project>

@@ -1,0 +1,23 @@
+<Project>
+    <Import Project="version.props" />
+    <PropertyGroup>
+        <NetTargetFramework>net7.0</NetTargetFramework>
+    </PropertyGroup>
+
+	<PropertyGroup Label="Package Versions">
+		<!-- Avalonia packages -->
+		<Avalonia>11.0.0-rc1.1</Avalonia>
+		<!-- Microsoft packages -->
+		<MicrosoftEntityFrameworkCoreDesignVersion>7.0.5</MicrosoftEntityFrameworkCoreDesignVersion>
+		<MicrosoftAspNetCoreSpaServicesExtensionsVersion>7.0.5</MicrosoftAspNetCoreSpaServicesExtensionsVersion>
+		<MicrosoftVisualStudioAzureContainersToolsTargetsVersion>1.17.0</MicrosoftVisualStudioAzureContainersToolsTargetsVersion>
+
+	
+	</PropertyGroup>
+
+    <PropertyGroup>
+        <Product>find+</Product>
+        <Authors>authck</Authors>
+        <Copyright>authck</Copyright>
+    </PropertyGroup>
+</Project>
