@@ -1,0 +1,50 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
+			 xmlns:rxui="clr-namespace:Avalonia.ReactiveUI;assembly=Avalonia.ReactiveUI"
+			 xmlns:app="clr-namespace:find_plus"
+			 xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+			 xmlns:naMl="clr-namespace:find_plus.Models.Navigates;assembly=find_plus"
+
+			 xmlns:naVm="clr-namespace:find_plus.ViewModels.Navigate;assembly=find_plus"
+			 x:DataType="naVm:NavigateViewModel"
+             x:Class="find_plus.Views.NavigateViews.NavigateView">
+	<StackPanel Orientation="Horizontal">
+		<ListBox x:Name="NaviList" ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+			<ListBox.ItemTemplate >
+				<DataTemplate x:DataType="naMl:NavigateIconInfo">
+					<Border  ToolTip.Placement="Right">
+						<ToolTip.Tip>
+							<StackPanel>
+								<TextBlock Classes="h1" Text="{Binding Tip}"></TextBlock>
+							</StackPanel>
+						</ToolTip.Tip>
+						<materialIcons:MaterialIcon Opacity="0.8"  x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}">
+						</materialIcons:MaterialIcon>
+						<Border.Styles>
+							<Style Selector=":pointerover">
+								<Setter x:SetterTargetType="materialIcons:MaterialIcon" Property="Opacity" Value="1"/>
+							</Style>
+						</Border.Styles>
+					</Border>
+				</DataTemplate>
+				
+			</ListBox.ItemTemplate>
+
+			
+		</ListBox>
+			<rxui:RoutedViewHost x:Name="NavigateRouter" Router="{Binding Router}">
+				<rxui:RoutedViewHost.DefaultContent>
+					<TextBlock Text="Default content"
+							   HorizontalAlignment="Center"
+							   VerticalAlignment="Center" />
+				</rxui:RoutedViewHost.DefaultContent>
+				<rxui:RoutedViewHost.ViewLocator>
+					<!-- See AppViewLocator.cs section below -->
+					<app:AppViewLocator />
+				</rxui:RoutedViewHost.ViewLocator>
+			</rxui:RoutedViewHost>
+		</StackPanel>
+</UserControl>

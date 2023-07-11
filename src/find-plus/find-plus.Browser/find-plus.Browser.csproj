@@ -15,6 +15,6 @@
   </ItemGroup>
 
   <ItemGroup>
-	  <ProjectReference Include="..\find-plus\find-plus.csproj" />
+	  <ProjectReference Include="..\find-plus\find_plus.csproj" />
   </ItemGroup>
 </Project>

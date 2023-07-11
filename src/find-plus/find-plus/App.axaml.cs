@@ -4,6 +4,8 @@ using Avalonia.Markup.Xaml;
 using find_plus.ViewModels;
 using find_plus.Views;
 
+using System.Globalization;
+
 namespace find_plus
 {
 	public partial class App : Application
@@ -15,6 +17,8 @@ namespace find_plus
 
 		public override void OnFrameworkInitializationCompleted()
 		{
+			Assets.Localization.Resources.Culture = new CultureInfo("zh-CN");
+			
 			if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
 			{
 				desktop.MainWindow = new MainWindow

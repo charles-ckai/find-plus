@@ -6,6 +6,9 @@
         xmlns:views="clr-namespace:find_plus.Views"
         mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
         x:Class="find_plus.Views.MainWindow"
+		xmlns:localizer="clr-namespace:find_plus.Assets.Localization"
+
+		 WindowStartupLocation="CenterScreen"
         Icon="/Assets/avalonia-logo.ico"
 		ExtendClientAreaToDecorationsHint="True"
 		ExtendClientAreaChromeHints="PreferSystemChrome"
@@ -13,7 +16,7 @@
         Title="find_plus">
 	<NativeMenu.Menu>
 		<NativeMenu>
-			<NativeMenuItem Header="File">
+			<NativeMenuItem Header="{x:Static localizer:Resources.File}">
 				<NativeMenuItem.Menu>
 					<NativeMenu>
 						<NativeMenuItem Header="Open"/>
@@ -38,5 +41,5 @@
 			</NativeMenuItem>
 		</NativeMenu>
 	</NativeMenu.Menu>
-        <views:MainView />
+	<views:MainView />
 </Window>

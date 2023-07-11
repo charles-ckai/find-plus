@@ -3,6 +3,9 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:find_plus.ViewModels"
+			 xmlns:localizer="clr-namespace:find_plus.Assets.Localization"
+			 xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
+			 xmlns:navigateViews="clr-namespace:find_plus.Views.NavigateViews"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="find_plus.Views.MainView"
              x:DataType="vm:MainViewModel">
@@ -34,7 +37,14 @@
 			</StackPanel>
 		</DockPanel>
 
-		<TextBlock Grid.Row="1" Text="{Binding Greeting}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+		<Grid Grid.Row="1" ColumnDefinitions="*, 4, *">
+			<navigateViews:NavigateView Grid.Column="0"></navigateViews:NavigateView>
+			<GridSplitter Grid.Column="1" Background="Black" ResizeDirection="Columns"/>
+			<Rectangle Grid.Column="2" Fill="Red"/>
+		</Grid>
+		<!--<Button Grid.Row="1" Content="{materialIcons:MaterialIconExt Kind=Abacus}" />
 
+		<TextBlock Grid.Row="1" Text="{Binding Greeting}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+		<TextBlock Text="{x:Static localizer:Resources.File}"></TextBlock>-->
 	</Grid>
 </UserControl>

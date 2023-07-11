@@ -15,15 +15,15 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "paddle", "paddle", "{51F9EB
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "PaddleOCRSharpDemo", "src\find-plus.PaddleOCRSharpDemo\PaddleOCRSharpDemo.csproj", "{74A506F6-A9CC-4799-98E9-A9A10255D06F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "find-plus", "src\find-plus\find-plus\find-plus.csproj", "{2F9A42B8-DDDA-4E32-93F7-308AFBEDEFA4}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "find_plus", "src\find-plus\find-plus\find_plus.csproj", "{2F9A42B8-DDDA-4E32-93F7-308AFBEDEFA4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "find-plus.Android", "src\find-plus\find-plus.Android\find-plus.Android.csproj", "{637EDE65-4DD6-49C3-9439-50A5EF37E5E2}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "find-plus.Android", "src\find-plus\find-plus.Android\find-plus.Android.csproj", "{637EDE65-4DD6-49C3-9439-50A5EF37E5E2}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "find-plus.Desktop", "src\find-plus\find-plus.Desktop\find-plus.Desktop.csproj", "{4A8D65CB-E9BD-4D2F-92D1-44C7A7D662D4}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "find-plus.Desktop", "src\find-plus\find-plus.Desktop\find-plus.Desktop.csproj", "{4A8D65CB-E9BD-4D2F-92D1-44C7A7D662D4}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "find-plus.iOS", "src\find-plus\find-plus.iOS\find-plus.iOS.csproj", "{9CD7DC9E-03D7-49D7-9DF9-C3F1F6023F4F}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "find-plus.iOS", "src\find-plus\find-plus.iOS\find-plus.iOS.csproj", "{9CD7DC9E-03D7-49D7-9DF9-C3F1F6023F4F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "find-plus.Browser", "src\find-plus\find-plus.Browser\find-plus.Browser.csproj", "{F5D86126-69A0-4D6D-A846-5BBF90A62430}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "find-plus.Browser", "src\find-plus\find-plus.Browser\find-plus.Browser.csproj", "{F5D86126-69A0-4D6D-A846-5BBF90A62430}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "presentation", "presentation", "{B03BD007-290D-4F37-95BB-986EEB3ACA53}"
 EndProject
