@@ -7,13 +7,24 @@
         mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
         x:Class="find_plus.Views.MainWindow"
 		xmlns:localizer="clr-namespace:find_plus.Assets.Localization"
-
-		 WindowStartupLocation="CenterScreen"
+        xmlns:i="using:Avalonia.Xaml.Interactivity"
+        xmlns:ia="using:Avalonia.Xaml.Interactions.Core"
+		WindowStartupLocation="CenterScreen"
         Icon="/Assets/avalonia-logo.ico"
 		ExtendClientAreaToDecorationsHint="True"
 		ExtendClientAreaChromeHints="PreferSystemChrome"
+		Name="MainWindowEle"
+		
 		ExtendClientAreaTitleBarHeightHint="-1"
         Title="find_plus">
+	<i:Interaction.Behaviors>
+		<ia:DataTriggerBehavior Binding="{Binding #MainWindowEle.WindowState}" ComparisonCondition="Equal"  Value="Maximized">
+			<ia:ChangePropertyAction TargetObject="{Binding #MainWindowEle}" PropertyName="Padding" Value="{DynamicResource windowMaxPadding}" />
+		</ia:DataTriggerBehavior>
+		<ia:DataTriggerBehavior Binding="{Binding #MainWindowEle.WindowState}" ComparisonCondition="NotEqual"  Value="Maximized">
+			<ia:ChangePropertyAction TargetObject="{Binding #MainWindowEle}" PropertyName="Padding" Value="{DynamicResource windowNormalPadding}" />
+		</ia:DataTriggerBehavior>
+	</i:Interaction.Behaviors>
 	<NativeMenu.Menu>
 		<NativeMenu>
 			<NativeMenuItem Header="{x:Static localizer:Resources.File}">
@@ -41,5 +52,13 @@
 			</NativeMenuItem>
 		</NativeMenu>
 	</NativeMenu.Menu>
-	<views:MainView />
+	<views:MainView >
+
+	</views:MainView>
+
+	<Window.Resources>
+		<Thickness x:Key="windowMaxPadding">8,4,8,4</Thickness>
+		<Thickness x:Key="windowNormalPadding">0</Thickness>
+
+	</Window.Resources>
 </Window>

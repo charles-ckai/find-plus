@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using find_plus.ViewModels;
@@ -15,6 +16,7 @@ namespace find_plus
 			AvaloniaXamlLoader.Load(this);
 		}
 
+		
 		public override void OnFrameworkInitializationCompleted()
 		{
 			Assets.Localization.Resources.Culture = new CultureInfo("zh-CN");

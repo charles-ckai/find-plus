@@ -41,6 +41,19 @@
 
 	</Application.Styles>
 	<Application.Resources>
+		<ResourceDictionary>
+			<ResourceDictionary.ThemeDictionaries>
+				<ResourceDictionary x:Key='Light'>
+					<SolidColorBrush x:Key='BorderBrush'>Gray</SolidColorBrush>
+					<SolidColorBrush x:Key='PrimaryBrush'>#0c89da</SolidColorBrush>
+				</ResourceDictionary>
+				<ResourceDictionary x:Key='Dark'>
+					<SolidColorBrush x:Key='BorderBrush'>White</SolidColorBrush>
+					<SolidColorBrush x:Key='PrimaryBrush'>#0c89da</SolidColorBrush>
+
+				</ResourceDictionary>
+			</ResourceDictionary.ThemeDictionaries>
+		</ResourceDictionary>
 		<FontFamily x:Key="NotoFont">avares://find_plus/Assets/Fonts#NotoSansSC</FontFamily>
 	</Application.Resources>
 </Application>

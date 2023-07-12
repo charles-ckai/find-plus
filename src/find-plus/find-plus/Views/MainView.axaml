@@ -4,6 +4,10 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="clr-namespace:find_plus.ViewModels"
 			 xmlns:localizer="clr-namespace:find_plus.Assets.Localization"
+			  xmlns:rxui="clr-namespace:Avalonia.ReactiveUI;assembly=Avalonia.ReactiveUI"
+			 xmlns:app="clr-namespace:find_plus"
+   xmlns:i="using:Avalonia.Xaml.Interactivity"
+        xmlns:ia="using:Avalonia.Xaml.Interactions.Core"
 			 xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
 			 xmlns:navigateViews="clr-namespace:find_plus.Views.NavigateViews"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
@@ -16,32 +20,100 @@
   </Design.DataContext>
 	
 	<Grid RowDefinitions="30,*">
-		<DockPanel
+		
+			
+				<DockPanel
                  IsHitTestVisible="False"
                 ></DockPanel>
-		<DockPanel Name="TitleBar">
-			<StackPanel Orientation="Horizontal"
-						DockPanel.Dock="Left"
-						Spacing="0">
-				<Image Source="/Assets/avalonia-logo.ico"
-					   Height="20"
-					   Width="20"
-					   VerticalAlignment="Center"
-					   Margin="5,0,3,0"
-					   Name="WindowIcon"></Image>
-				<NativeMenuBar DockPanel.Dock="Top"
-							   Width="100"
-							   HorizontalAlignment="Left"
-							   Name="SeamlessMenuBar"></NativeMenuBar>
+				<DockPanel Name="TitleBar">
+					<StackPanel Orientation="Horizontal"
+								DockPanel.Dock="Left"
+								Spacing="0">
+						<Image Source="/Assets/avalonia-logo.ico"
+							   Height="20"
+							   Width="20"
+							   VerticalAlignment="Center"
+							   Margin="5,0,3,0"
+							   Name="WindowIcon"></Image>
+						<NativeMenuBar DockPanel.Dock="Top"
+									   Width="100"
+									   HorizontalAlignment="Left"
+									   Name="SeamlessMenuBar"></NativeMenuBar>
 
-			</StackPanel>
-		</DockPanel>
+					</StackPanel>
+				</DockPanel>
 
-		<Grid Grid.Row="1" ColumnDefinitions="*, 4, *">
-			<navigateViews:NavigateView Grid.Column="0"></navigateViews:NavigateView>
-			<GridSplitter Grid.Column="1" Background="Black" ResizeDirection="Columns"/>
-			<Rectangle Grid.Column="2" Fill="Red"/>
-		</Grid>
+
+		<Border Grid.Row="1" BorderThickness="1" BorderBrush="{DynamicResource  BorderBrush}">
+			<Grid>
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition  Width="Auto"></ColumnDefinition>
+					<ColumnDefinition  Width="{Binding NavWidth,Mode=TwoWay}"></ColumnDefinition>
+					<ColumnDefinition Width="1" ></ColumnDefinition>
+					<ColumnDefinition  Width="*"></ColumnDefinition>
+				</Grid.ColumnDefinitions>
+				<navigateViews:NavigateView Grid.Column="0"></navigateViews:NavigateView>
+				<rxui:RoutedViewHost x:Name="NavigateRouter" Grid.Column="1" Router="{Binding Router}">
+					<rxui:RoutedViewHost.DefaultContent>
+						<TextBlock Text="Default content"
+								   HorizontalAlignment="Center"
+								   VerticalAlignment="Center" />
+					</rxui:RoutedViewHost.DefaultContent>
+					<rxui:RoutedViewHost.ViewLocator>
+						<!-- See AppViewLocator.cs section below -->
+						<app:AppViewLocator />
+					</rxui:RoutedViewHost.ViewLocator>
+				</rxui:RoutedViewHost>
+				<GridSplitter x:Name="Splitter" Grid.Column="2" BorderThickness="0,0,0,0" Background="{DynamicResource BorderBrush}" ResizeDirection="Columns">
+					<GridSplitter.Styles>
+						<Style Selector="GridSplitter">
+							<Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
+							<Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+							<Setter Property="Width" Value="1"/>
+							<Setter Property="Template">
+								<ControlTemplate TargetType="GridSplitter">
+									<Border
+										
+										x:Name="FocusVisual"
+										Background="{TemplateBinding Background}"
+										BorderBrush="{TemplateBinding BorderBrush}"
+										BorderThickness="{TemplateBinding BorderThickness}"
+										Width="{TemplateBinding Width}"
+										>
+										
+									</Border>
+
+
+
+								</ControlTemplate>
+							</Setter>
+						</Style>
+						
+					</GridSplitter.Styles>
+					<i:Interaction.Behaviors>
+						<ia:EventTriggerBehavior EventName="DragStarted" SourceObject="{Binding #Splitter}">
+							<ia:ChangePropertyAction TargetObject="{Binding #Splitter}" PropertyName="Width" Value="3"/>
+						</ia:EventTriggerBehavior>
+						<ia:EventTriggerBehavior EventName="DragCompleted" SourceObject="{Binding #Splitter}">
+							<ia:ChangePropertyAction TargetObject="{Binding #Splitter}" PropertyName="Width" Value="1"/>
+						</ia:EventTriggerBehavior>
+						<ia:EventTriggerBehavior EventName="PointerEntered" SourceObject="{Binding #Splitter}">
+							<ia:ChangePropertyAction TargetObject="{Binding #Splitter}" PropertyName="Width" Value="3"/>
+							<ia:ChangePropertyAction TargetObject="{Binding #Splitter}" PropertyName="Background" Value="{DynamicResource PrimaryBrush}"/>
+						</ia:EventTriggerBehavior>
+						<ia:EventTriggerBehavior EventName="PointerExited" SourceObject="{Binding #Splitter}">
+							<ia:ChangePropertyAction TargetObject="{Binding #Splitter}" PropertyName="Background" Value="{DynamicResource BorderBrush}"/>
+							<ia:ChangePropertyAction TargetObject="{Binding #Splitter}" PropertyName="Width" Value="1"/>
+
+						</ia:EventTriggerBehavior>
+					</i:Interaction.Behaviors>
+				</GridSplitter>
+				<!--<Border Grid.Column="3" BorderThickness="2" BorderBrush="AliceBlue">
+					
+				</Border>-->
+			</Grid>
+		</Border>
+
 		<!--<Button Grid.Row="1" Content="{materialIcons:MaterialIconExt Kind=Abacus}" />
 
 		<TextBlock Grid.Row="1" Text="{Binding Greeting}" HorizontalAlignment="Center" VerticalAlignment="Center"/>

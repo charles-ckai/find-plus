@@ -1,4 +1,5 @@
-﻿using find_plus.Assets.Localization;
+﻿using Avalonia.Input;
+using find_plus.Assets.Localization;
 using find_plus.Models.Navigates;
 using Material.Icons.Avalonia;
 using ReactiveUI;
@@ -13,28 +14,43 @@ using System.Threading.Tasks;
 namespace find_plus.ViewModels.Navigate
 {
 
-	 
-	public class NavigateViewModel : ReactiveObject, IScreen
+
+	public class NavigateViewModel : ReactiveObject
 	{
-		
-		public RoutingState Router { get; } = new RoutingState();
 
 
-		public string MyProperty { get; set; } = "333";
 
-        public ObservableCollection<NavigateIconInfo> NavigateIcons { get; set; }=new ObservableCollection<NavigateIconInfo>();
+		private NavigateIconInfo selectNav;
 
-		public ReactiveCommand<Unit, IRoutableViewModel> GoNext { get; }
+		public NavigateIconInfo SelectNav
+		{
+			get { return selectNav; }
+			set
+			{
+				selectNav = value;
+				MessageBus.Current.SendMessage(value, "navChanged");
+			}
+		}
 
-		
-        public NavigateViewModel()
-        {
+
+		public ObservableCollection<NavigateIconInfo> NavigateIcons { get; set; } = new ObservableCollection<NavigateIconInfo>();
+
+		public ReactiveCommand<NavigateIconInfo, Unit> NavClickCommand { get; }
+
+		public NavigateViewModel()
+		{
 			NavigateIcons.Add(new NavigateIconInfo { index = 0, Tip = Resources.Explorer, Icon = "Stack" });
 			NavigateIcons.Add(new NavigateIconInfo { index = 1, Tip = Resources.Search, Icon = "Search" });
+			SelectNav = NavigateIcons.First();
+			//TODO 
+			//NavClickCommand = ReactiveCommand.Create<NavigateIconInfo>((param) =>
+			//{
+			//	if (param == SelectNav)
+			//	{
+			//		MessageBus.Current.SendMessage(param, "HideOrShow");
 
-			GoNext = ReactiveCommand.CreateFromObservable(
-				() => Router.Navigate.Execute(new DirectoryViewModel(this))
-			);
+			//	}
+			//});
 		}
-    }
+	}
 }

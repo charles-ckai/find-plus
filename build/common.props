@@ -6,7 +6,7 @@
 
 	<PropertyGroup Label="Package Versions">
 		<!-- Avalonia packages -->
-		<AvaloniaVersion>11.0.0-rc1.1</AvaloniaVersion>
+		<AvaloniaVersion>11.0.0</AvaloniaVersion>
 
 		<!-- Microsoft packages -->
 		<MicrosoftEntityFrameworkCoreDesignVersion>7.0.5</MicrosoftEntityFrameworkCoreDesignVersion>

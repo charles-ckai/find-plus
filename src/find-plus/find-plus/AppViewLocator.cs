@@ -12,6 +12,8 @@ namespace find_plus
 			return viewModel switch
 			{
 				DirectoryViewModel context => new DirectoryView { DataContext = context },
+				SearchViewModel context => new SearchView { DataContext = context },
+
 				_ => throw new ArgumentOutOfRangeException(nameof(viewModel))
 			};
 		}

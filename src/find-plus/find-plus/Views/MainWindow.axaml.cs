@@ -7,6 +7,8 @@ namespace find_plus.Views
 		public MainWindow()
 		{
 			InitializeComponent();
+			
 		}
+		
 	}
 }

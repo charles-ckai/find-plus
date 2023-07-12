@@ -4,47 +4,78 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
 			 xmlns:rxui="clr-namespace:Avalonia.ReactiveUI;assembly=Avalonia.ReactiveUI"
-			 xmlns:app="clr-namespace:find_plus"
 			 xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
 			 xmlns:naMl="clr-namespace:find_plus.Models.Navigates;assembly=find_plus"
-
 			 xmlns:naVm="clr-namespace:find_plus.ViewModels.Navigate;assembly=find_plus"
 			 x:DataType="naVm:NavigateViewModel"
+			  xmlns:i="using:Avalonia.Xaml.Interactivity"
+             xmlns:ia="using:Avalonia.Xaml.Interactions.Core"
+			 x:CompileBindings="False"
              x:Class="find_plus.Views.NavigateViews.NavigateView">
-	<StackPanel Orientation="Horizontal">
-		<ListBox x:Name="NaviList" ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+	<Design.DataContext>
+		<!-- This only sets the DataContext for the previewer in an IDE,
+         to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
+		<naVm:NavigateViewModel />
+	</Design.DataContext>
+	<StackPanel Orientation="Horizontal"> 
+		<ListBox x:Name="NaviList" Background="Transparent"  SelectedItem="{Binding SelectNav}"  BorderThickness="0 0 1 0"  BorderBrush="{DynamicResource  BorderBrush}"  ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
 			<ListBox.ItemTemplate >
 				<DataTemplate x:DataType="naMl:NavigateIconInfo">
-					<Border  ToolTip.Placement="Right">
-						<ToolTip.Tip>
-							<StackPanel>
-								<TextBlock Classes="h1" Text="{Binding Tip}"></TextBlock>
-							</StackPanel>
-						</ToolTip.Tip>
-						<materialIcons:MaterialIcon Opacity="0.8"  x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}">
-						</materialIcons:MaterialIcon>
-						<Border.Styles>
-							<Style Selector=":pointerover">
-								<Setter x:SetterTargetType="materialIcons:MaterialIcon" Property="Opacity" Value="1"/>
-							</Style>
-						</Border.Styles>
-					</Border>
-				</DataTemplate>
-				
-			</ListBox.ItemTemplate>
 
+					<Border x:Name="ListBorder"   Width="42" Height="42">
+						<!--<FlyoutBase.AttachedFlyout>
+							<Flyout>PointerEntered="BorderPointerEnterEvent" 
+								<TextBlock Text="{Binding Tip}"></TextBlock>
+							</Flyout>
+						</FlyoutBase.AttachedFlyout>-->
+						<Grid ColumnDefinitions="2,2,*" >
+							<Rectangle Width="2" ></Rectangle>
+							<materialIcons:MaterialIcon FontWeight="ExtraLight" Grid.Column="1" Grid.ColumnSpan="2"  x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}"/>
+							<ToolTip.Tip>
+									<TextBlock Text="{Binding Tip}"></TextBlock>
+							</ToolTip.Tip>
+						</Grid>
+						<i:Interaction.Behaviors>
+							<ia:EventTriggerBehavior EventName="PointerPressed" SourceObject="{Binding #ListBorder}">
+								<ia:InvokeCommandAction Command="{Binding $parent[UserControl].DataContext.NavClickCommand}" CommandParameter="{Binding .}"/>
+							</ia:EventTriggerBehavior>
+							<ia:EventTriggerBehavior EventName="Tapped" SourceObject="{Binding #ListBorder}">
+								<ia:InvokeCommandAction Command="{Binding $parent[UserControl].DataContext.NavClickCommand}" CommandParameter="{Binding .}"/>
+							</ia:EventTriggerBehavior>
+							</i:Interaction.Behaviors>
+					</Border>
+
+
+				</DataTemplate>
+			</ListBox.ItemTemplate>
 			
+			<ListBox.Styles>
+				<Style Selector="ListBoxItem">
+					<Setter Property="Padding" Value="0"/>
+					<Setter Property="Margin" Value="0 0 0 4"/>
+					<Setter Property="Opacity" Value="0.5"/>
+					<Setter Property="Background" Value="Transparent"/>
+
+				</Style>
+				<Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+					<Setter Property="Background" Value="Transparent"/>
+				</Style>
+				<Style Selector="ListBoxItem:selected Grid > Rectangle">
+					<Setter Property="Fill" Value="{DynamicResource PrimaryBrush}"/>
+				</Style>
+				<Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
+					<Setter Property="Background" Value="Transparent"/>
+
+				</Style>
+				<Style Selector="ListBoxItem:pointerover">
+					<Setter Property="Opacity" Value="1"/>
+				</Style>
+				<Style Selector="ListBoxItem:selected">
+					<Setter Property="Opacity" Value="1"/>
+				</Style>
+			</ListBox.Styles>
+
 		</ListBox>
-			<rxui:RoutedViewHost x:Name="NavigateRouter" Router="{Binding Router}">
-				<rxui:RoutedViewHost.DefaultContent>
-					<TextBlock Text="Default content"
-							   HorizontalAlignment="Center"
-							   VerticalAlignment="Center" />
-				</rxui:RoutedViewHost.DefaultContent>
-				<rxui:RoutedViewHost.ViewLocator>
-					<!-- See AppViewLocator.cs section below -->
-					<app:AppViewLocator />
-				</rxui:RoutedViewHost.ViewLocator>
-			</rxui:RoutedViewHost>
-		</StackPanel>
+		
+	</StackPanel>
 </UserControl>
