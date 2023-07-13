@@ -17,32 +17,47 @@
          to set the actual DataContext for runtime, set the DataContext property in code (look at App.axaml.cs) -->
 		<naVm:NavigateViewModel />
 	</Design.DataContext>
-	<StackPanel Orientation="Horizontal"> 
-		<ListBox x:Name="NaviList" Background="Transparent"  SelectedItem="{Binding SelectNav}"  BorderThickness="0 0 1 0"  BorderBrush="{DynamicResource  BorderBrush}"  ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+	
+	<StackPanel Orientation="Horizontal">
+		<ListBox x:Name="NaviList" Background="Transparent" SelectedItem="{Binding SelectNav}"  BorderThickness="0 0 1 0"  BorderBrush="{DynamicResource  BorderBrush}"  ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
 			<ListBox.ItemTemplate >
 				<DataTemplate x:DataType="naMl:NavigateIconInfo">
 
-					<Border x:Name="ListBorder"   Width="42" Height="42">
+					<Border x:Name="ListBorder" Width="42" Height="42">
 						<!--<FlyoutBase.AttachedFlyout>
 							<Flyout>PointerEntered="BorderPointerEnterEvent" 
 								<TextBlock Text="{Binding Tip}"></TextBlock>
 							</Flyout>
 						</FlyoutBase.AttachedFlyout>-->
-						<Grid ColumnDefinitions="2,2,*" >
-							<Rectangle Width="2" ></Rectangle>
-							<materialIcons:MaterialIcon FontWeight="ExtraLight" Grid.Column="1" Grid.ColumnSpan="2"  x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}"/>
-							<ToolTip.Tip>
+						
+							<Grid x:Name="ListGrid" ColumnDefinitions="2,2,*"   >
+								<Rectangle Width="2" ></Rectangle>
+								<Button Grid.Column="1" Margin="4" Grid.ColumnSpan="2" Background="Transparent"  x:Name="ListItemBtn" BorderThickness="0" >
+									<materialIcons:MaterialIcon FontWeight="ExtraLight"   x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}"/>
+									<Button.Styles>
+										<Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+											<Setter Property="Background" Value="Transparent" />
+											<Setter Property="Cursor" Value="Hand" />
+										</Style>
+									</Button.Styles>
+									<i:Interaction.Behaviors>
+										<ia:EventTriggerBehavior EventName="Click" SourceObject="{Binding #ListItemBtn}">
+											<ia:InvokeCommandAction Command="{Binding $parent[UserControl].DataContext.NavClickCommand}" CommandParameter="{Binding .}"/>
+										</ia:EventTriggerBehavior>
+										<!--<ia:EventTriggerBehavior EventName="PointerReleased" SourceObject="{Binding #ListBorder}">
+									<ia:InvokeCommandAction Command="{Binding $parent[UserControl].DataContext.NavClickCommand}" CommandParameter="{Binding .}"/>
+								</ia:EventTriggerBehavior>-->
+									</i:Interaction.Behaviors>
+								</Button>
+								<ToolTip.Tip>
 									<TextBlock Text="{Binding Tip}"></TextBlock>
-							</ToolTip.Tip>
-						</Grid>
-						<i:Interaction.Behaviors>
-							<ia:EventTriggerBehavior EventName="PointerPressed" SourceObject="{Binding #ListBorder}">
-								<ia:InvokeCommandAction Command="{Binding $parent[UserControl].DataContext.NavClickCommand}" CommandParameter="{Binding .}"/>
-							</ia:EventTriggerBehavior>
-							<ia:EventTriggerBehavior EventName="Tapped" SourceObject="{Binding #ListBorder}">
-								<ia:InvokeCommandAction Command="{Binding $parent[UserControl].DataContext.NavClickCommand}" CommandParameter="{Binding .}"/>
-							</ia:EventTriggerBehavior>
-							</i:Interaction.Behaviors>
+								</ToolTip.Tip>
+
+							</Grid>
+							
+						
+						
+						
 					</Border>
 
 
@@ -65,9 +80,8 @@
 				</Style>
 				<Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
 					<Setter Property="Background" Value="Transparent"/>
-
 				</Style>
-				<Style Selector="ListBoxItem:pointerover">
+					<Style Selector="ListBoxItem:pointerover">
 					<Setter Property="Opacity" Value="1"/>
 				</Style>
 				<Style Selector="ListBoxItem:selected">

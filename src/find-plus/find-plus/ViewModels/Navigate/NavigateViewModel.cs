@@ -1,4 +1,5 @@
 ﻿using Avalonia.Input;
+using Avalonia.Media;
 using find_plus.Assets.Localization;
 using find_plus.Models.Navigates;
 using Material.Icons.Avalonia;
@@ -27,7 +28,7 @@ namespace find_plus.ViewModels.Navigate
 			get { return selectNav; }
 			set
 			{
-				selectNav = value;
+				this.RaiseAndSetIfChanged(ref selectNav, value);
 				MessageBus.Current.SendMessage(value, "navChanged");
 			}
 		}
@@ -39,18 +40,23 @@ namespace find_plus.ViewModels.Navigate
 
 		public NavigateViewModel()
 		{
-			NavigateIcons.Add(new NavigateIconInfo { index = 0, Tip = Resources.Explorer, Icon = "Stack" });
+			
+			NavigateIcons.Add(new NavigateIconInfo { index = 0, Tip = Resources.Explorer, Icon = "Settings" });
 			NavigateIcons.Add(new NavigateIconInfo { index = 1, Tip = Resources.Search, Icon = "Search" });
 			SelectNav = NavigateIcons.First();
-			//TODO 
-			//NavClickCommand = ReactiveCommand.Create<NavigateIconInfo>((param) =>
-			//{
-			//	if (param == SelectNav)
-			//	{
-			//		MessageBus.Current.SendMessage(param, "HideOrShow");
+			
+			NavClickCommand = ReactiveCommand.Create<NavigateIconInfo>((param) =>
+			{
+				if (param == SelectNav)
+				{
+					MessageBus.Current.SendMessage(param, "HideOrShow");
 
-			//	}
-			//});
+				}
+				else
+				{
+					SelectNav=param;
+				}
+			});
 		}
 	}
 }

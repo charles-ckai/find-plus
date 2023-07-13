@@ -15,7 +15,7 @@ namespace find_plus.ViewModels
 			NaviChangeCommand = ReactiveCommand.CreateFromObservable<NavigateIconInfo, IRoutableViewModel>((selectItem) =>
 			{
 				if (NavWidth.Value == 0)
-					NaviShowCommand?.Execute();
+					NaviShowCommand?.Execute().Subscribe();
 				switch (selectItem.index)
 				{
 					case 0:
@@ -34,7 +34,8 @@ namespace find_plus.ViewModels
 
 				preNavWith = NavWidth;
 				NavWidth = new GridLength(0);
-			}); NaviShowCommand = ReactiveCommand.Create<NavigateIconInfo>((para) =>
+			});
+			NaviShowCommand = ReactiveCommand.Create<NavigateIconInfo>((para) =>
 			{
 				NavWidth = preNavWith;
 				preNavWith = new GridLength(0);
