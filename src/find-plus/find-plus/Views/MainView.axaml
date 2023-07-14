@@ -53,7 +53,7 @@
 					<ColumnDefinition  Width="*"></ColumnDefinition>
 				</Grid.ColumnDefinitions>
 				<navigateViews:NavigateView Grid.Column="0"></navigateViews:NavigateView>
-				<rxui:RoutedViewHost x:Name="NavigateRouter" Grid.Column="1" Router="{Binding Router}">
+				<rxui:RoutedViewHost  x:Name="NavigateRouter" Grid.Column="1" Router="{Binding Router}">
 					<rxui:RoutedViewHost.DefaultContent>
 						<TextBlock Text="Default content"
 								   HorizontalAlignment="Center"

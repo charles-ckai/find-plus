@@ -1,6 +1,8 @@
-﻿using find_plus.ViewModels.Navigate;
+﻿using Avalonia.Controls;
+using find_plus.ViewModels.Navigate;
 using find_plus.Views.NavigateViews;
 using ReactiveUI;
+using Splat;
 using System;
 
 namespace find_plus
@@ -11,13 +13,24 @@ namespace find_plus
 		{
 			return viewModel switch
 			{
-				DirectoryViewModel context => new DirectoryView { DataContext = context },
-				SearchViewModel context => new SearchView { DataContext = context },
-				OpenFolderViewModel context => new OpenFolderView { DataContext = context },
-				FileTreeViewModel context => new FileTreeView { DataContext = context },
+				DirectoryViewModel context => GetView<DirectoryView>(context),
+				SearchViewModel context => GetView<SearchView>(context),
+				OpenFolderViewModel context => GetView<OpenFolderView>(context),
+				FileTreeViewModel context => GetView<FileTreeView>(context),
 
 				_ => throw new ArgumentOutOfRangeException(nameof(viewModel))
 			};
+		}
+
+		public T GetView<T>(ReactiveObject context) where T : UserControl,new()
+		{
+			var viewObject = Locator.Current.GetService<T>();
+			if (viewObject == null)
+			{
+				Locator.CurrentMutable.RegisterLazySingleton(() => new T() { DataContext = context }, typeof(T));
+				viewObject = Locator.Current.GetService<T>();
+			}
+			return viewObject;
 		}
 	}
 }
