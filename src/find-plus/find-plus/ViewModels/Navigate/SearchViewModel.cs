@@ -12,6 +12,9 @@ namespace find_plus.ViewModels.Navigate
 		public IScreen HostScreen { get; }
 		public string? UrlPathSegment => Guid.NewGuid().ToString().Substring(0, 5);
 
-		public SearchViewModel(IScreen screen) => HostScreen = screen;
+		public SearchViewModel(IScreen screen)
+		{
+			HostScreen = screen;
+		}
 	}
 }

@@ -2,7 +2,9 @@
 using find_plus.Models.Navigates;
 using find_plus.ViewModels.Navigate;
 using ReactiveUI;
+using Splat;
 using System;
+using System.IO;
 using System.Reactive;
 
 namespace find_plus.ViewModels
@@ -10,25 +12,22 @@ namespace find_plus.ViewModels
 	public class MainViewModel : ReactiveObject, IScreen
 	{
 		public RoutingState Router { get; } = new RoutingState();
+		private IApplicationContext _context;
+
+		private FileTreeViewModel fileTreeViewModel { get; set; }
+
 		public MainViewModel()
 		{
+			_context = Locator.Current.GetService<IApplicationContext>()!;
+
 			NaviChangeCommand = ReactiveCommand.CreateFromObservable<NavigateIconInfo, IRoutableViewModel>((selectItem) =>
 			{
 				if (NavWidth.Value == 0)
 					NaviShowCommand?.Execute().Subscribe();
-				switch (selectItem.index)
-				{
-					case 0:
-						return Router.Navigate.Execute(new DirectoryViewModel(this));
-					case 1:
-						return Router.Navigate.Execute(new SearchViewModel(this));
-					default:
-						throw new ArgumentOutOfRangeException(nameof(selectItem));
+				return NavView(selectItem);
 
-				};
-
-				
 			});
+			NavView(new NavigateIconInfo { index = 0 });
 			NaviHideCommand = ReactiveCommand.Create<NavigateIconInfo>((para) =>
 			{
 
@@ -53,12 +52,58 @@ namespace find_plus.ViewModels
 					preNavWith = new GridLength(0);
 				}
 			});
+			CurrentDirectoryPathChangedCommand = ReactiveCommand.Create<IApplicationContext>((param) =>
+			{
+				NavView(new NavigateIconInfo { index = 0 });
+
+			});
 			MessageBus.Current.Listen<NavigateIconInfo>("navChanged").InvokeCommand(NaviChangeCommand);
 			MessageBus.Current.Listen<NavigateIconInfo>("Hide").InvokeCommand(NaviHideCommand);
 			MessageBus.Current.Listen<NavigateIconInfo>("Show").InvokeCommand(NaviShowCommand);
 			MessageBus.Current.Listen<NavigateIconInfo>("HideOrShow").InvokeCommand(NaviHideOrShowCommand);
+			MessageBus.Current.Listen<IApplicationContext>("currentDirectoryPathChanged").InvokeCommand(CurrentDirectoryPathChangedCommand);
 
-			Router.Navigate.Execute(new DirectoryViewModel(this));
+
+		}
+
+		private IObservable<IRoutableViewModel> NavView(NavigateIconInfo selectItem)
+		{
+			switch (selectItem.index)
+			{
+				case 0:
+					if (string.IsNullOrWhiteSpace(_context.CurrentDirectoyPath) || !Directory.Exists(_context.CurrentDirectoyPath))
+					{
+						return Router.Navigate.Execute(new OpenFolderViewModel(this));
+					}
+					else
+					{
+						if (fileTreeViewModel == null)
+						{
+							fileTreeViewModel = new FileTreeViewModel(this, _context.CurrentDirectoyPath);
+						}
+
+						return Router.Navigate.Execute(fileTreeViewModel);
+					}
+				case 1:
+					return Router.Navigate.Execute(new SearchViewModel(this));
+				default:
+					throw new ArgumentOutOfRangeException(nameof(selectItem));
+
+			};
+		}
+
+
+		public FileTreeViewModel CreateOrUpdateFileTreeViewModelPath(string path)
+		{
+			if (fileTreeViewModel == null)
+			{
+				fileTreeViewModel = new FileTreeViewModel(this, _context.CurrentDirectoyPath);
+			}
+			else
+			{
+				fileTreeViewModel.CurrentDiretoryPath = path;
+			}
+			return fileTreeViewModel;
 		}
 
 		public ReactiveCommand<NavigateIconInfo, IRoutableViewModel> NaviChangeCommand { get; }
@@ -66,6 +111,7 @@ namespace find_plus.ViewModels
 		public ReactiveCommand<NavigateIconInfo, Unit> NaviShowCommand { get; }
 		public ReactiveCommand<NavigateIconInfo, Unit> NaviHideOrShowCommand { get; }
 
+		public ReactiveCommand<IApplicationContext, Unit> CurrentDirectoryPathChangedCommand { get; set; }
 
 
 

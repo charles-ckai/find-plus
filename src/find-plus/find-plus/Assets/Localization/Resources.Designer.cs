@@ -88,11 +88,29 @@ namespace find_plus.Assets.Localization {
         }
         
         /// <summary>
+        ///   查找类似 Open Folder 的本地化字符串。
+        /// </summary>
+        public static string Open_Folder {
+            get {
+                return ResourceManager.GetString("Open Folder", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   查找类似 Search 的本地化字符串。
         /// </summary>
         public static string Search {
             get {
                 return ResourceManager.GetString("Search", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   查找类似 You have not yet opened a folder. 的本地化字符串。
+        /// </summary>
+        public static string You_have_not_yet_opened_a_folder_ {
+            get {
+                return ResourceManager.GetString("You have not yet opened a folder.", resourceCulture);
             }
         }
     }

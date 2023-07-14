@@ -10,9 +10,7 @@ namespace find_plus.Views
 	{
 		public MainView()
 		{
-
 			this.WhenActivated(disposables => { 
-			  
 			});
 			AvaloniaXamlLoader.Load(this);
 		}

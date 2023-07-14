@@ -97,9 +97,6 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=2.0.3500.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="file" xml:space="preserve">
-    <value>文件</value>
-  </data>
   <data name="Explorer" xml:space="preserve">
     <value>资源管理器</value>
   </data>
@@ -111,5 +108,11 @@
   </data>
   <data name="Search" xml:space="preserve">
     <value>搜索</value>
+  </data>
+  <data name="Open Folder" xml:space="preserve">
+    <value>打开文件夹</value>
+  </data>
+  <data name="You have not yet opened a folder." xml:space="preserve">
+    <value>你还没有打开一个文件夹</value>
   </data>
 </root>

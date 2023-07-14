@@ -20,8 +20,5 @@ public partial class NavigateView : ReactiveUserControl<NavigateViewModel>
 		});
 		AvaloniaXamlLoader.Load(this);
 	}
-	public void BorderPointerEnterEvent(object sender, RoutedEventArgs args)
-	{
-		FlyoutBase.ShowAttachedFlyout(sender as Control);
-	}
+	
 }

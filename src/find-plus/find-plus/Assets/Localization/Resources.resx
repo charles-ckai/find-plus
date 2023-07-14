@@ -131,4 +131,10 @@
   <data name="Search" xml:space="preserve">
     <value>Search</value>
   </data>
+  <data name="You have not yet opened a folder." xml:space="preserve">
+    <value>You have not yet opened a folder.</value>
+  </data>
+  <data name="Open Folder" xml:space="preserve">
+    <value>Open Folder</value>
+  </data>
 </root>

@@ -3,17 +3,26 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using find_plus.ViewModels;
+using find_plus.ViewModels.Navigate;
 using find_plus.Views;
-
+using Splat;
 using System.Globalization;
 
 namespace find_plus
 {
 	public partial class App : Application
 	{
+        public App()
+		{
+			Locator.CurrentMutable.RegisterLazySingleton(() => new ApplicationContext(), typeof(IApplicationContext));
+
+
+		}
 		public override void Initialize()
 		{
+
 			AvaloniaXamlLoader.Load(this);
+
 		}
 
 		
