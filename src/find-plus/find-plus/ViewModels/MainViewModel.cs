@@ -15,6 +15,7 @@ namespace find_plus.ViewModels
 		private IApplicationContext _context;
 
 		private FileTreeViewModel fileTreeViewModel { get; set; }
+		private OpenFolderViewModel openFolderViewModel { get; set; }
 
 		public MainViewModel()
 		{
@@ -73,7 +74,9 @@ namespace find_plus.ViewModels
 				case 0:
 					if (string.IsNullOrWhiteSpace(_context.CurrentDirectoyPath) || !Directory.Exists(_context.CurrentDirectoyPath))
 					{
-						return Router.Navigate.Execute(new OpenFolderViewModel(this));
+						if(openFolderViewModel==null)
+							openFolderViewModel=new OpenFolderViewModel(this);
+						return Router.Navigate.Execute(openFolderViewModel);
 					}
 					else
 					{
@@ -121,7 +124,7 @@ namespace find_plus.ViewModels
 
 
 
-		private GridLength navWith = new GridLength(200);
+		private GridLength navWith = new GridLength(350);
 
 
 		public GridLength NavWidth

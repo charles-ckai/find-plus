@@ -32,10 +32,10 @@
 						
 							<Grid x:Name="ListGrid" ColumnDefinitions="2,2,*"   >
 								<Rectangle Width="2" ></Rectangle>
-								<Button Grid.Column="1" Margin="4" Grid.ColumnSpan="2" Background="Transparent"  x:Name="ListItemBtn" BorderThickness="0" >
+								<Button Grid.Column="1" Margin="4" Classes="NavIcon" Grid.ColumnSpan="2" Background="Transparent"  x:Name="ListItemBtn" BorderThickness="0" >
 									<materialIcons:MaterialIcon FontWeight="ExtraLight"   x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}"/>
 									<Button.Styles>
-										<Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+										<Style Selector="Button.NavIcon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
 											<Setter Property="Background" Value="Transparent" />
 											<Setter Property="Cursor" Value="Hand" />
 										</Style>

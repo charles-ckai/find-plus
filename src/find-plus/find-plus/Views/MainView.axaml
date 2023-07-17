@@ -6,10 +6,12 @@
 			 xmlns:localizer="clr-namespace:find_plus.Assets.Localization"
 			  xmlns:rxui="clr-namespace:Avalonia.ReactiveUI;assembly=Avalonia.ReactiveUI"
 			 xmlns:app="clr-namespace:find_plus"
-   xmlns:i="using:Avalonia.Xaml.Interactivity"
-        xmlns:ia="using:Avalonia.Xaml.Interactions.Core"
+			xmlns:i="using:Avalonia.Xaml.Interactivity"
+			xmlns:ia="using:Avalonia.Xaml.Interactions.Core"
 			 xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
 			 xmlns:navigateViews="clr-namespace:find_plus.Views.NavigateViews"
+			 xmlns:contentViews="clr-namespace:find_plus.Views.ContentViews"
+
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="450"
              x:Class="find_plus.Views.MainView"
              x:DataType="vm:MainViewModel">
@@ -49,8 +51,8 @@
 				<Grid.ColumnDefinitions>
 					<ColumnDefinition  Width="Auto"></ColumnDefinition>
 					<ColumnDefinition  Width="{Binding NavWidth,Mode=TwoWay}"></ColumnDefinition>
-					<ColumnDefinition  Width="1"></ColumnDefinition>
-					<ColumnDefinition  Width="*"></ColumnDefinition>
+					<ColumnDefinition  Width="0.1"></ColumnDefinition>
+					<ColumnDefinition  MinWidth="350" Width="*"></ColumnDefinition>
 				</Grid.ColumnDefinitions>
 				<navigateViews:NavigateView Grid.Column="0"></navigateViews:NavigateView>
 				<rxui:RoutedViewHost  x:Name="NavigateRouter" Grid.Column="1" Router="{Binding Router}">
@@ -106,9 +108,9 @@
 						</ia:EventTriggerBehavior>
 					</i:Interaction.Behaviors>
 				</GridSplitter>
-				<!--<Border Grid.Column="3" BorderThickness="2" BorderBrush="AliceBlue">
-					
-				</Border>-->
+				<Border Grid.Column="3" >
+					<contentViews:TabView/>
+				</Border>
 			</Grid>
 		</Border>
 

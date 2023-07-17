@@ -15,7 +15,7 @@ namespace find_plus
 			{
 				DirectoryViewModel context => GetView<DirectoryView>(context),
 				SearchViewModel context => GetView<SearchView>(context),
-				OpenFolderViewModel context => GetView<OpenFolderView>(context),
+				OpenFolderViewModel context => new OpenFolderView() { DataContext = context },
 				FileTreeViewModel context => GetView<FileTreeView>(context),
 
 				_ => throw new ArgumentOutOfRangeException(nameof(viewModel))

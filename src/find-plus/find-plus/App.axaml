@@ -27,6 +27,8 @@
 			</Style>
 			<Style Selector="TextBox">
 				<Setter Property="FontFamily" Value="NotoFont"/>
+				<Setter Property="FontWeight" Value="Medium"/>
+
 			</Style>
 			<Style Selector="ComboBox">
 				<Setter Property="FontFamily" Value="NotoFont"/>
@@ -46,6 +48,9 @@
 				<ResourceDictionary x:Key='Light'>
 					<SolidColorBrush x:Key='BorderBrush'>Gray</SolidColorBrush>
 					<SolidColorBrush x:Key='PrimaryBrush'>#0c89da</SolidColorBrush>
+					<SolidColorBrush x:Key='ThemeBackgroundBrush'>#0c89da</SolidColorBrush>
+
+
 				</ResourceDictionary>
 				<ResourceDictionary x:Key='Dark'>
 					<SolidColorBrush x:Key='BorderBrush'>White</SolidColorBrush>

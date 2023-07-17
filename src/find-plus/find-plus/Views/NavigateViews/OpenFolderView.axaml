@@ -7,8 +7,8 @@
 			 xmlns:vm="clr-namespace:find_plus.ViewModels.Navigate;assembly=find_plus"
 			 x:DataType="vm:OpenFolderViewModel"
              x:Class="find_plus.Views.NavigateViews.OpenFolderView">
-	<StackPanel Margin="16">
-		<TextBlock HorizontalAlignment="Left" Text="{x:Static Localizer:Resources.You_have_not_yet_opened_a_folder_}"></TextBlock>
-		<Button Margin="16" Command="{Binding OpenDirectoryCommand}" HorizontalAlignment="Center" Content="{x:Static Localizer:Resources.Open_Folder}"></Button>
+	<StackPanel Spacing="16" Margin="16" >
+		<TextBlock HorizontalAlignment="Left" TextWrapping="WrapWithOverflow" Text="{x:Static Localizer:Resources.You_have_not_yet_opened_a_folder_}"></TextBlock>
+		<Button Margin="16" Command="{Binding OpenDirectoryCommand}"  Background="{DynamicResource ThemeBackgroundBrush}"   HorizontalAlignment="Center" Content="{x:Static Localizer:Resources.Open_Folder}"></Button>
 	</StackPanel>
 </UserControl>
