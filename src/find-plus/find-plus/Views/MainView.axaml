@@ -46,7 +46,7 @@
 				</DockPanel>
 
 
-		<Border Grid.Row="1" BorderThickness="1" BorderBrush="{DynamicResource  BorderBrush}">
+		<Border Grid.Row="1" BorderThickness="1" >
 			<Grid>
 				<Grid.ColumnDefinitions>
 					<ColumnDefinition  Width="Auto"></ColumnDefinition>
@@ -66,7 +66,7 @@
 						<app:AppViewLocator />
 					</rxui:RoutedViewHost.ViewLocator>
 				</rxui:RoutedViewHost>
-				<GridSplitter x:Name="Splitter" Grid.Column="2" BorderThickness="0,0,0,0" Background="{DynamicResource BorderBrush}" ResizeDirection="Columns">
+				<GridSplitter x:Name="Splitter" Grid.Column="2" BorderThickness="0,0,0,0"  ResizeDirection="Columns">
 					<GridSplitter.Styles>
 						<Style Selector="GridSplitter">
 							<Setter Property="Background" Value="{DynamicResource BorderBrush}"/>

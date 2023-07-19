@@ -7,47 +7,110 @@
 			 			 xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia"
 
 			 x:DataType="vm:TabViewModel"
+			 xmlns:ui="using:FluentAvalonia.UI.Controls"
              x:Class="find_plus.Views.ContentViews.TabView">
-	<TabControl ItemsSource="{Binding Tabs}">
-		<TabControl.ItemTemplate>
-			<DataTemplate>
-				<StackPanel Orientation="Horizontal" Margin="0">
+	<Grid RowDefinitions="Auto,Auto">
+		<TabControl ItemsSource="{Binding Tabs}"   >
+			<TabControl.ItemTemplate>
+				<DataTemplate>
 					<StackPanel Orientation="Horizontal" Margin="0">
-						<ToolTip.Tip>
-							<TextBlock Text="{Binding Header.Path}"></TextBlock>
-						</ToolTip.Tip>
-						<materialIcons:MaterialIcon FontWeight="ExtraLight" x:Name="icon" Kind="{Binding Header.Icon}"/>
-						<TextBlock Margin="8,0,0,0"  Text="{Binding Header.Title}" />
+						<StackPanel Orientation="Horizontal" Margin="0">
+							<ToolTip.Tip>
+								<TextBlock Text="{Binding Header.Path}"></TextBlock>
+							</ToolTip.Tip>
+							<materialIcons:MaterialIcon FontWeight="ExtraLight" x:Name="icon" Kind="{Binding Header.Icon}"/>
+							<TextBlock Margin="8,0,0,0"  Text="{Binding Header.Title}" />
+						</StackPanel>
+						<Button  Margin="8,0,0,0"  x:Name="closeBtn" VerticalAlignment="Center" Padding="0">
+							<materialIcons:MaterialIcon Margin="0" FontWeight="ExtraLight"  Kind="Close"/>
+						</Button>
+						<StackPanel.Styles>
+							<Style Selector="StackPanel:pointerover Button#closeBtn">
+								<Setter  Property="Opacity" Value="1"></Setter>
+							</Style>
+							<Style Selector="StackPanel Button#closeBtn">
+								<Setter  Property="Opacity" Value="0"></Setter>
+							</Style>
+							<Style Selector="TabItem:selected Button#closeBtn">
+								<Setter  Property="Opacity" Value="1"></Setter>
+							</Style>
+						</StackPanel.Styles>
 					</StackPanel>
-					<Button  Margin="8,0,0,0"  x:Name="closeBtn" VerticalAlignment="Center" Padding="0">
-						<materialIcons:MaterialIcon Margin="0" FontWeight="ExtraLight"  Kind="Close"/>
-					</Button>
-					<StackPanel.Styles>
-						<Style Selector="StackPanel:pointerover Button#closeBtn">
-							<Setter  Property="Opacity" Value="1"></Setter>
-						</Style>
-						<Style Selector="StackPanel Button#closeBtn">
-							<Setter  Property="Opacity" Value="0"></Setter>
-						</Style>
-						<Style Selector="TabItem:selected Button#closeBtn">
-							<Setter  Property="Opacity" Value="1"></Setter>
-						</Style>
-					</StackPanel.Styles>
-				</StackPanel>
-			</DataTemplate>
-		</TabControl.ItemTemplate>
-		<TabControl.ContentTemplate>
-			<DataTemplate>
-				<DockPanel LastChildFill="True">
-					<TextBlock Text="This is content of selected tab" DockPanel.Dock="Top" FontWeight="Bold" />
-				</DockPanel>
-			</DataTemplate>
-		</TabControl.ContentTemplate>
-		<TabControl.Styles>
-			<Style Selector="TabItem /template/ Border#PART_LayoutRoot">
-				<Setter Property="Padding" Value="0,0,0,0"/>
-			</Style>
-		</TabControl.Styles>
-		
-	</TabControl>
+				</DataTemplate>
+			</TabControl.ItemTemplate>
+			<TabControl.ContentTemplate>
+				<DataTemplate>
+					<DockPanel LastChildFill="True">
+						<TextBlock Text="This is content of selected tab" DockPanel.Dock="Top" FontWeight="Bold" />
+					</DockPanel>
+				</DataTemplate>
+			</TabControl.ContentTemplate>
+			<TabControl.Styles>
+				<Style Selector="TabItem /template/ Border#PART_LayoutRoot">
+					<Setter Property="Padding" Value="0,0,0,0"/>
+				</Style>
+			</TabControl.Styles>
+
+		</TabControl>
+		<ui:TabView CanDragTabs ="True" CloseButtonOverlayMode="OnPointerOver" TabWidthMode="SizeToContent" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+			<ui:TabViewItem Header="Home" IsClosable="False">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Home" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 0">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 1">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 2">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 1">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 2">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 1">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 2">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 1">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabViewItem Header="Document 2">
+				<ui:TabViewItem.IconSource>
+					<ui:SymbolIconSource Symbol="Document" />
+				</ui:TabViewItem.IconSource>
+			</ui:TabViewItem>
+			<ui:TabView.TabStripHeader>
+				<Grid x:Name="ShellTitlebarInset" Background="Transparent" />
+			</ui:TabView.TabStripHeader>
+			<ui:TabView.TabStripFooter>
+				<Grid x:Name="CustomDragRegion" Background="Transparent" />
+			</ui:TabView.TabStripFooter>
+		</ui:TabView>
+		<!--<ui:TabView TabWithMode="SizeToContent" Grid.Row="1" TabItemsSource="{Binding Tabs}" />-->
+	</Grid>
+	
 </UserControl>

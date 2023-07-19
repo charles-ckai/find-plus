@@ -9,6 +9,7 @@
 		xmlns:localizer="clr-namespace:find_plus.Assets.Localization"
         xmlns:i="using:Avalonia.Xaml.Interactivity"
         xmlns:ia="using:Avalonia.Xaml.Interactions.Core"
+		xmlns:uip="using:FluentAvalonia.UI.Controls.Primitives"
 		WindowStartupLocation="CenterScreen"
         Icon="/Assets/avalonia-logo.ico"
 		ExtendClientAreaToDecorationsHint="True"

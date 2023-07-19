@@ -16,6 +16,15 @@ namespace find_plus.ViewModels.Content
         {
 			Tabs = new ObservableCollection<TabItemInfo>() { 
 			new TabItemInfo() { Header =new TabHeaderInfo{  Icon="Search",Title="sss.txt"}, },
+			new TabItemInfo() {Header =new TabHeaderInfo{  Icon="Search",Title="sss234.docx"}},
+			new TabItemInfo() { Header =new TabHeaderInfo{  Icon="Search",Title="sss.txt"}, },
+			new TabItemInfo() {Header =new TabHeaderInfo{  Icon="Search",Title="sss234.docx"}},new TabItemInfo() { Header =new TabHeaderInfo{  Icon="Search",Title="sss.txt"}, },
+			new TabItemInfo() {Header =new TabHeaderInfo{  Icon="Search",Title="sss234.docx"}},
+			new TabItemInfo() { Header =new TabHeaderInfo{  Icon="Search",Title="sss.txt"}, },
+			new TabItemInfo() {Header =new TabHeaderInfo{  Icon="Search",Title="sss234.docx"}},
+			new TabItemInfo() { Header =new TabHeaderInfo{  Icon="Search",Title="sss.txt"}, },
+			new TabItemInfo() {Header =new TabHeaderInfo{  Icon="Search",Title="sss234.docx"}},
+			new TabItemInfo() { Header =new TabHeaderInfo{  Icon="Search",Title="sss.txt"}, },
 			new TabItemInfo() {Header =new TabHeaderInfo{  Icon="Search",Title="sss234.docx"}}
 			};
 

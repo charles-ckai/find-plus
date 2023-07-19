@@ -2,6 +2,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:find_plus"
              x:Class="find_plus.App"
+			 xmlns:sty="using:FluentAvalonia.Styling"
+
 			 xmlns:materialIcons="clr-namespace:Material.Icons.Avalonia;assembly=Material.Icons.Avalonia" 
              RequestedThemeVariant="Default">
              <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
@@ -11,9 +13,12 @@
     </Application.DataTemplates>
 
     <Application.Styles>
-        <FluentTheme />
+		<sty:FluentAvaloniaTheme PreferSystemTheme="True" PreferUserAccentColor="True"/>
+
+
+		<!--<FluentTheme />-->
 		
-			<Style Selector="InputElement">
+			<!--<Style Selector="InputElement">
 				<Setter Property="TextBlock.FontFamily" Value="Simsun"/>
 			</Style>
 			<Style Selector="Button">
@@ -38,11 +43,12 @@
 			</Style>
 			<Style Selector="CheckBox">
 				<Setter Property="FontFamily" Value="NotoFont"/>
-			</Style>
+			</Style>-->
 		<materialIcons:MaterialIconStyles />
 
 	</Application.Styles>
 	<Application.Resources>
+
 		<ResourceDictionary>
 			<ResourceDictionary.ThemeDictionaries>
 				<ResourceDictionary x:Key='Light'>
@@ -59,6 +65,6 @@
 				</ResourceDictionary>
 			</ResourceDictionary.ThemeDictionaries>
 		</ResourceDictionary>
-		<FontFamily x:Key="NotoFont">avares://find_plus/Assets/Fonts#NotoSansSC</FontFamily>
+		<!--<FontFamily x:Key="NotoFont">avares://find_plus/Assets/Fonts#NotoSansSC</FontFamily>-->
 	</Application.Resources>
 </Application>

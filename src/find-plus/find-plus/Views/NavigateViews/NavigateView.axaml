@@ -19,7 +19,7 @@
 	</Design.DataContext>
 	
 	<StackPanel Orientation="Horizontal">
-		<ListBox x:Name="NaviList" Background="Transparent" SelectedItem="{Binding SelectNav}"  BorderThickness="0 0 1 0"  BorderBrush="{DynamicResource  BorderBrush}"  ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+		<ListBox x:Name="NaviList"  SelectedItem="{Binding SelectNav}"  BorderThickness="0 0 1 0"  ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
 			<ListBox.ItemTemplate >
 				<DataTemplate x:DataType="naMl:NavigateIconInfo">
 
@@ -29,10 +29,10 @@
 								<TextBlock Text="{Binding Tip}"></TextBlock>
 							</Flyout>
 						</FlyoutBase.AttachedFlyout>-->
-						
-							<Grid x:Name="ListGrid" ColumnDefinitions="2,2,*"   >
-								<Rectangle Width="2" ></Rectangle>
-								<Button Grid.Column="1" Margin="4" Classes="NavIcon" Grid.ColumnSpan="2" Background="Transparent"  x:Name="ListItemBtn" BorderThickness="0" >
+						<!--ColumnDefinitions="2,*"-->
+						<Grid x:Name="ListGrid"    >
+								<!--<Rectangle Width="2" ></Rectangle>-->
+								<Button  Classes="NavIcon" Background="Transparent"  x:Name="ListItemBtn" BorderThickness="0" >
 									<materialIcons:MaterialIcon FontWeight="ExtraLight"   x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}"/>
 									<Button.Styles>
 										<Style Selector="Button.NavIcon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
@@ -75,9 +75,9 @@
 				<Style Selector="ListBoxItem:selected /template/ ContentPresenter">
 					<Setter Property="Background" Value="Transparent"/>
 				</Style>
-				<Style Selector="ListBoxItem:selected Grid > Rectangle">
+				<!--<Style Selector="ListBoxItem:selected Grid > Rectangle">
 					<Setter Property="Fill" Value="{DynamicResource PrimaryBrush}"/>
-				</Style>
+				</Style>-->
 				<Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
 					<Setter Property="Background" Value="Transparent"/>
 				</Style>
