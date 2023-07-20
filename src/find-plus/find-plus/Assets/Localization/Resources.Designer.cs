@@ -61,6 +61,15 @@ namespace find_plus.Assets.Localization {
         }
         
         /// <summary>
+        ///   查找类似 Copy 的本地化字符串。
+        /// </summary>
+        public static string Copy {
+            get {
+                return ResourceManager.GetString("Copy", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   查找类似 Explorer 的本地化字符串。
         /// </summary>
         public static string Explorer {
@@ -75,6 +84,15 @@ namespace find_plus.Assets.Localization {
         public static string File {
             get {
                 return ResourceManager.GetString("File", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   查找类似 File is not exists 的本地化字符串。
+        /// </summary>
+        public static string File_is_not_exists {
+            get {
+                return ResourceManager.GetString("File is not exists", resourceCulture);
             }
         }
         

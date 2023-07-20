@@ -8,12 +8,12 @@
              x:Class="find_plus.Views.NavigateViews.FileTreeView">
 	<Grid RowDefinitions="Auto,*" Margin="0,8,0,8">
 		<TextBlock Text="{Binding CurrentDiretoryPath}" Margin="0,0,0,8"></TextBlock>
-		<TreeView Grid.Row="1" ItemsSource="{Binding Items}"
-		
+		<TreeView x:Name="fileTree" Grid.Row="1" ItemsSource="{Binding Items}"
+		   
 		HorizontalAlignment="Stretch">
 			<TreeView.ItemTemplate>
 				<TreeDataTemplate ItemsSource="{Binding Subs}">
-					<TextBlock Text="{Binding strNodeText}"/>
+					<TextBlock Text="{Binding NodeText}"/>
 				</TreeDataTemplate>
 			</TreeView.ItemTemplate>
 		</TreeView>

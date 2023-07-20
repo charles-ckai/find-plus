@@ -19,7 +19,7 @@
 	</Design.DataContext>
 	
 	<StackPanel Orientation="Horizontal">
-		<ListBox x:Name="NaviList"  SelectedItem="{Binding SelectNav}"  BorderThickness="0 0 1 0"  ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+		<ListBox x:Name="NaviList"   SelectedItem="{Binding SelectNav}"  BorderThickness="0 0 1 0"  ItemsSource="{Binding NavigateIcons}" SelectionMode="AlwaysSelected" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
 			<ListBox.ItemTemplate >
 				<DataTemplate x:DataType="naMl:NavigateIconInfo">
 
@@ -33,7 +33,7 @@
 						<Grid x:Name="ListGrid"    >
 								<!--<Rectangle Width="2" ></Rectangle>-->
 								<Button  Classes="NavIcon" Background="Transparent"  x:Name="ListItemBtn" BorderThickness="0" >
-									<materialIcons:MaterialIcon FontWeight="ExtraLight"   x:Name="icon" Height="28" Width="28" Kind="{Binding Icon}"/>
+									<materialIcons:MaterialIcon FontWeight="ExtraLight"   x:Name="icon" Height="32" Width="32" Kind="{Binding Icon}"/>
 									<Button.Styles>
 										<Style Selector="Button.NavIcon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
 											<Setter Property="Background" Value="Transparent" />
@@ -67,7 +67,6 @@
 			<ListBox.Styles>
 				<Style Selector="ListBoxItem">
 					<Setter Property="Padding" Value="0"/>
-					<Setter Property="Margin" Value="0 0 0 4"/>
 					<Setter Property="Opacity" Value="0.5"/>
 					<Setter Property="Background" Value="Transparent"/>
 

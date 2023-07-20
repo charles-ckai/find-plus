@@ -12,15 +12,15 @@ namespace find_plus.Models.Navigates
 	{
 		public ObservableCollection<Node> Subs { get; set; }
 
-		public string strNodeText { get; }
-		public string strFullPath { get; }
+		public string NodeText { get; }
+		public string FullPath { get; }
 
 		public bool IsLeaf { get; set; }
 
 		public Node(string _strFullPath, bool isLeaf = false)
 		{
-			strFullPath = _strFullPath;
-			strNodeText = Path.GetFileName(_strFullPath);
+			FullPath = _strFullPath;
+			NodeText = Path.GetFileName(_strFullPath);
 			IsLeaf = isLeaf;
 		}
 	}

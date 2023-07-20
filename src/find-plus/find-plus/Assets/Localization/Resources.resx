@@ -137,4 +137,10 @@
   <data name="Open Folder" xml:space="preserve">
     <value>Open Folder</value>
   </data>
+  <data name="Copy" xml:space="preserve">
+    <value>Copy</value>
+  </data>
+  <data name="File is not exists" xml:space="preserve">
+    <value>File is not exists</value>
+  </data>
 </root>

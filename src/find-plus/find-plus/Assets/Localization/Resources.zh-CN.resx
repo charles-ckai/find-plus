@@ -115,4 +115,10 @@
   <data name="You have not yet opened a folder." xml:space="preserve">
     <value>你还没有打开一个文件夹</value>
   </data>
+  <data name="File is not exists" xml:space="preserve">
+    <value>文件不存在</value>
+  </data>
+  <data name="Copy" xml:space="preserve">
+    <value>复制</value>
+  </data>
 </root>

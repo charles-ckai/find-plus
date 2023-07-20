@@ -135,4 +135,10 @@
   <data name="Open Folder" xml:space="preserve">
     <value>打开文件夹</value>
   </data>
+  <data name="File is not exists" xml:space="preserve">
+    <value>文件不存在</value>
+  </data>
+  <data name="Copy" xml:space="preserve">
+    <value>复制</value>
+  </data>
 </root>
