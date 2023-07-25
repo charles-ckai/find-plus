@@ -110,6 +110,7 @@
 				</GridSplitter>
 				<Border Grid.Column="3" >
 					<contentViews:TabView/>
+					<!--<BlazorWebView HostPage="wwwroot/index.html"/>-->
 				</Border>
 			</Grid>
 		</Border>

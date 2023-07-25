@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.ReactiveUI;
 using Foundation;
 using UIKit;
+using Avalonia.WebView.iOS;
 
 namespace find_plus.iOS
 {
@@ -18,7 +19,8 @@ namespace find_plus.iOS
 		{
 			return base.CustomizeAppBuilder(builder)
 				.WithInterFont()
-				.UseReactiveUI();
+				.UseReactiveUI()
+				.UseIosWebView();
 		}
 	}
 }

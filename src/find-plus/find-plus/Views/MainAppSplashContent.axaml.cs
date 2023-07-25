@@ -1,18 +1,19 @@
-using System;
-using System.Numerics;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml;
 using Avalonia.Rendering.Composition;
 using Avalonia.Rendering.Composition.Animations;
 using Avalonia.Threading;
+using System;
+using System.Numerics;
 
 namespace find_plus.Views;
 public partial class MainAppSplashContent : UserControl
 {
     public MainAppSplashContent()
     {
-        InitializeComponent();
+        AvaloniaXamlLoader.Load(this);
     }
 
     protected override void OnLoaded(RoutedEventArgs e)
@@ -25,12 +26,14 @@ public partial class MainAppSplashContent : UserControl
             {
                 RunAnimations();
             }, DispatcherPriority.Background);
-        }        
+        }
     }
 
     private void RunAnimations()
     {
+#pragma warning disable CS8602 // 解引用可能出现空引用。
         var comp = ElementComposition.GetElementVisual(this).Compositor;
+#pragma warning restore CS8602 // 解引用可能出现空引用。
         var grad1 = ElementComposition.GetElementVisual(GRAD_1);
         grad1.Opacity = 0;
         var grad2 = ElementComposition.GetElementVisual(GRAD_2);
@@ -41,16 +44,16 @@ public partial class MainAppSplashContent : UserControl
         grad4.Opacity = 0;
 
         // GRADIENT BAR ANIMATION
-        grad1.CenterPoint = new Vector3((float) (grad1.Size.X / 2f), (float) (grad1.Size.Y / 2f), (float) grad1.CenterPoint.Z);
+        grad1.CenterPoint = new Vector3((float)(grad1.Size.X / 2f), (float)(grad1.Size.Y / 2f), (float)grad1.CenterPoint.Z);
         grad1.StartAnimationGroup(GetGradientBarAnimation(comp, 1));
 
-        grad2.CenterPoint = new Vector3((float) grad2.Size.X / 2f, (float) grad2.Size.Y / 2f, (float) grad2.CenterPoint.Z);
+        grad2.CenterPoint = new Vector3((float)grad2.Size.X / 2f, (float)grad2.Size.Y / 2f, (float)grad2.CenterPoint.Z);
         grad2.StartAnimationGroup(GetGradientBarAnimation(comp, 2));
 
-        grad3.CenterPoint = new Vector3((float) grad3.Size.X / 2f, (float) grad3.Size.Y / 2f, (float) grad3.CenterPoint.Z);
+        grad3.CenterPoint = new Vector3((float)grad3.Size.X / 2f, (float)grad3.Size.Y / 2f, (float)grad3.CenterPoint.Z);
         grad3.StartAnimationGroup(GetGradientBarAnimation(comp, 3));
 
-        grad4.CenterPoint = new Vector3((float) grad4.Size.X / 2f, (float) grad4.Size.Y / 2f, (float) grad4.CenterPoint.Z);
+        grad4.CenterPoint = new Vector3((float)grad4.Size.X / 2f, (float)grad4.Size.Y / 2f, (float)grad4.CenterPoint.Z);
         grad4.StartAnimationGroup(GetGradientBarAnimation(comp, 4));
 
         // BLOCKS
@@ -72,7 +75,7 @@ public partial class MainAppSplashContent : UserControl
         // FA
         var fa = ElementComposition.GetElementVisual(FA);
         fa.Opacity = 0;
-        fa.CenterPoint = new Vector3((float) fa.Size.X / 2f,(float)  (fa.Size.Y / 2f - (fa.Size.Y * 0.1f)), (float) fa.CenterPoint.Z);
+        fa.CenterPoint = new Vector3((float)fa.Size.X / 2f, (float)(fa.Size.Y / 2f - (fa.Size.Y * 0.1f)), (float)fa.CenterPoint.Z);
         fa.StartAnimationGroup(GetFAAnimation(comp));
     }
 
@@ -121,7 +124,7 @@ public partial class MainAppSplashContent : UserControl
                 break;
         }
 
-        opacAni.InsertKeyFrame(1f, 1f,new SplineEasing(0, 0, 0, 1));
+        opacAni.InsertKeyFrame(1f, 1f, new SplineEasing(0, 0, 0, 1));
 
 
         var group = comp.CreateAnimationGroup();
@@ -198,7 +201,7 @@ public partial class MainAppSplashContent : UserControl
         ani.Duration = TimeSpan.FromMilliseconds(450);
         var hgt = (float)(Bounds.Height * 0.25f);
         ani.InsertKeyFrame(0f, new Vector3(0, -hgt, 0));
-        ani.InsertExpressionKeyFrame(1f, "this.FinalValue", new SplineEasing(0.175,0.885,0.32,1.275));
+        ani.InsertExpressionKeyFrame(1f, "this.FinalValue", new SplineEasing(0.175, 0.885, 0.32, 1.275));
 
         var sAni = comp.CreateVector3KeyFrameAnimation();
         sAni.Duration = ani.Duration;

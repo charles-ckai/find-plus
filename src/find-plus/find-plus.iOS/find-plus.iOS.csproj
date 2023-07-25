@@ -14,8 +14,13 @@
 
   <ItemGroup>
     <PackageReference Include="Avalonia.iOS" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="WebView.Avalonia.iOS" Version="11.0.0.1" />
   </ItemGroup>
-
+	<ItemGroup>
+		<KnownRuntimePack Update="@(KnownRuntimePack)">
+			<LatestRuntimeFrameworkVersion Condition="'%(TargetFramework)' == 'TARGETFRAMEWORK'">EXISTINGVERSION</LatestRuntimeFrameworkVersion>
+		</KnownRuntimePack>
+	</ItemGroup>
   <ItemGroup>
 	  <ProjectReference Include="..\find-plus\find_plus.csproj" />
   </ItemGroup>

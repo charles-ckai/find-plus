@@ -5,29 +5,32 @@ using Avalonia;
 using Avalonia.Android;
 using Avalonia.ReactiveUI;
 using Application = Android.App.Application;
-
+using Avalonia.WebView.Android;
 namespace find_plus.Android
 {
-	[Activity(Theme = "@style/MyTheme.Splash", MainLauncher = true, NoHistory = true)]
-	public class SplashActivity : AvaloniaSplashActivity<App>
-	{
-		protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
-		{
-			return base.CustomizeAppBuilder(builder)
-				.WithInterFont()
-				.UseReactiveUI();
-		}
+    [Activity(Theme = "@style/MyTheme.Splash", MainLauncher = true, NoHistory = true)]
+    public class SplashActivity : AvaloniaSplashActivity<App>
+    {
+        protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
+        {
+            return base.CustomizeAppBuilder(builder)
+                .WithInterFont()
+                .UseReactiveUI().UseAndroidWebView();
+        }
 
-		protected override void OnCreate(Bundle? savedInstanceState)
-		{
-			base.OnCreate(savedInstanceState);
-		}
+        protected override void OnCreate(Bundle? savedInstanceState)
+        {
+            base.OnCreate(savedInstanceState);
+        }
 
-		protected override void OnResume()
-		{
-			base.OnResume();
+        protected override void OnResume()
+        {
+            base.OnResume();
 
-			StartActivity(new Intent(Application.Context, typeof(MainActivity)));
-		}
-	}
+            StartActivity(new Intent(Application.Context, typeof(MainActivity)));
+        }
+
+        
+
+    }
 }

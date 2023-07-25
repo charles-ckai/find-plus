@@ -1,5 +1,3 @@
-using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using Avalonia.ReactiveUI;
 using find_plus.ViewModels.Navigate;
@@ -11,7 +9,7 @@ public partial class SearchView : ReactiveUserControl<SearchViewModel>
 {
     public SearchView()
     {
-		this.WhenActivated(disposables => { });
-		AvaloniaXamlLoader.Load(this);
-	}
+        this.WhenActivated(disposables => { });
+        AvaloniaXamlLoader.Load(this);
+    }
 }

@@ -1,37 +1,29 @@
-﻿using Avalonia.Controls;
-using Avalonia.Platform.Storage;
-using find_plus.Views;
-using ReactiveUI;
-using Splat;
+﻿using ReactiveUI;
 using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Linq;
-using System.Reactive;
-using System.Text;
-using System.Threading.Tasks;
 namespace find_plus.ViewModels.Navigate
 {
-	public class DirectoryViewModel : ReactiveObject, IRoutableViewModel, IScreen
-	{
-		public RoutingState Router { get; } = new RoutingState();
+    public class DirectoryViewModel : ReactiveObject, IRoutableViewModel, IScreen
+    {
+        public RoutingState Router { get; } = new RoutingState();
 
-		public IScreen HostScreen { get; }
-		public string? UrlPathSegment => Guid.NewGuid().ToString().Substring(0, 5);
+        public IScreen HostScreen { get; }
+        public string? UrlPathSegment => Guid.NewGuid().ToString().Substring(0, 5);
 
 
-		public Avalonia.ReactiveUI.RoutedViewHost RouterControl  { get; set; }
-		
+        public Avalonia.ReactiveUI.RoutedViewHost RouterControl { get; set; }
 
-		public DirectoryViewModel(IScreen screen)
-		{
-			HostScreen = screen;
 
-			
-			
-			
-			//MessageBus.Current.Listen<IApplicationContext>("currentDirectoryPathChanged").InvokeCommand(CurrentDirectoryPathChangedCommand);
-		}
+#pragma warning disable CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑声明为可以为 null。
+        public DirectoryViewModel(IScreen screen)
+#pragma warning restore CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑声明为可以为 null。
+        {
+            HostScreen = screen;
 
-	}
+
+
+
+            //MessageBus.Current.Listen<IApplicationContext>("currentDirectoryPathChanged").InvokeCommand(CurrentDirectoryPathChangedCommand);
+        }
+
+    }
 }
