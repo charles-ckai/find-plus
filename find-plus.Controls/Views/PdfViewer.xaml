@@ -8,7 +8,14 @@
              xmlns:local="clr-namespace:find_plus.Controls.Views"
              mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="800">
-    <Grid>
-            
-    </Grid>
+    <cc:PdfViewerControl
+            x:Name="pdfviewer1"
+            Grid.RowSpan="3"
+            Margin="8px,40px,8px,8px"
+            AllowDrop="True"
+            BorderThickness="1px"
+            BorderBrush="{DynamicResource BorderAlt}"
+            WarnBeforeClose="False"
+            ItemSource="{Binding Path=DocumentStream}"
+            ZoomMode="FitWidth" />
 </UserControl>
