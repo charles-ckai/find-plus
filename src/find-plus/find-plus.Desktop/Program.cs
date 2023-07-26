@@ -1,6 +1,5 @@
 ﻿using Avalonia;
 using Avalonia.ReactiveUI;
-using Avalonia.WebView.Desktop;
 using System;
 
 namespace find_plus.Desktop
@@ -20,7 +19,6 @@ namespace find_plus.Desktop
 				.UsePlatformDetect()
 				.WithInterFont()
 				.LogToTrace()
-				.UseReactiveUI()
-				.UseDesktopWebView(); 
+				.UseReactiveUI(); 
 	}
 }

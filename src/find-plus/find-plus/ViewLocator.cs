@@ -2,13 +2,14 @@ using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using find_plus.ViewModels;
 using System;
+using Control = Avalonia.Controls.Control;
 
 namespace find_plus
 {
     public class ViewLocator : IDataTemplate
     {
 #pragma warning disable CS8767 // 参数类型中引用类型的为 Null 性与隐式实现的成员不匹配(可能是由于为 Null 性特性)。
-        public Control Build(object data)
+        public Avalonia.Controls.Control Build(object data)
 #pragma warning restore CS8767 // 参数类型中引用类型的为 Null 性与隐式实现的成员不匹配(可能是由于为 Null 性特性)。
         {
             if (data is null)

@@ -10,6 +10,7 @@ using AvaloniaEdit.TextMate;
 using System.Collections.Generic;
 using System.IO;
 using TextMateSharp.Grammars;
+using Brushes = Avalonia.Media.Brushes;
 using File = System.IO.File;
 
 namespace find_plus.Views.ContentViews.Contents;

@@ -14,11 +14,11 @@ using System.Threading.Tasks;
 
 namespace find_plus.Views
 {
-    public partial class MainWindow : AppWindow
+    public partial class MainWindow :  AppWindow
     {
 
 #pragma warning disable CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑声明为可以为 null。
-        public static Window Instance { get; private set; }
+        public static AppWindow Instance { get; private set; }
 #pragma warning restore CS8618 // 在退出构造函数时，不可为 null 的字段必须包含非 null 值。请考虑声明为可以为 null。
         public MainWindow()
         {
@@ -33,7 +33,7 @@ namespace find_plus.Views
             //SplashScreen = new MainAppSplashScreen(this);
             TitleBar.ExtendsContentIntoTitleBar = true;
             TitleBar.TitleBarHitTestType = TitleBarHitTestType.Complex;
-
+          
         }
         protected override void OnOpened(EventArgs e)
         {
@@ -77,7 +77,7 @@ namespace find_plus.Views
             if (ActualThemeVariant == ThemeVariant.Dark)
             {
                 var color = this.TryFindResource("SolidBackgroundFillColorBase",
-                    ThemeVariant.Dark, out var value) ? (Color2)(Color)value : new Color2(32, 32, 32);
+                    ThemeVariant.Dark, out var value) ? (Color2)(Avalonia.Media.Color)value : new Color2(32, 32, 32);
 
                 color = color.LightenPercent(-0.8f);
 
@@ -87,7 +87,7 @@ namespace find_plus.Views
             {
                 // Similar effect here
                 var color = this.TryFindResource("SolidBackgroundFillColorBase",
-                    ThemeVariant.Light, out var value) ? (Color2)(Color)value : new Color2(243, 243, 243);
+                    ThemeVariant.Light, out var value) ? (Color2)(Avalonia.Media.Color)value : new Color2(243, 243, 243);
 
                 color = color.LightenPercent(0.5f);
 
