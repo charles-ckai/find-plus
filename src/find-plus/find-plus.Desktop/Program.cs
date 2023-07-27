@@ -1,5 +1,6 @@
 ﻿using Avalonia;
 using Avalonia.ReactiveUI;
+using find_plus.NativeControls.Win;
 using System;
 
 namespace find_plus.Desktop
@@ -19,6 +20,9 @@ namespace find_plus.Desktop
 				.UsePlatformDetect()
 				.WithInterFont()
 				.LogToTrace()
-				.UseReactiveUI(); 
+				.UseReactiveUI().AfterSetup((builder) =>
+				{
+                    
+                }); 
 	}
 }

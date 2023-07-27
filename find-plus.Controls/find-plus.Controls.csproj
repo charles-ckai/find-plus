@@ -8,12 +8,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.1" />
     <PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" Version="1.1.39" />
     <PackageReference Include="Syncfusion.PdfViewer.WPF" Version="22.1.39" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Folder Include="Models\" />
+    <PackageReference Include="Syncfusion.SfSkinManager.WPF" Version="22.1.39" />
+    <PackageReference Include="Syncfusion.Themes.Windows11Dark.WPF" Version="22.1.39" />
+    <PackageReference Include="Syncfusion.Themes.Windows11Light.WPF" Version="22.1.39" />
   </ItemGroup>
 
   <ItemGroup>

@@ -22,13 +22,13 @@ namespace find_plus.Views
 
             AvaloniaXamlLoader.Load(this);
 
-            this.WhenActivated(disposables =>
-            {
-                _control = this.FindControl<ContentControl>("contentControl");
-                WpfEmbed embedSample = new WpfEmbed(new MyUserControl());
-                _control.Content = embedSample;
+            //this.WhenActivated(disposables =>
+            //{
+            //    _control = this.FindControl<ContentControl>("contentControl");
+            //    WpfEmbed embedSample = new WpfEmbed(new MyUserControl());
+            //    _control.Content = embedSample;
 
-            });
+            //});
           
 
         }

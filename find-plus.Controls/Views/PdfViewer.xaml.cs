@@ -1,4 +1,6 @@
-﻿using System;
+﻿using find_plus.Controls.Models;
+using find_plus.Controls.ViewModels;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -18,11 +20,47 @@ namespace find_plus.Controls.Views
     /// <summary>
     /// PdfViewer.xaml 的交互逻辑
     /// </summary>
-    public partial class PdfViewer : UserControl
+    public partial class PdfViewer : UserControl, IDisposable
     {
-        public PdfViewer()
+
+        private PdfViewInfo _pdfViewInfo;
+        public PdfViewer(PdfViewInfo pdfViewInfo)
         {
+            _pdfViewInfo= pdfViewInfo;
             InitializeComponent();
+            
+            DataContext = new PdfViewerViewModel(pdfViewInfo);
+            pdfviewer1.ToolbarSettings.ShowFileTools = false;
+            pdfviewer1.ToolbarSettings.ShowAnnotationTools = false;
+#if !DEBUG
+pdfviewer1.EnableNotificationBar = false;
+#endif
         }
+
+        //protected override void OnInitialized(EventArgs e)
+        //{
+        //    base.OnInitialized(e);
+        //    this.Dispatcher.Invoke(new Action(() => { pdfviewer1.Load(_pdfViewInfo.Path); }));
+
+           
+        //}
+
+        public void Dispose()
+        {
+            pdfviewer1.Unload(true);
+            pdfviewer1 = null;
+            if (this.DataContext is PdfViewerViewModel pdfViewerViewModel)
+            {
+
+                pdfViewerViewModel.FilePath.Dispose();
+
+                this.DataContext = null;
+            }
+          
+            // Suppress finalization.
+            GC.SuppressFinalize(this);
+        }
+
+       
     }
 }

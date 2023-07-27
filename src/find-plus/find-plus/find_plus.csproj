@@ -16,6 +16,20 @@
   </ItemGroup>
 
   
+  <ItemGroup>
+    <AvaloniaXaml Remove="NativeControls\Gtk\**" />
+    <AvaloniaXaml Remove="NativeControls\Mac\**" />
+    <Compile Remove="NativeControls\Gtk\**" />
+    <Compile Remove="NativeControls\Mac\**" />
+    <EmbeddedResource Remove="NativeControls\Gtk\**" />
+    <EmbeddedResource Remove="NativeControls\Mac\**" />
+    <None Remove="NativeControls\Gtk\**" />
+    <None Remove="NativeControls\Mac\**" />
+    <Page Remove="NativeControls\Gtk\**" />
+    <Page Remove="NativeControls\Mac\**" />
+  </ItemGroup>
+
+  
 
 
   

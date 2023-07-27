@@ -4,18 +4,22 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:cc="clr-namespace:Syncfusion.Windows.PdfViewer;assembly=Syncfusion.PdfViewer.WPF"
-
-             xmlns:local="clr-namespace:find_plus.Controls.Views"
+            xmlns:syncfusion="http://schemas.syncfusion.com/wpf"
+			xmlns:syncfusionskin ="clr-namespace:Syncfusion.SfSkinManager;assembly=Syncfusion.SfSkinManager.WPF"
              mc:Ignorable="d" 
+                 syncfusionskin:SfSkinManager.Theme="{syncfusionskin:SkinManagerExtension ThemeName=Windows11Light, FluentHoverEffectMode=Border}"
+
              d:DesignHeight="450" d:DesignWidth="800">
-    <cc:PdfViewerControl
+
+    <cc:PdfViewerControl  
             x:Name="pdfviewer1"
-            Grid.RowSpan="3"
-            Margin="8px,40px,8px,8px"
+            WarnBeforeClose="False"
             AllowDrop="True"
             BorderThickness="1px"
-            BorderBrush="{DynamicResource BorderAlt}"
-            WarnBeforeClose="False"
-            ItemSource="{Binding Path=DocumentStream}"
+            
+           
+            ItemSource="{Binding Path=FilePath}"
             ZoomMode="FitWidth" />
+
+
 </UserControl>

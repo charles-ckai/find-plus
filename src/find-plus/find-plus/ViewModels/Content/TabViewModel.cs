@@ -4,6 +4,7 @@ using find_plus.Models.Navigates;
 using find_plus.Views.ContentViews.Contents;
 using ReactiveUI;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
 using System.Reactive;
 
@@ -77,7 +78,15 @@ namespace find_plus.ViewModels.Content
 
         private UserControl GetView(string path)
         {
-            return new TextView(path);
+            var fileExtension=Path.GetExtension(path);
+            switch (fileExtension.ToLower())
+            {
+                case ".pdf":
+                    return new PdfView(new Controls.Models.PdfViewInfo() { Path = path });
+                default:
+                    return new TextView(path);
+            }
+            
         }
     }
 }

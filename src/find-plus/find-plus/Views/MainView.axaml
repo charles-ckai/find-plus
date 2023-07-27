@@ -109,8 +109,8 @@
 					</i:Interaction.Behaviors>
 				</GridSplitter>
 				<Border Grid.Column="3" >
-					<ContentControl x:Name="contentControl"></ContentControl>
-					<!--<contentViews:TabView/>-->
+					<!--<ContentControl x:Name="contentControl"></ContentControl>-->
+					<contentViews:TabView/>
 					<!--<BlazorWebView HostPage="wwwroot/index.html"/>-->
 				</Border>
 			</Grid>

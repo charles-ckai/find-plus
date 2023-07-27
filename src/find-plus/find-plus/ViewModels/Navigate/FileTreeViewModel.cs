@@ -96,10 +96,13 @@ namespace find_plus.ViewModels.Navigate
                     else
                         thisnode.Subs = subFiles;
                 }
-
-                subfolders.Add(thisnode);
             }
-
+            var files = GetSubFiles(strPath);
+            if (subfolders != null)
+                subfolders.AddRange(files);
+            else
+                subfolders = files;
+            
             return subfolders;
         }
         public ReactiveCommand<IApplicationContext, Unit> CurrentDirectoryPathChangedCommand { get; set; }

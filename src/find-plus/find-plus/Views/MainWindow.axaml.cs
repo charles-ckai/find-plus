@@ -33,7 +33,10 @@ namespace find_plus.Views
             //SplashScreen = new MainAppSplashScreen(this);
             TitleBar.ExtendsContentIntoTitleBar = true;
             TitleBar.TitleBarHitTestType = TitleBarHitTestType.Complex;
-          
+
+#if DEBUG
+            this.AttachDevTools();
+#endif
         }
         protected override void OnOpened(EventArgs e)
         {
