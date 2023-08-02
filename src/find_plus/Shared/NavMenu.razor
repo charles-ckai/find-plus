@@ -1,0 +1,61 @@
+﻿@using Microsoft.Extensions.Localization;
+@using Syncfusion.Blazor.DropDowns
+@using Syncfusion.Blazor.Popups
+@using Syncfusion.Blazor.Lists
+
+
+<SfListBox Height="100%" @ref="@SfList" DataSource="@List" CssClass="e-list-nav" TValue="NavData[]" TItem="NavData">
+	<ListBoxFieldSettings Text="Text" Value="Id"></ListBoxFieldSettings>
+	<ListBoxTemplates TItem="NavData">
+		<ItemTemplate>
+			<div>
+				<SfTooltip Content="@context.Text" Position="Position.RightCenter">
+					<SfIcon style="font-size:32px" IconCss="@context.IconCss" Size="IconSize.Large" />
+				</SfTooltip>
+			</div>
+		</ItemTemplate>
+	</ListBoxTemplates>
+	<ListBoxEvents TValue="NavData[]" Created="created" ValueChange="change" TItem="NavData"></ListBoxEvents>
+
+</SfListBox>
+<style>
+	.e-listbox-container.e-list-nav .e-list-item {
+		height: auto;
+		line-height: inherit;
+	}
+</style>
+@code {
+
+
+	SfListBox<NavData[], NavData> SfList;
+
+	public List<NavData> List = new List<NavData>
+	{
+		new NavData {Id="1", Text =Resources.Localization.Resources.Explorer, IconCss = "e-icons e-bring-forward"},
+		new NavData {Id="2",Text = Resources.Localization.Resources.Search, IconCss = "e-icons e-search" },
+
+	};
+	public class NavData
+	{
+		public string Id { get; set; }
+		public string Text { get; set; }
+		public string IconCss { get; set; }
+		public string Description { get; set; }
+	}
+
+	[Parameter]
+	public EventCallback<NavData> OnNavSelected { get; set; }
+
+	private async Task change(ListBoxChangeEventArgs<NavData[], NavData> args)
+	{
+		await OnNavSelected.InvokeAsync(args.Value.FirstOrDefault());
+	}
+	public NavData[] Value { get; set; }
+	private async Task created(object args)
+	{
+		Value = new[] { List.First() };
+		await SfList.SelectItemsAsync(this.Value, true);
+	}
+
+
+}
