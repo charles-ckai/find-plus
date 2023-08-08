@@ -1,0 +1,106 @@
+﻿@using System.ComponentModel;
+@using CommunityToolkit.Mvvm.Messaging;
+@using Syncfusion.Blazor.Spinner
+@using System.Collections.ObjectModel;
+@using find_plus.Common.Folder
+@using find_plus.Common;
+@inject ApplicationContext context
+<div class="control_wrapper">
+	<span>@context.CurrentDirectoyPath</span>
+
+	@*<SfSpinner Size="40" Label="Fluent" Type="SpinnerType.Fluent" Visible="@spinnering">
+
+	</SfSpinner>*@
+
+	<SfTreeView TValue="Node" LoadOnDemand="false">
+		<TreeViewFieldsSettings DataSource="@TreeDataSource" Id="FullPath" ParentID="PPath" HasChildren="HasChild" Text="NodeText" Expanded="Expanded"></TreeViewFieldsSettings>
+		<TreeViewEvents TValue="Node" NodeClicked="NodeClick" NodeExpanding="NodeExpanding"></TreeViewEvents>
+	</SfTreeView>
+
+</div>
+<style>
+	/* Sample specific styles */
+	.control_wrapper {
+		margin: auto;
+		border: 1px solid #dddddd;
+		border-radius: 3px;
+		max-height: 100%;
+		overflow: auto;
+	}
+</style>
+@code {
+
+	private NodeData clickNode;
+
+	private List<Node> TreeDataSource = new List<Node>();
+
+	private bool spinnering = false;
+	protected override void OnInitialized()
+	{
+		base.OnInitialized();
+		context.PropertyChanged += ApplicationPropertyChanged;
+		InitFileTree();
+	}
+	protected override void OnAfterRender(bool firstRender)
+	{
+		base.OnAfterRender(firstRender);
+
+	}
+
+	private void ApplicationPropertyChanged(object? sender, PropertyChangedEventArgs e)
+	{
+		if (e.PropertyName == nameof(ApplicationContext.CurrentDirectoyPath) && !string.IsNullOrWhiteSpace(context.CurrentDirectoyPath))
+		{
+			InitFileTree();
+		}
+	}
+	public List<string> ExpandedNodes = new List<string>();
+
+	private void InitFileTree()
+	{
+		if (!Directory.Exists(context.CurrentDirectoyPath))
+			return;
+		spinnering = true;
+		TreeDataSource = FolderExtentions.GetCurrentDirAndFile(context.CurrentDirectoyPath);
+		spinnering = false;
+		StateHasChanged();
+	}
+	// Specifies the event handler for NodeExpanding event in the TreeView component.
+	public void NodeExpanding(NodeExpandEventArgs args)
+	{
+		if (!ExpandedNodes.Contains(args.NodeData.Id))
+		{
+			var trees = FolderExtentions.GetCurrentDirAndFile(args.NodeData.Id, true);
+			TreeDataSource.AddRange(trees);
+			ExpandedNodes.Add(args.NodeData.Id);
+			StateHasChanged();
+		}
+	}
+	public void NodeClick(NodeClickEventArgs args)
+	{
+		if (args.NodeData.HasChildren) return;
+		if (clickNode?.Id == args.NodeData.Id)
+		{
+			var fileItem = TreeDataSource.FirstOrDefault(x => x.FullPath == args.NodeData.Id && x.IsLeaf);
+
+			if (fileItem != null)
+			{
+				WeakReferenceMessenger.Default.Send(new AddTabItem(fileItem));
+				clickNode = null;
+			}
+
+		}
+		else
+		{
+			clickNode = args.NodeData;
+			Task.Factory.StartNew(async () =>
+			{
+				await Task.Delay(500);
+				clickNode = null;
+
+			});
+		}
+
+
+	}
+}

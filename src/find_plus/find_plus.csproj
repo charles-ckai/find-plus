@@ -22,7 +22,8 @@
         <!-- Versions -->
         <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
         <ApplicationVersion>1</ApplicationVersion>
-
+		<WasmNativeStrip>true</WasmNativeStrip>
+		<WasmBuildNative>true</WasmBuildNative>
 		<SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">14.2</SupportedOSPlatformVersion>
         <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'maccatalyst'">14.0</SupportedOSPlatformVersion>
         <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
@@ -52,13 +53,16 @@
     </ItemGroup>
 
     <ItemGroup>
+        <PackageReference Include="CommunityToolkit.Maui" Version="5.2.0" />
+        <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.1" />
         <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="7.0.0" />
 		<PackageReference Include="Microsoft.Extensions.Localization" Version="7.0.5" />
+		<PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" Version="2.88.3" />
 		<PackageReference Include="Syncfusion.Blazor.Buttons" Version="22.2.5" />
 
 		
 		<PackageReference Include="Syncfusion.Blazor.Navigations" Version="22.2.5" />
-        <PackageReference Include="Syncfusion.Blazor.PdfViewer" Version="22.2.5" />
+        <PackageReference Include="Syncfusion.Blazor.SfPdfViewer" Version="22.2.5" />
         <PackageReference Include="Syncfusion.Blazor.Themes" Version="22.2.5" />
         <PackageReference Include="Syncfusion.Licensing" Version="22.2.5" />
 		<PackageReference Include="Syncfusion.Blazor.Grid" Version="22.2.5" />
@@ -68,6 +72,10 @@
 		
 
 	</ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\find-plus.Common\find-plus.Common.csproj" />
+    </ItemGroup>
 
     <ItemGroup>
       <Compile Update="Resources\Localization\Resources.Designer.cs">
@@ -81,7 +89,9 @@
         <DependentUpon>SfResources.resx</DependentUpon>
       </Compile>
     </ItemGroup>
-
+	<ItemGroup>
+		<NativeFileReference Include="$(SkiaSharpStaticLibraryPath)\2.0.23\*.a" />
+	</ItemGroup>
     <ItemGroup>
       <EmbeddedResource Update="Resources\Localization\Resources.resx">
         <Generator>PublicResXFileCodeGenerator</Generator>

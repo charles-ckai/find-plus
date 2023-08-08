@@ -1,0 +1,69 @@
+﻿@using Syncfusion.Blazor.Navigations
+@using System.Collections.ObjectModel;
+@using find_plus.Common;
+@using find_plus.Common.Folder;
+@using find_plus.Pages.Contents;
+<SfTab CssClass="dynamic-tabs" ShowCloseButton=true>
+	<TabAnimationSettings>
+		<TabAnimationPrevious Effect="AnimationEffect.SlideTopIn"></TabAnimationPrevious>
+		<TabAnimationNext Effect="AnimationEffect.SlideBottomIn"></TabAnimationNext>
+	</TabAnimationSettings>
+	<TabItems>
+		@if (TabItems != null && TabItems.Count > 0)
+		{
+			@foreach (TabData Item in TabItems)
+			{
+				<TabItem>
+					<HeaderTemplate>
+						<span>@(Item.Node.NodeText)</span>
+					</HeaderTemplate>
+					<ContentTemplate>
+						<div>@(Item.TabContent)</div>
+					</ContentTemplate>
+				</TabItem>
+			}
+		}
+	</TabItems>
+</SfTab>
+@code {
+	int i;
+	public class TabData
+	{
+		public Node Node { get; set; }
+		public RenderFragment TabContent { get; set; }
+
+	}
+	RenderFragment FragmentContent(Type type,string filePath) => builder =>
+	{
+
+		builder.OpenComponent(0, type);
+		builder.AddAttribute(1, "FilePath", filePath);
+		builder.CloseComponent();
+
+	};
+	ObservableCollection<TabData> TabItems { get; set; }
+	protected override void OnInitialized()
+	{
+		TabItems = new ObservableCollection<TabData>();
+
+		i = TabItems.Count();
+	}
+
+	public void Receive(AddTabItem message)
+	{
+		if (message.Value != null)
+		{
+			addTab(message.Value);
+		}
+	}
+	private void addTab(Node node)
+	{
+		i++;
+		TabItems.Add(new TabData()
+			{
+				Node = node,
+				TabContent = FragmentContent(typeof(PdfViewer),node.FullPath)
+			});
+		StateHasChanged();
+	}
+}

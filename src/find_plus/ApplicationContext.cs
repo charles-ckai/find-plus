@@ -1,8 +1,11 @@
 ﻿
 
+
+using System.ComponentModel;
+
 namespace find_plus
 {
-    public class ApplicationContext 
+    public class ApplicationContext : INotifyPropertyChanged
     {
         private string currentDirectoryPath;
 
@@ -15,8 +18,11 @@ namespace find_plus
             set
             {
                 currentDirectoryPath = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentDirectoyPath)));
+
             }
         }
 
+        public event PropertyChangedEventHandler PropertyChanged;
     }
 }

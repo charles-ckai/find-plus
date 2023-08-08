@@ -7,96 +7,105 @@
 @using Syncfusion.Blazor.Layouts
 @using Syncfusion.Blazor.Lists
 @using Syncfusion.Blazor.RichTextEditor;
+@using System.ComponentModel;
 @using find_plus.Pages;
+@using find_plus.Pages.Nav;
+
+<div style="display:flex;height:100vh">
+	@*<SfSidebar IsOpen="true" Type="SidebarType.Slide">
+	<ChildContent>
+
+	<div class="text-content" style="text-align: center;">
+	<div class="top-row px-4">
+	<CultureSwitcher />
+
+	</div>
+	<main>
+	@Body
+	</main>
+	</div>
+	</ChildContent>
+	</SfSidebar>*@
+	<div class="Nav">
+		<NavMenu OnNavSelected="@onNavSelected" />
+	</div>
+
+	<div class="main" style="padding:0">
+		<SfSplitter CssClass="outlook-splitter">
+			<SplitterEvents></SplitterEvents>
+			<SplitterPanes>
+				<SplitterPane Size="28%">
+
+					@*<DynamicComponent type="@componentType"  Parameters="@parameters"></DynamicComponent>*@
+
+					<StatefulDynamicComponent ComponentType="@componentType"></StatefulDynamicComponent>
+
+					@*@{
+					switch (currentMenu?.Id)
+					{
+					case "1":
+					<OpenFolder @ref="@openFolder"> </OpenFolder>
+					break;
+					case "2":
+					<Counter @ref="@counter"> </Counter>
+					break;
+					}
+					}*@
+				</SplitterPane>
+
+				<SplitterPane Size="37%" Min="30%">
+					<TabView></TabView>
+				</SplitterPane>
+			</SplitterPanes>
+		</SfSplitter>
+	</div>
+
+</div>
 
 
-	<SfSidebar>
-		<ChildContent>
-			<NavMenu OnNavSelected="@onNavSelected" />
-			@* <div class="text-content" style="text-align: center;">
-			<div class="top-row px-4">
-			<CultureSwitcher />
-
-			</div>
-			<main>
-			@Body
-			</main>
-			</div>*@
-		</ChildContent>
-	</SfSidebar>
-
-	<SfSplitter  Height="100%" CssClass="outlook-splitter">
-		<SplitterEvents ></SplitterEvents>
-		<SplitterPanes>
-			<SplitterPane Size="28%">
-				<DynamicComponent type="@componentType"  Parameters="@parameters"></DynamicComponent>
-			</SplitterPane>
-
-			<SplitterPane Size="37%" Min="30%">
-				
-			</SplitterPane>
-		</SplitterPanes>
-	</SfSplitter>
 
 
 
 
 @code {
-	private Type componentType=typeof(OpenFolder);
-	private IDictionary<string, object> parameters;
-	private List<TreeData> localData = new List<TreeData>()
-	{
-		new TreeData { Id = 1, Name = "Favorites",  HasChild = true, },
-		new TreeData { Id = 2, Pid = 1,  Name = "Sales Reports",  Count = 4 },
-		new TreeData { Id = 3, Pid = 1, Name = "Sent Items" },
-		new TreeData { Id = 4, Pid = 1, Name = "Marketing Reports", Count = 6 },
-		new TreeData { Id = 5, HasChild = true, Name = "Andrew Fuller", Expanded = true },
-		new TreeData { Id = 6, Pid = 5, Name = "Inbox", Selected = true, Count = 20 },
-		new TreeData { Id = 7, Pid = 5, Name = "Drafts", Count = 5 },
-		new TreeData { Id = 8, Pid = 5, Name = "Deleted Items" },
-		new TreeData { Id = 9, Pid = 5, Name = "Sent Items"  },
-		new TreeData { Id = 10, Pid = 5, Name = "Sales Reports", Count = 4 },
-		new TreeData { Id = 11, Pid = 5, Name = "Marketing Reports", Count = 6 },
-		new TreeData { Id = 12, Pid = 5, Name = "Outbox" },
-		new TreeData { Id = 13, Pid = 5, Name = "Junk Email" },
-		new TreeData { Id = 14, Pid = 5, Name = "RSS Feed" },
-		new TreeData { Id = 15, Pid = 5, Name = "Trash" }
-	};
-	private List<DataModel> dataSource = new List<DataModel>()
-	{
-		new DataModel { Name= "Selma Tally", Content1="Apology marketing email", Content2="Hello Ananya Singleton", Id = "1", Order = 0},
-		new DataModel { Name= "Illa Russo", Content1="Annual conference", Content2="Hi jeani Moresa", Id = "4", Order = 0},
-		new DataModel { Name= "Camden Macmellon", Content1="Reference request - Camden hester", Content2="Hello Kerry Best", Id = "3", Order = 0},
-		new DataModel { Name= "Garth Owen", Content1="Application for Graphic designer", Content2="Hello Illa Russo", Id = "2", Order = 0},
-		new DataModel { Name= "Ursula Patterson", Content1="Software Developer Interview", Content2="Hello Kerry best", Id = "5", Order = 0},
-	 };
-	public class DataModel
-	{
-		public string Name { get; set; }
-		public string Content1 { get; set; }
-		public string Content2 { get; set; }
-		public string Id { get; set; }
-		public int Order { get; set; }
-	}
-	public class TreeData
-	{
-		public int Id { get; set; }
-		public int? Pid { get; set; }
-		public string Name { get; set; }
-		public bool HasChild { get; set; }
-		public bool Expanded { get; set; }
-		public int Count { get; set; }
-		public bool Selected { get; set; }
-	}
 
+	private object Page;
+	private NavMenu.NavData currentMenu;
+	private Counter counter;
+	private Type componentType = typeof(OpenFolder);
+	private IDictionary<string, object> parameters;
 
 	private void onNavSelected(NavMenu.NavData data)
 	{
-		if(data.Id=="1")
-			componentType = typeof(OpenFolder);
-		else 
-			componentType = typeof(Counter);
+		if (data.Id == "1")
+		{
+			if (string.IsNullOrWhiteSpace(context.CurrentDirectoyPath))
+			{
+				componentType = typeof(OpenFolder);
+			}
+			else
+			{
+				componentType = typeof(FileTree);
+			}
+		}
 
+		else
+			componentType = typeof(Component1);
+		currentMenu = data;
+
+	}
+	protected override void OnInitialized()
+	{
+		base.OnInitialized();
+		context.PropertyChanged += ApplicationPropertyChanged;
+	}
+	private void ApplicationPropertyChanged(object? sender, PropertyChangedEventArgs e)
+	{
+		if (e.PropertyName == nameof(ApplicationContext.CurrentDirectoyPath))
+		{
+			componentType = typeof(FileTree);
+			StateHasChanged();
+		}
 	}
 }
 
@@ -104,23 +113,23 @@
 
 @code {
 
-	protected override async Task OnAfterRenderAsync(bool firstRender)
-	{
-		await base.OnAfterRenderAsync(firstRender);
-		var result = await JS.InvokeAsync<string>("window.cultureInfo.get");
-		CultureInfo culture;
-		if (result != null)
-		{
-			culture = new CultureInfo(result);
-		}
-		else
-		{
-			culture = new CultureInfo("en-US");
-			await JS.InvokeVoidAsync("cultureInfo.set", "en-US");
-		}
-		CultureInfo.DefaultThreadCurrentCulture = culture;
-		CultureInfo.DefaultThreadCurrentUICulture = culture;
-	}
+	//protected override async Task OnAfterRenderAsync(bool firstRender)
+	//{
+	//	await base.OnAfterRenderAsync(firstRender);
+	//	var result = await JS.InvokeAsync<string>("window.cultureInfo.get");
+	//	CultureInfo culture;
+	//	if (result != null)
+	//	{
+	//		culture = new CultureInfo(result);
+	//	}
+	//	else
+	//	{
+	//		culture = new CultureInfo("en-US");
+	//		await JS.InvokeVoidAsync("cultureInfo.set", "en-US");
+	//	}
+	//	CultureInfo.DefaultThreadCurrentCulture = culture;
+	//	CultureInfo.DefaultThreadCurrentUICulture = culture;
+		//}
 
 
 }
