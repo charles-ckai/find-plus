@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 
 namespace find_plus.Desktop.ViewModels
 {
-	public class FileTreeViewModel : ObservableObject, IRecipient<CurrentPathChanged>
+	public partial class FileTreeViewModel : ObservableObject, IRecipient<CurrentPathChanged>
 	{
 		private ObservableCollection<FileTreeItem> items;
 
@@ -27,10 +27,12 @@ namespace find_plus.Desktop.ViewModels
 			WeakReferenceMessenger.Default.Register<CurrentPathChanged>(this);
 
 		}
-
+		[ObservableProperty]
+		private string currentPath;
 
 		public void Receive(CurrentPathChanged message)
 		{
+			CurrentPath = message.Value;
 			Items = GetSubfolders(message.Value);
 		}
 		private ObservableCollection<FileTreeItem> GetSubFiles(string strPath)

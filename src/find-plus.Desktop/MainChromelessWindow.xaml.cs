@@ -31,11 +31,12 @@ namespace find_plus.Desktop
 		private MainViewModel viewModel;
 		public MainChromelessWindow()
 		{
-			SfSkinManager.SetTheme(this, new Theme() { ThemeName = "Windows11Light", ScrollBarMode = ScrollBarMode.Compact });
+			SfSkinManager.SetTheme(this, new Theme("Windows11Light") { ScrollBarMode = ScrollBarMode.Compact  });
 
 			InitializeComponent();
 
 			System.Threading.Thread.CurrentThread.CurrentUICulture = new System.Globalization.CultureInfo("zh-CN");
+			MainViewModel.NavigationService = navigateFrame.NavigationService;
 
 			viewModel = App.Current.Services.GetRequiredService<MainViewModel>();
 			this.DataContext= viewModel;

@@ -1,5 +1,7 @@
 ﻿using find_plus.Desktop.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
+using Syncfusion.SfSkinManager;
+using Syncfusion.Windows.Tools.Controls;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -21,10 +23,10 @@ namespace find_plus.Desktop.Views
     /// MainTabView.xaml 的交互逻辑
     /// </summary>
     public partial class MainTabView : UserControl
-    {
+	{
         public MainTabView()
-        {
-            InitializeComponent();
+		{
+			InitializeComponent();
             DataContext = App.Current.Services.GetRequiredService<TabViewModel>();
         }
     }

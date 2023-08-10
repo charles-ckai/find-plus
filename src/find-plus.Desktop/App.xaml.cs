@@ -1,7 +1,9 @@
 ﻿using CommunityToolkit.Mvvm.Messaging;
 using find_plus.Desktop.ViewModels;
 using find_plus.Desktop.Views;
+using find_plus.Desktop.Views.Navi;
 using Microsoft.Extensions.DependencyInjection;
+using Syncfusion.SfSkinManager;
 using System;
 using System.Collections.Generic;
 using System.Configuration;
@@ -19,6 +21,8 @@ namespace find_plus.Desktop
 	{
         public App()
         {
+			SfSkinManager.ApplyStylesOnApplication = true;
+
 			Syncfusion.Licensing.SyncfusionLicenseProvider.RegisterLicense("MjYyNjk1OEAzMjMyMmUzMDJlMzBZL1Z4Ui9TUlhvYUptQTNIU1Mzck1vNHExSWNpUTR1VzZlWUhyZDFTYk1jPQ==");
 			Services = ConfigureServices();
 		}
@@ -49,7 +53,10 @@ namespace find_plus.Desktop
 			services.AddSingleton<MainViewModel>();
 			services.AddSingleton<FileTreeViewModel>();
 			services.AddSingleton<TabViewModel>();
+			services.AddSingleton<OpenFolderView>();
 
+			services.AddSingleton<DirecotryTree>();
+			services.AddSingleton<SearchView>();
 
 			return services.BuildServiceProvider();
 		}

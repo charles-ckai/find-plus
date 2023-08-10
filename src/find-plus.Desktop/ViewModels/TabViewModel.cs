@@ -1,4 +1,5 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using find_plus.Desktop.Message;
 using find_plus.Desktop.Models;
@@ -13,12 +14,18 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Controls;
+using System.Windows.Input;
 using static System.Windows.Forms.VisualStyles.VisualStyleElement.Tab;
 
 namespace find_plus.Desktop.ViewModels
 {
 	public partial class TabViewModel : ObservableObject, IRecipient<AddTabItem>
 	{
+		public TabViewModel()
+		{
+			TabItems = new ObservableCollection<TabItemInfo>();
+			WeakReferenceMessenger.Default.Register(this);
+		}
 
 		private ObservableCollection<TabItemInfo> tabItems;
 
@@ -29,15 +36,17 @@ namespace find_plus.Desktop.ViewModels
 		}
 
 		[ObservableProperty]
-		public TabItemInfo selectTab;
-	
+		public TabItemInfo selectItem;
 
-        public TabViewModel()
-        {
-			TabItems = new ObservableCollection<TabItemInfo>();
-			WeakReferenceMessenger.Default.Register(this);
+		[RelayCommand]
+		private void CloseTab(TabItemInfo? tabItemInfo)
+		{
+			if (tabItemInfo == null) return;
+			var index = TabItems.IndexOf(tabItemInfo);
+			if (index == -1) return;
+			tabItems.RemoveAt(index);
 		}
-        public void Receive(AddTabItem message)
+		public void Receive(AddTabItem message)
 		{
 			var node = message.Value;
 			if (node == null) return;
@@ -46,24 +55,26 @@ namespace find_plus.Desktop.ViewModels
 
 			if (tabItem != null)
 			{
-				SelectTab = tabItem;
+				SelectItem = tabItem;
 				return;
 
 			}
+
 			var item = new TabItemInfo()
 			{
 				Header = new TabHeaderInfo
 				{
-					Icon = "Document",
+					Icon = "File",
 
 					Path = node.Path,
 					Title = node.Name
 				},
 				Content = GetView
-			(node.Path)
+		(node.Path)
 			};
 			TabItems.Add(item);
-			SelectTab = item;
+			SelectItem = item;
+
 		}
 		private UserControl GetView(string path)
 		{

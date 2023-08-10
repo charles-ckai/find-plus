@@ -124,6 +124,15 @@ namespace find_plus.Desktop.Resources.Localization {
         }
         
         /// <summary>
+        ///   查找类似 The PDF document is corrupted. 的本地化字符串。
+        /// </summary>
+        public static string The_PDF_document_is_corrupted_ {
+            get {
+                return ResourceManager.GetString("The PDF document is corrupted.", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   查找类似 You have not yet opened a folder. 的本地化字符串。
         /// </summary>
         public static string You_have_not_yet_opened_a_folder_ {

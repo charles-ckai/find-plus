@@ -1,6 +1,7 @@
 ﻿
 using find_plus.Desktop.Models;
 using find_plus.Desktop.ViewModels;
+using Syncfusion.SfSkinManager;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -26,9 +27,12 @@ namespace find_plus.Desktop.Views.Contents
 
         private PdfViewInfo _pdfViewInfo;
         public PdfViewer(PdfViewInfo pdfViewInfo)
-        {
-            _pdfViewInfo= pdfViewInfo;
-            InitializeComponent();
+		{
+
+			_pdfViewInfo = pdfViewInfo;
+           
+
+			InitializeComponent();
             
             DataContext = new PdfViewerViewModel(pdfViewInfo);
             pdfviewer1.ToolbarSettings.ShowFileTools = false;

@@ -121,4 +121,7 @@
   <data name="Copy" xml:space="preserve">
     <value>复制</value>
   </data>
+  <data name="The PDF document is corrupted." xml:space="preserve">
+    <value>PDF文件已经损坏</value>
+  </data>
 </root>

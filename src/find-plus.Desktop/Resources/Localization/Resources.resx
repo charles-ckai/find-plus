@@ -143,4 +143,7 @@
   <data name="File is not exists" xml:space="preserve">
     <value>File is not exists</value>
   </data>
+  <data name="The PDF document is corrupted." xml:space="preserve">
+    <value>The PDF document is corrupted.</value>
+  </data>
 </root>

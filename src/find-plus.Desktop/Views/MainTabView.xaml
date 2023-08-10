@@ -3,37 +3,71 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             xmlns:local="clr-namespace:find_plus.Desktop.Views" xmlns:syncfusion="http://schemas.syncfusion.com/wpf" xmlns:materialIcons="clr-namespace:Material.Icons.WPF;assembly=Material.Icons.WPF"
+             xmlns:local="clr-namespace:find_plus.Desktop.Views" 
+            xmlns:syncfusion="http://schemas.syncfusion.com/wpf"
+            xmlns:materialIcons="clr-namespace:Material.Icons.WPF;assembly=Material.Icons.WPF"
              mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="800">
-    <syncfusion:TabControlExt ItemsSource="{Binding TabItems}"
-                              Name="tabControlExt" >
-        <!--Binding the header text for the Tab item-->
-        <syncfusion:TabControlExt.ItemContainerStyle>
-            <Style TargetType="syncfusion:TabItemExt">
-                <Setter Property="HeaderTemplate">
-                    <Setter.Value>
-                        <DataTemplate>
-                            <StackPanel Orientation="Horizontal">
-                                <materialIcons:MaterialIcon Kind="{Binding Header.Icon}" />
-                                <TextBlock Text="{Binding Header.Title}" />
-                                <Button x:Name="close">
-                                    <materialIcons:MaterialIcon Kind="Close" />
-                                </Button>
-                               
+    <Grid>
+        <syncfusion:TabControlExt ItemsSource="{Binding TabItems}" 
+                                  DefaultContextMenuItemVisibility="Hidden"  
+                                  EnableAutoScroll="False" AllowDragDrop="True" 
+                                  TabItemLayout="SingleLine"
+                                  ShowTabItemContextMenu="True"
+                                  TabListContextMenuOptions="None"
+                                  TabItemSize="Normal"
+                                  TabScrollButtonVisibility="Auto"
+                                  TabScrollStyle="Normal"
+                                  CloseButtonType="Hide"
+                                  Name="tabControlExt"  
+                                  CloseTabOnMiddleClick="True"
+                                  SelectedItem="{Binding SelectItem}"
+                                  EnableLabelEdit="False" >
+            <syncfusion:TabControlExt.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel  x:Name="tabHeader" Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <materialIcons:MaterialIcon Kind="{Binding Header.Icon}" />
+                            <TextBlock VerticalAlignment="Center" Margin="4,0,0,0" Text="{Binding Header.Title}" />
+                            <StackPanel.ToolTip>
+                                <TextBox Text="{Binding Header.Path}"></TextBox>
+                            </StackPanel.ToolTip>
+                        </StackPanel>
 
-                            </StackPanel>
-                        </DataTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-        </syncfusion:TabControlExt.ItemContainerStyle>
+                        <Button Height="18" Command="{Binding Path=DataContext.CloseTabCommand,RelativeSource={RelativeSource  Mode=FindAncestor,AncestorType=UserControl}}" CommandParameter="{Binding .}"
+                                x:Name="headerCloseBtn" Margin="6,0,-2,0" Opacity="0">
+                            <materialIcons:MaterialIcon  Kind="Close" />
+                        </Button>
+                    </StackPanel>
+                    <DataTemplate.Triggers>
+                        <MultiTrigger>
+                            <MultiTrigger.Conditions>
+                                <Condition Property="IsMouseOver" Value="true"></Condition>
 
-        <!--Binding the content for the Tab item-->
-        <syncfusion:TabControlExt.ContentTemplate>
-            <DataTemplate>
-                <ContentControl Content="{Binding Content}"></ContentControl>
-            </DataTemplate>
-        </syncfusion:TabControlExt.ContentTemplate>
-    </syncfusion:TabControlExt>
+                            </MultiTrigger.Conditions>
+                            <MultiTrigger.Setters>
+                                <Setter Property="Opacity" Value="1" TargetName="headerCloseBtn"></Setter>
+                            </MultiTrigger.Setters>
+                        </MultiTrigger>
+                        <DataTrigger Binding="{Binding Path=IsSelected,RelativeSource={RelativeSource Mode=FindAncestor,AncestorType=syncfusion:TabItemExt}}" Value="true">
+                            <Setter Property="Opacity" Value="1" TargetName="headerCloseBtn"></Setter>
+                        </DataTrigger>    
+                            <!--<DataTrigger Binding="{Binding ElementName=tabControlExt,Path=SelectedItem}"  Value="{Binding .}">
+                                        <Setter  TargetName="{Binding ElementName=headerCloseBtn}"  Property="Opacity" Value="1"></Setter>
+                                    </DataTrigger>-->
+                        
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </syncfusion:TabControlExt.ItemTemplate>
+
+
+            <!--Binding the content for the Tab item-->
+            <syncfusion:TabControlExt.ContentTemplate>
+                <DataTemplate>
+                    <ContentControl Content="{Binding Content}"></ContentControl>
+                </DataTemplate>
+            </syncfusion:TabControlExt.ContentTemplate>
+        </syncfusion:TabControlExt>
+
+    </Grid>
 </UserControl>

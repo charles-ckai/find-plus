@@ -1,11 +1,14 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using find_plus.Controls.Models;
+using Syncfusion.Pdf.Parsing;
+using Syncfusion.Pdf;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace find_plus.Controls.ViewModels
 {
@@ -28,7 +31,8 @@ namespace find_plus.Controls.ViewModels
         {
             try
             {
-                InitFile = initFile;
+				
+				InitFile = initFile;
                 var stream = new MemoryStream();
                 using (var fs = new FileStream(initFile.Path, FileMode.Open))
                 {
