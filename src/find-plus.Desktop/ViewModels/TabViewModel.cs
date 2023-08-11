@@ -1,21 +1,13 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
+using find_plus.Common.Models;
 using find_plus.Desktop.Message;
-using find_plus.Desktop.Models;
 using find_plus.Desktop.Views.Contents;
-using Syncfusion.Windows.Edit;
-using System;
-using System.CodeDom;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Controls;
-using System.Windows.Input;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.Tab;
 
 namespace find_plus.Desktop.ViewModels
 {

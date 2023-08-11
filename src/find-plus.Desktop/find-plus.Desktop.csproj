@@ -37,6 +37,10 @@
 </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\find-plus.Common\find-plus.Common.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Update="Resources\Localization\Resources.Designer.cs">
       <DesignTime>True</DesignTime>
       <AutoGen>True</AutoGen>
@@ -55,8 +59,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Folder Include="Models\新文件夹\" />
-    <Folder Include="Styles\" />
+    <Folder Include="Common\Extension\新文件夹\" />
   </ItemGroup>
 
 </Project>

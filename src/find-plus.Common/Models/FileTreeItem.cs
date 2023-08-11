@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
-namespace find_plus.Desktop.Models
+namespace find_plus.Common.Models
 {
 	public class FileTreeItem
 	{
@@ -23,5 +23,6 @@ namespace find_plus.Desktop.Models
         public string Name { get; set; }
 
         public bool IsLeaf { get; set; }
+
     }
 }

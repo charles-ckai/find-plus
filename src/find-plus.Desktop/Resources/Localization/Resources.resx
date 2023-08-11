@@ -146,4 +146,10 @@
   <data name="The PDF document is corrupted." xml:space="preserve">
     <value>The PDF document is corrupted.</value>
   </data>
+  <data name="Match Case" xml:space="preserve">
+    <value>Match Case</value>
+  </data>
+  <data name="Match Whole Word" xml:space="preserve">
+    <value>Match Whole Word</value>
+  </data>
 </root>

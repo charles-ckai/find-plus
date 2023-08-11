@@ -1,22 +1,14 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
+using find_plus.Common.Models;
 using find_plus.Desktop.Message;
-using find_plus.Desktop.Models;
-using find_plus.Desktop.Resources.Localization;
 using find_plus.Desktop.Views;
 using find_plus.Desktop.Views.Navi;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.VisualBasic.ApplicationServices;
-using Syncfusion.SfSkinManager;
-using Syncfusion.Windows.Shared;
 using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Navigation;
 
 namespace find_plus.Desktop.ViewModels
@@ -26,7 +18,7 @@ namespace find_plus.Desktop.ViewModels
         public MainViewModel()
         {
 			Navigates = new ObservableCollection<NavigateIconInfo>(){ new NavigateIconInfo() {
-			 index = 0,Tip=Resources.Localization.Resources.Explorer,Icon="Search"
+			 index = 0,Tip=Resources.Localization.Resources.Explorer,Icon="FileDocumentMultiple"
 			},
 			new NavigateIconInfo() {
 			 index = 1,Tip=Resources.Localization.Resources.Search,Icon="Search"
@@ -41,7 +33,7 @@ namespace find_plus.Desktop.ViewModels
 		/// <summary>
 		/// 导航frame
 		/// </summary>
-		public static NavigationService NavigationService { get; set; }
+		public static  NavigationService NavigationService { get; set; }
 		[ObservableProperty]
 		private string? currentDirPath;
 

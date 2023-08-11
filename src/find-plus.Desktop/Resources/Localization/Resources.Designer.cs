@@ -97,6 +97,24 @@ namespace find_plus.Desktop.Resources.Localization {
         }
         
         /// <summary>
+        ///   查找类似 Match Case 的本地化字符串。
+        /// </summary>
+        public static string Match_Case {
+            get {
+                return ResourceManager.GetString("Match Case", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   查找类似 Match Whole Word 的本地化字符串。
+        /// </summary>
+        public static string Match_Whole_Word {
+            get {
+                return ResourceManager.GetString("Match Whole Word", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   查找类似 Open 的本地化字符串。
         /// </summary>
         public static string Open {

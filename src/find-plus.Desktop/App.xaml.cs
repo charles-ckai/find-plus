@@ -4,6 +4,8 @@ using find_plus.Desktop.Views;
 using find_plus.Desktop.Views.Navi;
 using Microsoft.Extensions.DependencyInjection;
 using Syncfusion.SfSkinManager;
+using Syncfusion.Themes.Windows11Light.WPF;
+using Syncfusion.Windows.Shared;
 using System;
 using System.Collections.Generic;
 using System.Configuration;
@@ -57,6 +59,10 @@ namespace find_plus.Desktop
 
 			services.AddSingleton<DirecotryTree>();
 			services.AddSingleton<SearchView>();
+
+
+			
+		
 
 			return services.BuildServiceProvider();
 		}

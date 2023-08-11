@@ -1,18 +1,15 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
-using find_plus.Desktop.Models;
-using Syncfusion.Pdf.Parsing;
+using find_plus.Common.Models;
 using Syncfusion.Pdf;
+using Syncfusion.Pdf.Parsing;
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
 using System.Windows;
 
 namespace find_plus.Desktop.ViewModels
 {
-    public class PdfViewerViewModel : ObservableRecipient
+	public class PdfViewerViewModel : ObservableRecipient
     {
         private Stream filePath;
 

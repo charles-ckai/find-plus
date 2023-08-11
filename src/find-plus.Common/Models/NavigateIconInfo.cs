@@ -1,6 +1,6 @@
 ﻿
 
-namespace find_plus.Desktop.Models
+namespace find_plus.Common.Models
 {
     public class NavigateIconInfo 
     {

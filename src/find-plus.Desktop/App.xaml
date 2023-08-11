@@ -2,8 +2,18 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:find_plus.Desktop"
+                     xmlns:syncfusion="http://schemas.syncfusion.com/wpf"
+
              StartupUri="MainChromelessWindow.xaml">
     <Application.Resources>
-         
+        <ResourceDictionary>
+
+           
+           
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/find-plus.Desktop;component/Styles/Styles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+
     </Application.Resources>
 </Application>

@@ -13,8 +13,10 @@
                              xmlns:listCollection="clr-namespace:System.Collections;assembly=System.Collections.NonGeneric"
                              ShowTitle="False"     
         xmlns:views="clr-namespace:find_plus.Desktop.Views"
+                             xmlns:contentViews="clr-namespace:find_plus.Desktop.Views.Navi"
         mc:Ignorable="d"
         Height="450" Width="800">
+   
     <syncfusion:ChromelessWindow.LeftHeaderItemsSource >
         <listCollection:ArrayList>
             <syncfusion:MenuAdv
@@ -38,13 +40,14 @@
             <ColumnDefinition Width="Auto"></ColumnDefinition>
             <ColumnDefinition Width="*"></ColumnDefinition>
         </Grid.ColumnDefinitions>
+        <Border  BorderThickness="0,0,1,0" BorderBrush="LightGray" >
 
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*"></RowDefinition>
-                <RowDefinition Height="Auto"></RowDefinition>
-            </Grid.RowDefinitions>
-            <Border BorderBrush="{DynamicResource {x:Static syncfusion:ThemeColors.BorderBrush}}" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"></RowDefinition>
+                    <RowDefinition Height="Auto"></RowDefinition>
+                </Grid.RowDefinitions>
+
                 <ListBox SelectionMode="Single" SelectedItem="{Binding NavSelectedItem}" ItemsSource="{Binding Navigates}">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
@@ -62,15 +65,19 @@
                     </ListBox.ItemTemplate>
 
                 </ListBox>
-            </Border>
 
-        </Grid>
-
+                <ListBox Grid.Row="1">
+                    <ListBoxItem>
+                        <materialIcons:MaterialIcon Kind="Settings"></materialIcons:MaterialIcon>
+                    </ListBoxItem>
+                </ListBox>
+            </Grid>
+        </Border>
         <Grid Grid.Column="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1*"></ColumnDefinition>
+                <ColumnDefinition Width="1.9*"></ColumnDefinition>
                 <ColumnDefinition Width="Auto"></ColumnDefinition>
-                <ColumnDefinition  Width="3*"></ColumnDefinition>
+                <ColumnDefinition  Width="3.5*"></ColumnDefinition>
 
             </Grid.ColumnDefinitions>
             <Frame x:Name="navigateFrame"

@@ -2,7 +2,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using System.Collections.ObjectModel;
 
-namespace find_plus.Desktop.Models
+namespace find_plus.Common.Models
 {
     public class TabHeaderInfo : ObservableObject
     {

@@ -13,6 +13,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using System.Windows.Shapes;
+using find_plus.Desktop.Common.Extension;
 using find_plus.Desktop.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
@@ -31,7 +32,6 @@ namespace find_plus.Desktop
 		private MainViewModel viewModel;
 		public MainChromelessWindow()
 		{
-			SfSkinManager.SetTheme(this, new Theme("Windows11Light") { ScrollBarMode = ScrollBarMode.Compact  });
 
 			InitializeComponent();
 
@@ -39,23 +39,15 @@ namespace find_plus.Desktop
 			MainViewModel.NavigationService = navigateFrame.NavigationService;
 
 			viewModel = App.Current.Services.GetRequiredService<MainViewModel>();
-			this.DataContext= viewModel;
+			App.Current.Services.GetRequiredService<FileTreeViewModel>();
+			this.DataContext = viewModel;
 		}
 
 		private void MenuItemAdv_Click(object sender, RoutedEventArgs e)
 		{
-			var folderBrowserDialog = new FolderBrowserDialog();
-			folderBrowserDialog.ShowNewFolderButton = false;
-			folderBrowserDialog.RootFolder = Environment.SpecialFolder.Personal;
-			var result=folderBrowserDialog.ShowDialog();
 
-			
-			if (result== System.Windows.Forms.DialogResult.OK)
-			{
-				viewModel.CurrentDirPath = folderBrowserDialog.SelectedPath;
-			}
-			
+			viewModel.CurrentDirPath = FileTreeExtension.OpenFolder();
 
 		}
-    }
+	}
 }

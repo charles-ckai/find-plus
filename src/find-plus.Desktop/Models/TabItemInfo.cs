@@ -1,7 +1,8 @@
 ﻿
+
 using System.Windows.Controls;
 
-namespace find_plus.Desktop.Models
+namespace find_plus.Common.Models
 {
     public class TabItemInfo
     {

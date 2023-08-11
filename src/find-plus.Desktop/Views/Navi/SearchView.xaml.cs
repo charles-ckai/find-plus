@@ -18,7 +18,7 @@ namespace find_plus.Desktop.Views.Navi
     /// <summary>
     /// SearchView.xaml 的交互逻辑
     /// </summary>
-    public partial class SearchView : UserControl
+    public partial class SearchView : BaseView
     {
         public SearchView()
         {
