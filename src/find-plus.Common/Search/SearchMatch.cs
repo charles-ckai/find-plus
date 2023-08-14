@@ -12,10 +12,9 @@ namespace find_plus.Common.Search
         public string BeforeString { get; set; }
 
 		public string MatchString { get; set; }
-		public string BeforeAfterString { get; set; }
+		public string AfterString { get; set; }
 
         public long LineNumber { get; set; }
-
 
 		public long PageNumber { get; set; }
 

@@ -14,7 +14,7 @@ namespace find_plus.Search
 		private ConcurrentQueue<string> searchQueue = new ConcurrentQueue<string>();
 
 
-		public delegate void SearchEventHandle();
+		
 
 		//public event SearchEventHandle 
 

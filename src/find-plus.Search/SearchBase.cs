@@ -7,30 +7,36 @@ using System.Threading.Tasks;
 
 namespace find_plus.Search
 {
-	public abstract class SearchBase : ISearch
+	public abstract class SearchBase 
 	{
-		private SearchFileInfo fileInfo;
-		
-		private SearchManager searchManager;
+		protected SearchFileInfo fileInfo;
 
-		private CancellationToken cancellationToken;
+		protected SearchManager searchManager;
 
-        public SearchBase(SearchFileInfo searchFileInfo, SearchManager searchManager,CancellationToken cancellationToken)
-        {
-			fileInfo=searchFileInfo;
-			this.searchManager=searchManager;
-			this.cancellationToken=cancellationToken;
+		protected CancellationToken cancellationToken;
+
+
+
+		public SearchBase(SearchFileInfo searchFileInfo, SearchManager searchManager, CancellationToken cancellationToken)
+		{
+			fileInfo = searchFileInfo;
+			this.searchManager = searchManager;
+			this.cancellationToken = cancellationToken;
 
 		}
-        public virtual string Extension => null;
-
-		public abstract void StartSearch();
 
 
 		public void AddMatch(SearchMatch searchMatch)
 		{
-
+			if (searchMatch == null) return;
+			SearchResultItem item = new SearchResultItem()
+			{
+				Match = searchMatch,
+				FullPath = fileInfo.FullPath,
+				FileName = Path.GetFileName(fileInfo.FullPath),
+			};
+			searchManager.AddResult(item);
 		}
-		
+
 	}
 }

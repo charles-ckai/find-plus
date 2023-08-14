@@ -76,7 +76,7 @@ namespace find_plus.Desktop.ViewModels
 				case ".pdf":
 					return new PdfViewer(new PdfViewInfo() { Path = path });
 				default:
-					return null;
+					return new TextViewer(new TextViewInfo() { Path = path });
 			}
 
 		}
