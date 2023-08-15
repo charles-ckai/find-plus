@@ -14,14 +14,12 @@ namespace find_plus.Search
 		private ConcurrentQueue<string> searchQueue = new ConcurrentQueue<string>();
 
 
-		
 
 		//public event SearchEventHandle 
 
 		public void Start(SearchParameter searchParameter)
 		{
 			searchQueue.Clear();
-			searchQueue.
 		}
 	}
 }

@@ -10,7 +10,7 @@ namespace find_plus.Search
 {
 	public interface ISearch
 	{
-        public string[] Extension { get; }
+        public static string[] Extensions { get; }
 
 		public void StartSearch();
     }

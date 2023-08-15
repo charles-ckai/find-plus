@@ -23,6 +23,7 @@ namespace find_plus.Desktop.Views.Contents
             DataContext = new PdfViewerViewModel(pdfViewInfo);
             pdfviewer1.ToolbarSettings.ShowFileTools = false;
             pdfviewer1.ToolbarSettings.ShowAnnotationTools = false;
+			
 #if !DEBUG
 pdfviewer1.EnableNotificationBar = false;
 #endif
