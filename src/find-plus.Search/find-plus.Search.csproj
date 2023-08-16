@@ -1,16 +1,21 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net7.0</TargetFramework>
+    <TargetFramework>net7.0-windows</TargetFramework>
     <RootNamespace>find_plus.Search</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
-	  <PackageReference Include="Syncfusion.Pdf.Imaging.Portable" Version="22.2.5" />
+	  <PackageReference Include="Syncfusion.Pdf.Imaging.NET" Version="22.2.5" />
 
-	  <PackageReference Include="Syncfusion.PDF.OCR.NET" Version="22.2.5" />
+	  <PackageReference Include="Syncfusion.Pdf.NET" Version="22.2.5">
+	    <Aliases></Aliases>
+	  </PackageReference>
+
+	  <PackageReference Include="Syncfusion.Pdf.OCR.NET" Version="22.2.5" />
+
   </ItemGroup>
 
   <ItemGroup>

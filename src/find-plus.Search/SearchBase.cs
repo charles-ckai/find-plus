@@ -16,12 +16,10 @@ namespace find_plus.Search
 		protected CancellationToken cancellationToken;
 
 
-
-		public SearchBase(SearchFileInfo searchFileInfo, SearchManager searchManager, CancellationToken cancellationToken)
+		public SearchBase(SearchManager searchManager)
 		{
-			fileInfo = searchFileInfo;
+			
 			this.searchManager = searchManager;
-			this.cancellationToken = cancellationToken;
 
 		}
 

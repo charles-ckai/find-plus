@@ -1,4 +1,6 @@
-﻿using System;
+﻿using find_plus.Desktop.ViewModels;
+using Microsoft.Extensions.DependencyInjection;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -23,6 +25,7 @@ namespace find_plus.Desktop.Views.Navi
         public SearchView()
         {
             InitializeComponent();
+            DataContext = App.Current.Services.GetRequiredService<SearchViewModel>();
         }
     }
 }

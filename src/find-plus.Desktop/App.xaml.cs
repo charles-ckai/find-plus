@@ -1,7 +1,10 @@
 ﻿using CommunityToolkit.Mvvm.Messaging;
+using find_plus.Common;
 using find_plus.Desktop.ViewModels;
 using find_plus.Desktop.Views;
 using find_plus.Desktop.Views.Navi;
+using find_plus.Search;
+using find_plus.Search.Searchs;
 using Microsoft.Extensions.DependencyInjection;
 using Syncfusion.SfSkinManager;
 using Syncfusion.Themes.Windows11Light.WPF;
@@ -27,6 +30,7 @@ namespace find_plus.Desktop
 
 			Syncfusion.Licensing.SyncfusionLicenseProvider.RegisterLicense("MjYyNjk1OEAzMjMyMmUzMDJlMzBZL1Z4Ui9TUlhvYUptQTNIU1Mzck1vNHExSWNpUTR1VzZlWUhyZDFTYk1jPQ==");
 			Services = ConfigureServices();
+			CurrentService.Instance.Services = Services;
 		}
 
 		protected override void OnStartup(StartupEventArgs e)
@@ -56,13 +60,18 @@ namespace find_plus.Desktop
 			services.AddSingleton<FileTreeViewModel>();
 			services.AddSingleton<TabViewModel>();
 			services.AddSingleton<OpenFolderView>();
+			services.AddSingleton<SearchViewModel>();
 
 			services.AddSingleton<DirecotryTree>();
 			services.AddSingleton<SearchView>();
 
+			services.AddSingleton<SearchManager>();
+			services.AddSingleton<SearchFactory>();
+			services.AddSingleton<SearchQueueManage>();
 
-			
-		
+			services.AddTransient<TextSearch>();
+			services.AddTransient<PdfSearch>();
+
 
 			return services.BuildServiceProvider();
 		}

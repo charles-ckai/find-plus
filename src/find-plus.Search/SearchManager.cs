@@ -1,6 +1,7 @@
 ﻿using find_plus.Common;
 using find_plus.Common.Search;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -11,16 +12,15 @@ namespace find_plus.Search
 {
 	public class SearchManager
 	{
-		private List<ISearch> searches = new List<ISearch>();
-		public SearchManager()
-		{
-			var searchTypes = Assembly.GetExecutingAssembly().GetTypes().Where(x => x.IsAssignableFrom(typeof(ISearch)) && !x.IsAbstract && !x.IsInterface).ToList();
+		private SearchFactory SearchFactory;
+		private SearchQueueManage searchQueueManage;
 
-			foreach (var searchType in searchTypes)
-			{
-				var searchItem = Activator.CreateInstance(searchType) as ISearch;
-				searches.Add(searchItem);
-			}
+		public ConcurrentQueue<SearchResultItem> SearchResultQueues = new ConcurrentQueue<SearchResultItem>();
+
+		public SearchManager(SearchFactory searchFactory, SearchQueueManage searchQueueManage)
+		{
+			SearchFactory = searchFactory;
+			this.searchQueueManage = searchQueueManage;
 		}
 		private CancellationToken cancellationToken = new CancellationToken();
 
@@ -30,15 +30,22 @@ namespace find_plus.Search
 
 		public void AddResult(SearchResultItem searchResultItem)
 		{
-			NewSearchResultEvent?.Invoke(searchResultItem);
+			SearchResultQueues.Enqueue(searchResultItem);
 		}
 
 		public void Start(SearchParameter searchParameter)
 		{
 			if (searchParameter == null) return;
 			if (!Directory.Exists(searchParameter.SearchDirectoryPath)) return;
-
-			var filePaths = Directory.EnumerateFiles(searchParameter.SearchDirectoryPath);
+			var filePaths = Directory.EnumerateFiles(searchParameter.SearchDirectoryPath,"*", SearchOption.AllDirectories);
+			var supports = SearchFactory.GetSuportExtensions();
+			filePaths = filePaths.Where(x => supports.Contains(Path.GetExtension(x)));
+			foreach (var item in filePaths)
+			{
+				searchQueueManage.SetParameter(searchParameter);
+				searchQueueManage.Enqueue(item);
+			}
+			
 		}
 	}
 }

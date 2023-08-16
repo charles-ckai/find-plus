@@ -1,34 +1,42 @@
 ﻿using find_plus.Common.Search;
-using Syncfusion.Pdf.Parsing;
-using Syncfusion.Pdf;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Drawing;
-using Syncfusion.Pdf.Exporting;
 using Syncfusion.OCRProcessor;
+using Syncfusion.Pdf;
+using Syncfusion.Pdf.Exporting;
+using Syncfusion.Pdf.Parsing;
 
 namespace find_plus.Search.Searchs
 {
 	public class PdfSearch : SearchBase, ISearch
 	{
-		public PdfSearch(SearchFileInfo searchFileInfo, SearchManager searchManager, CancellationToken cancellationToken) : base(searchFileInfo, searchManager, cancellationToken)
+		public PdfSearch( SearchManager searchManager) : base( searchManager)
 		{
 		}
 
 		public static string[] Extensions =>new string[] { ".pdf"};
 
-		public void StartSearch()
+		public void StartSearch(SearchFileInfo searchFileInfo)
 		{
+			fileInfo=searchFileInfo;
 			if (!File.Exists(fileInfo.FullPath)) return;
+			
 			using (OCRProcessor processor = new OCRProcessor())
 			{
 				//Load the PDF document.
 				FileStream docStream = new FileStream(fileInfo.FullPath, FileMode.Open, FileAccess.Read);
-				//Load the PDF document.
-				PdfLoadedDocument loadedDocument = new PdfLoadedDocument(docStream);
+
+				var analyzer = new PdfDocumentAnalyzer(docStream);
+
+				//Get the syntax errors.
+				var result = analyzer.AnalyzeSyntax();
+				analyzer.Close();
+				//Check whether the document is corrupted or not.
+				if (result.IsCorrupted)
+				{
+					
+					return;
+				}
+                //Load the PDF document.
+                var loadedDocument = new PdfLoadedDocument(docStream);
 				
 				//Set OCR language.
 				processor.Settings.Language = Languages.English;
@@ -38,12 +46,12 @@ namespace find_plus.Search.Searchs
 				
 
 				// Loading page collections
-				PdfLoadedPageCollection loadedPages = loadedDocument.Pages;
+				var loadedPages = loadedDocument.Pages;
 
 
 				for (int i = 0; i < loadedPages.Count; i++)
 				{
-					PdfPageBase page = loadedDocument.Pages[i];
+					var page = loadedDocument.Pages[i];
 					var lineCollection = new TextLineCollection();
 
 					// Extract text from the first page
@@ -57,20 +65,21 @@ namespace find_plus.Search.Searchs
 						// Gets text in the line
 						string text = line.Text;
 						// Gets collection of the words in the line
-						List<TextWord> textWordCollection = line.WordCollection;
+						var textWordCollection = line.WordCollection;
 						var index = line.Text.IndexOf(fileInfo.Keywords, fileInfo.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
 						if (index <= -1) continue;
 
-						var result = new SearchMatch()
+						var resultMatch = new SearchMatch()
 						{
+							FullPath = fileInfo.FullPath,
 							BeforeString = line.Text.Substring(index > 10 ? index - 10 : 0, index + 1),
 							PageNumber = i+1,
 							MatchString = line.Text.Substring(index, fileInfo.Keywords.Length),
 							AfterString = line.Text.Substring(index, index + 10 > line.Text.Length ? line.Text.Length - index : 10),
 
 						};
-						AddMatch(result);
+						AddMatch(resultMatch);
 					}
 
 					var  extractedImages = page.ExtractImages();
@@ -91,15 +100,16 @@ namespace find_plus.Search.Searchs
 
 									if (index <= -1) continue;
 
-									var result = new SearchMatch()
+									var resultMatch = new SearchMatch()
 									{
+										FullPath = fileInfo.FullPath,
 										BeforeString = line.Text.Substring(index > 10 ? index - 10 : 0, index + 1),
 										PageNumber = i + 1,
 										MatchString = line.Text.Substring(index, fileInfo.Keywords.Length),
 										AfterString = line.Text.Substring(index, index + 10 > line.Text.Length ? line.Text.Length - index : 10),
 
 									};
-									AddMatch(result);
+									AddMatch(resultMatch);
 								}
 							}
 						}

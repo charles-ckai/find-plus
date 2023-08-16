@@ -8,8 +8,8 @@ namespace find_plus.Common.Search
 {
 	public class SearchMatch
 	{
-
-        public string BeforeString { get; set; }
+		public string FullPath { get; set; }
+		public string BeforeString { get; set; }
 
 		public string MatchString { get; set; }
 		public string AfterString { get; set; }

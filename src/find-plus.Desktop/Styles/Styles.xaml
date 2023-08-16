@@ -13,4 +13,38 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <DataTemplate x:Key="descriptionTemplate">
+        <Grid x:Name="grid">
+            <TextBlock TextTrimming="CharacterEllipsis">
+                <TextBlock.ToolTip>
+                    <TextBlock Text="{Binding Content.FullPath}"></TextBlock>
+                </TextBlock.ToolTip>
+                <Run Text="{Binding Content.BeforeString}"></Run>
+                <Run Text="{Binding Content.MatchString}" Background="Gray"></Run>
+                <Run Text="{Binding Content.AfterString}"></Run>
+            </TextBlock>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="searchHeaderTemplate">
+        <Grid x:Name="grid">
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid>
+                    <TextBlock Text="{Binding Content.FileName}"  TextTrimming="CharacterEllipsis"></TextBlock>
+                </Grid>
+                <Grid Grid.Column="1">
+                    <TextBlock Margin="4,0,0,0" Text="{Binding Content.DirPath}" TextTrimming="CharacterEllipsis"
+                                                   />
+                </Grid>
+            </Grid>
+            <Grid.ToolTip>
+                <ToolTip>
+                    <TextBlock Text="{Binding Content.FullPath}"></TextBlock>
+                </ToolTip>
+            </Grid.ToolTip>
+        </Grid>
+    </DataTemplate>
 </ResourceDictionary>
