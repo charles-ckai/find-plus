@@ -8,7 +8,7 @@ namespace find_plus.Desktop.Views.Contents
 	/// <summary>
 	/// PdfViewer.xaml 的交互逻辑
 	/// </summary>
-	public partial class PdfViewer : UserControl, IDisposable
+	public partial class PdfViewer : BaseContentView, IDisposable
     {
 
         private PdfViewInfo _pdfViewInfo;
@@ -55,6 +55,13 @@ pdfviewer1.EnableNotificationBar = false;
             GC.SuppressFinalize(this);
         }
 
-       
-    }
+		public override void GoToLine(int number)
+		{
+		}
+
+		public override void GoToPage(int page)
+		{
+			pdfviewer1.GotoPage(page);
+		}
+	}
 }

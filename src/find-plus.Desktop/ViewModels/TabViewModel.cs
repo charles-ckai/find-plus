@@ -8,6 +8,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Windows.Controls;
+using static System.Windows.Forms.VisualStyles.VisualStyleElement.Tab;
 
 namespace find_plus.Desktop.ViewModels
 {
@@ -48,6 +49,7 @@ namespace find_plus.Desktop.ViewModels
 			if (tabItem != null)
 			{
 				SelectItem = tabItem;
+				Goto(message, tabItem.Content);
 				return;
 
 			}
@@ -67,8 +69,10 @@ namespace find_plus.Desktop.ViewModels
 			TabItems.Add(item);
 			SelectItem = item;
 
+			Goto(message, item.Content);
+
 		}
-		private UserControl GetView(string path)
+		private BaseContentView GetView(string path)
 		{
 			var fileExtension = Path.GetExtension(path);
 			switch (fileExtension.ToLower())
@@ -79,6 +83,18 @@ namespace find_plus.Desktop.ViewModels
 					return new TextViewer(new TextViewInfo() { Path = path });
 			}
 
+		}
+
+		private void Goto(AddTabItem message,BaseContentView view)
+		{
+			if (message.PageNumber > 0)
+			{
+				view.GoToPage(message.PageNumber);
+			}
+			if (message.LineNumber > 0)
+			{
+				view.GoToLine(message.LineNumber);
+			}
 		}
 	}
 }

@@ -1,5 +1,6 @@
 ﻿
 
+using find_plus.Desktop.Views.Contents;
 using System.Windows.Controls;
 
 namespace find_plus.Common.Models
@@ -9,6 +10,6 @@ namespace find_plus.Common.Models
 
         public TabHeaderInfo Header { get; set; }
 
-        public UserControl Content { get; set; }
+        public BaseContentView Content { get; set; }
     }
 }

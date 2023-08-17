@@ -14,9 +14,9 @@ namespace find_plus.Common.Search
 		public string MatchString { get; set; }
 		public string AfterString { get; set; }
 
-        public long LineNumber { get; set; }
+        public int LineNumber { get; set; }
 
-		public long PageNumber { get; set; }
+		public int PageNumber { get; set; }
 
 	}
 }

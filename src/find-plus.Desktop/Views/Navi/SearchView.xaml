@@ -34,11 +34,14 @@
                 <TextBlock Text="{x:Static localizer:Resources.Search}"></TextBlock>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Height="24">
+                    <Button Height="24" Command="{Binding RefreshSearchCommand}">
                         <materialIcons:MaterialIcon Kind="Refresh"></materialIcons:MaterialIcon>
                     </Button>
-                    <Button Height="24">
-                        <materialIcons:MaterialIcon Kind="ListBox"></materialIcons:MaterialIcon>
+                    <Button Height="24" Command="{Binding CancelSearchCommand}">
+                        <materialIcons:MaterialIcon Kind="Cancel"></materialIcons:MaterialIcon>
+                    </Button>
+                    <Button Height="24" Command="{Binding ClearResultCommand}">
+                        <materialIcons:MaterialIcon Kind="Clear"></materialIcons:MaterialIcon>
                     </Button>
                 </StackPanel>
             </Grid>
@@ -78,7 +81,8 @@
                                    Grid.Row="3"
                                    ItemHeight="28"  ExpanderWidth="20"
                                    ChildPropertyName="Matchs"
-                                    ItemTemplateDataContextType="Node"
+                                   ItemDoubleTapped="SfTreeView_ItemDoubleTapped"
+                                   ItemTemplateDataContextType="Node"
                                    ItemTemplateSelector="{StaticResource itemTemplateSelector}"
                                    >
               

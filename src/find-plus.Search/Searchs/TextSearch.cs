@@ -1,4 +1,6 @@
-﻿using find_plus.Common.Search;
+﻿using BitMiracle.LibTiff.Classic;
+using find_plus.Common.Search;
+using find_plus.Search.Common;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,20 +32,14 @@ namespace find_plus.Search.Searchs
 			{
 				
 				currentLine++;
-				var index = line.IndexOf(fileInfo.Keywords, fileInfo.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+				var results = TextSearchUtil.GetSearchMatches(line, fileInfo).Where(x=>x!=null);
 
-				if (index <= -1) continue;
-
-				var result = new SearchMatch()
+				foreach (var res in results)
 				{
-					FullPath = fileInfo.FullPath,
-					BeforeString = line.Substring(index > 10 ? index - 10 : 0, index + 1),
-					LineNumber = currentLine,
-					MatchString = line.Substring(index, fileInfo.Keywords.Length),
-					AfterString = line.Substring(index, index + 10 > line.Length ? line.Length - index : 10),
-
-				};
-				AddMatch(result);
+					res.LineNumber = currentLine;
+					AddMatch(res);
+				}
+				
 			}
 
 		}

@@ -23,7 +23,7 @@ namespace find_plus.Desktop.Views.Contents
 	/// <summary>
 	/// TextViewer.xaml 的交互逻辑
 	/// </summary>
-	public partial class TextViewer : BaseView
+	public partial class TextViewer : BaseContentView
 	{
 		private TextViewerViewModel vm;
 		public TextViewer(TextViewInfo textViewInfo)
@@ -69,6 +69,15 @@ namespace find_plus.Desktop.Views.Contents
 			if (marker.EndOffset >= avEditor.SelectionStart && marker.EndOffset <= selectionEndOffset)
 				return true;
 			return false;
+		}
+		public override void GoToLine(int number)
+		{
+		
+			avEditor.ScrollToLine(number);
+		}
+
+		public override void GoToPage(int page)
+		{
 		}
 	}
 }

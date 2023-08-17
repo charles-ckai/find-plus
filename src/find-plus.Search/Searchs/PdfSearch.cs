@@ -1,4 +1,5 @@
 ﻿using find_plus.Common.Search;
+using find_plus.Search.Common;
 using Syncfusion.OCRProcessor;
 using Syncfusion.Pdf;
 using Syncfusion.Pdf.Exporting;
@@ -66,20 +67,13 @@ namespace find_plus.Search.Searchs
 						string text = line.Text;
 						// Gets collection of the words in the line
 						var textWordCollection = line.WordCollection;
-						var index = line.Text.IndexOf(fileInfo.Keywords, fileInfo.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+						var results = TextSearchUtil.GetSearchMatches(text, fileInfo).Where(x => x != null);
 
-						if (index <= -1) continue;
-
-						var resultMatch = new SearchMatch()
+						foreach (var res in results)
 						{
-							FullPath = fileInfo.FullPath,
-							BeforeString = line.Text.Substring(index > 10 ? index - 10 : 0, index + 1),
-							PageNumber = i+1,
-							MatchString = line.Text.Substring(index, fileInfo.Keywords.Length),
-							AfterString = line.Text.Substring(index, index + 10 > line.Text.Length ? line.Text.Length - index : 10),
-
-						};
-						AddMatch(resultMatch);
+							res.PageNumber = i+1;
+							AddMatch(res);
+						}
 					}
 
 					var  extractedImages = page.ExtractImages();
@@ -96,20 +90,14 @@ namespace find_plus.Search.Searchs
 								{
 									string text = line.Text;
 									var bounds = line.Rectangle;
-									var index = line.Text.IndexOf(fileInfo.Keywords, fileInfo.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
-									if (index <= -1) continue;
+									var results = TextSearchUtil.GetSearchMatches(text, fileInfo).Where(x => x != null);
 
-									var resultMatch = new SearchMatch()
+									foreach (var res in results)
 									{
-										FullPath = fileInfo.FullPath,
-										BeforeString = line.Text.Substring(index > 10 ? index - 10 : 0, index + 1),
-										PageNumber = i + 1,
-										MatchString = line.Text.Substring(index, fileInfo.Keywords.Length),
-										AfterString = line.Text.Substring(index, index + 10 > line.Text.Length ? line.Text.Length - index : 10),
-
-									};
-									AddMatch(resultMatch);
+										res.PageNumber = i + 1;
+										AddMatch(res);
+									}
 								}
 							}
 						}

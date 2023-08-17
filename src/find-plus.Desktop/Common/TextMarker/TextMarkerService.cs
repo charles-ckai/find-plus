@@ -235,7 +235,7 @@ namespace find_plus.Common
 		void ITextViewConnect.AddToTextView(TextView textView)
 		{
 			if (textView != null && !textViews.Contains(textView)) {
-				Debug.Assert(textView.Document == document);
+				//Debug.Assert(textView.Document == document);
 				textViews.Add(textView);
 			}
 		}

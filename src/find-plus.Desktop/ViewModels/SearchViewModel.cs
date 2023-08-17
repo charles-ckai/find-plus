@@ -18,7 +18,7 @@ namespace find_plus.Desktop.ViewModels
 
 		private MainViewModel mainViewModel;
 
-		private object locker=new object();
+		private object locker = new object();
 		public SearchViewModel(SearchManager searchManager, MainViewModel mainViewModel)
 		{
 			this.searchManager = searchManager;
@@ -39,9 +39,9 @@ namespace find_plus.Desktop.ViewModels
 					catch (Exception e)
 					{
 
-						
+
 					}
-					
+
 
 				}
 			});
@@ -49,11 +49,13 @@ namespace find_plus.Desktop.ViewModels
 
 		private void SearchManager_NewSearchResultEvent(SearchResultItem searchResultItem)
 		{
+
 			if (searchResultItem == null)
 				return;
 			var searchItem = SearchResults.FirstOrDefault(x => x.FullPath == searchResultItem.FullPath);
 
-			App.Current.Dispatcher.Invoke(() => {
+			App.Current.Dispatcher.Invoke(() =>
+			{
 
 				if (searchItem == null)
 					SearchResults.Add(new SearchResult()
@@ -65,9 +67,11 @@ namespace find_plus.Desktop.ViewModels
 				else
 					searchItem.Matchs.Add(searchResultItem.Match);
 			});
-				
-			
-			
+
+
+
+
+
 		}
 
 		[ObservableProperty]
@@ -77,7 +81,7 @@ namespace find_plus.Desktop.ViewModels
 		private ObservableCollection<SearchResult> searchResults = new ObservableCollection<SearchResult>();
 
 		[RelayCommand]
-		private  async Task Search()
+		private async Task Search()
 		{
 			_ = Task.Run(() =>
 			{
@@ -91,6 +95,29 @@ namespace find_plus.Desktop.ViewModels
 
 				});
 			});
+		}
+		[RelayCommand]
+		private async Task CancelSearch()
+		{
+			searchManager.CancelSearch();
+		}
+
+		[RelayCommand]
+		private async Task ClearResult()
+		{
+			
+			App.Current.Dispatcher.Invoke(() =>
+			{
+				SearchResults.Clear();
+			});
+			searchManager.SearchResultQueues.Clear();
+
+		}
+		[RelayCommand]
+		private async Task RefreshSearch()
+		{
+			await ClearResult();
+			await Search();
 		}
 	}
 }

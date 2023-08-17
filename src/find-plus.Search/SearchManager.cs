@@ -40,12 +40,18 @@ namespace find_plus.Search
 			var filePaths = Directory.EnumerateFiles(searchParameter.SearchDirectoryPath,"*", SearchOption.AllDirectories);
 			var supports = SearchFactory.GetSuportExtensions();
 			filePaths = filePaths.Where(x => supports.Contains(Path.GetExtension(x)));
+			searchQueueManage.SetParameter(searchParameter);
+
 			foreach (var item in filePaths)
 			{
-				searchQueueManage.SetParameter(searchParameter);
 				searchQueueManage.Enqueue(item);
 			}
 			
+		}
+		public void CancelSearch()
+		{
+			searchQueueManage.CancelSearch();
+
 		}
 	}
 }
