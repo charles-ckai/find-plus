@@ -14,10 +14,11 @@ namespace find_plus.Common.Search
 		public string fullPath;
 		[ObservableProperty]
 		public string fileName;
+		[ObservableProperty]
 
+		public bool isExpanded=true;
 
-
-		public string DirPath =>string.IsNullOrWhiteSpace(fullPath)?string.Empty : Path.GetDirectoryName(fullPath);
+        public string DirPath =>string.IsNullOrWhiteSpace(fullPath)?string.Empty : Path.GetDirectoryName(fullPath);
 		
 
 		

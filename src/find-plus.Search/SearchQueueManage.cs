@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using static find_plus.Search.SearchManager;
 
 namespace find_plus.Search
 {
@@ -17,7 +18,34 @@ namespace find_plus.Search
 		private SearchFactory SearchFactory;
 		private List<Task> searchTasks = new List<Task>();
 		private object locker = new object();
+
+
+		private int taskCount = 0;
+
 		private bool isRunSearch = false;
+
+
+		public event SearchResultEventHandle? SearchResultFinishEvent;
+
+		public event SearchResultEventHandle? SearchResultStartEvent;
+
+
+		public bool IsRunSearch
+		{
+			get { return isRunSearch; }
+			set
+			{
+
+				if (IsRunSearch && !value)
+				{
+					SearchResultFinishEvent?.Invoke(null);
+				}
+				else if (!IsRunSearch && value) { SearchResultStartEvent?.Invoke(null); }
+				isRunSearch = value;
+			}
+		}
+
+
 
 
 		public SearchQueueManage(SearchFactory searchFactory)
@@ -30,7 +58,7 @@ namespace find_plus.Search
 
 			while (true)
 			{
-				if (!isRunSearch)
+				if (!IsRunSearch)
 				{
 					Task.Delay(1000);
 					continue;
@@ -51,7 +79,18 @@ namespace find_plus.Search
 					}, cancellationToken.Token);
 					searchTasks.Add(task);
 				}
+				if (searchTasks.Count == taskCount && taskCount > 0)
+				{
+					if (searchTasks.Where(x => x.IsCompleted == true).Count() == taskCount)
+					{
+						if (IsRunSearch)
+							lock (locker)
+							{
+								IsRunSearch = false;
+							}
+					}
 
+				}
 			}
 		}
 
@@ -81,32 +120,43 @@ namespace find_plus.Search
 			{
 				isRunSearch = false;
 				searchTasks.Clear();
+
 			}
 
 		}
 		public void CancelSearch()
 		{
-			
+
 			searchQueue.Clear();
 			cancellationToken.Cancel();
 			cancellationToken = new CancellationTokenSource();
 			lock (locker)
 			{
-				isRunSearch = false;
+				IsRunSearch = false;
 				searchTasks.Clear();
 			}
 
 		}
 		//public event SearchEventHandle 
 
-		public void Enqueue(string path)
+		private void Enqueue(string path)
 		{
+
 			searchQueue.Enqueue(path);
-			if (!isRunSearch)
+			if (!IsRunSearch)
 				lock (locker)
 				{
-					isRunSearch = true;
+					IsRunSearch = true;
 				}
+		}
+
+		public void EnqueueAll(List<string> paths)
+		{
+			taskCount = paths.Count();
+			foreach (var item in paths)
+			{
+				Enqueue(item);
+			}
 		}
 	}
 }

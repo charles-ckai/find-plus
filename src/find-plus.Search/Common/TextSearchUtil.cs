@@ -57,9 +57,9 @@ namespace find_plus.Search.Common
 				var result = new SearchMatch()
 				{
 					FullPath = fileInfo.FullPath,
-					BeforeString = str.Substring(index > 10 ? index - 10 : 0, 10),
+					BeforeString = index==0?string.Empty: str.Substring(index > 20 ? index - 20 : 0, 20),
 					MatchString = str.Substring(index, fileInfo.Keywords.Length),
-					AfterString = str.Substring(index+ fileInfo.Keywords.Length, str.Length-index- fileInfo.Keywords.Length >10? 10 : str.Length - index - fileInfo.Keywords.Length),
+					AfterString =str.Substring(index+ fileInfo.Keywords.Length, str.Length-index- fileInfo.Keywords.Length >20? 20 : str.Length - index - fileInfo.Keywords.Length),
 
 				};
 				results.Add(result);

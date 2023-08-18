@@ -31,27 +31,28 @@ namespace find_plus.Desktop.ViewModels
 			
 				
 				InitFile = initFile;
-                var stream = new MemoryStream();
+				var analyzer = new PdfDocumentAnalyzer(initFile.Path);
+
+				//Get the syntax errors.
+				var result = analyzer.AnalyzeSyntax();
+				analyzer.Close();
+				//Check whether the document is corrupted or not.
+				if (result.IsCorrupted)
+				{
+					StringBuilder builder = new StringBuilder();
+					builder.AppendLine(Resources.Localization.Resources.The_PDF_document_is_corrupted_);
+					int count = 1;
+					foreach (PdfException exception in result.Errors)
+					{
+						builder.AppendLine(count++.ToString() + ": " + exception.Message);
+					}
+					Message = builder.ToString();
+					return;
+				}
+				var stream = new MemoryStream();
                 using (var fs = new FileStream(initFile.Path, FileMode.Open))
                 {
-					var analyzer = new PdfDocumentAnalyzer(fs);
-
-                    //Get the syntax errors.
-                    var result = analyzer.AnalyzeSyntax();
-                    analyzer.Close();
-                    //Check whether the document is corrupted or not.
-                    if (result.IsCorrupted)
-                    {
-                        StringBuilder builder = new StringBuilder();
-                        builder.AppendLine(Resources.Localization.Resources.The_PDF_document_is_corrupted_);
-                        int count = 1;
-                        foreach (PdfException exception in result.Errors)
-                        {
-                            builder.AppendLine(count++.ToString() + ": " + exception.Message);
-                        }
-                        Message = builder.ToString();
-                        return;
-                    }
+					
                     fs.CopyTo(stream);
                     stream.Flush();
                     stream.Seek(0, SeekOrigin.Begin);

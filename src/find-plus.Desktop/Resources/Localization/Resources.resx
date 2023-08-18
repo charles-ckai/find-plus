@@ -152,4 +152,7 @@
   <data name="Match Whole Word" xml:space="preserve">
     <value>Match Whole Word</value>
   </data>
+  <data name="{0} results in {1} files" xml:space="preserve">
+    <value>{0} results in {1} files</value>
+  </data>
 </root>

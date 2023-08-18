@@ -9,6 +9,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace find_plus.Desktop.ViewModels
 {
@@ -23,7 +24,8 @@ namespace find_plus.Desktop.ViewModels
 		{
 			this.searchManager = searchManager;
 			this.mainViewModel = mainViewModel;
-
+			searchManager.SearchResultStartEvent += SearchManager_SearchResultStartEvent;
+			searchManager.SearchResultFinishEvent += SearchManager_SearchResultFinishEvent;
 			Task.Run(() =>
 			{
 				while (true)
@@ -47,6 +49,16 @@ namespace find_plus.Desktop.ViewModels
 			});
 		}
 
+		private void SearchManager_SearchResultFinishEvent(SearchResultItem searchResultItem)
+		{
+			IsSearching = false;
+		}
+
+		private void SearchManager_SearchResultStartEvent(SearchResultItem searchResultItem)
+		{
+			IsSearching = true;
+		}
+
 		private void SearchManager_NewSearchResultEvent(SearchResultItem searchResultItem)
 		{
 
@@ -58,20 +70,24 @@ namespace find_plus.Desktop.ViewModels
 			{
 
 				if (searchItem == null)
-					SearchResults.Add(new SearchResult()
+				{
+					var res = new SearchResult()
 					{
 						FullPath = searchResultItem.FullPath,
 						FileName = searchResultItem.FileName,
 						Matchs = new ObservableCollection<SearchMatch>() { searchResultItem.Match }
-					});
+					};
+					SearchResults.Add(res);
+				}
+					
 				else
 					searchItem.Matchs.Add(searchResultItem.Match);
+
+				
+
+
+				SearchResult = string.Format(Resources.Localization.Resources._0__results_in__1__files, SearchResults.SelectMany(x => x.Matchs).Count(), SearchResults.Count);
 			});
-
-
-
-
-
 		}
 
 		[ObservableProperty]
@@ -80,12 +96,22 @@ namespace find_plus.Desktop.ViewModels
 		[ObservableProperty]
 		private ObservableCollection<SearchResult> searchResults = new ObservableCollection<SearchResult>();
 
+
+	
+		[ObservableProperty]
+		private bool isSearching=false;
+		[ObservableProperty]
+		private string searchResult;
+
 		[RelayCommand]
 		private async Task Search()
 		{
+			SearchResult = string.Empty;
+
+			SearchResults.Clear();
 			_ = Task.Run(() =>
 			{
-				SearchResults.Clear();
+				
 				searchManager.Start(new SearchParameter
 				{
 					SearchDirectoryPath = mainViewModel.CurrentDirPath,
@@ -105,13 +131,14 @@ namespace find_plus.Desktop.ViewModels
 		[RelayCommand]
 		private async Task ClearResult()
 		{
-			
+
 			App.Current.Dispatcher.Invoke(() =>
 			{
 				SearchResults.Clear();
+
 			});
 			searchManager.SearchResultQueues.Clear();
-
+			SearchResult = string.Empty;
 		}
 		[RelayCommand]
 		private async Task RefreshSearch()

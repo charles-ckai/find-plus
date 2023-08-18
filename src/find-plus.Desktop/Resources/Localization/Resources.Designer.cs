@@ -61,6 +61,15 @@ namespace find_plus.Desktop.Resources.Localization {
         }
         
         /// <summary>
+        ///   查找类似 {0} results in {1} files 的本地化字符串。
+        /// </summary>
+        public static string _0__results_in__1__files {
+            get {
+                return ResourceManager.GetString("{0} results in {1} files", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   查找类似 Copy 的本地化字符串。
         /// </summary>
         public static string Copy {

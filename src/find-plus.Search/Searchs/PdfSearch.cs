@@ -9,23 +9,19 @@ namespace find_plus.Search.Searchs
 {
 	public class PdfSearch : SearchBase, ISearch
 	{
-		public PdfSearch( SearchManager searchManager) : base( searchManager)
+		public PdfSearch(SearchManager searchManager) : base(searchManager)
 		{
 		}
 
-		public static string[] Extensions =>new string[] { ".pdf"};
+		public static string[] Extensions => new string[] { ".pdf" };
 
 		public void StartSearch(SearchFileInfo searchFileInfo)
 		{
-			fileInfo=searchFileInfo;
+			fileInfo = searchFileInfo;
 			if (!File.Exists(fileInfo.FullPath)) return;
-			
-			using (OCRProcessor processor = new OCRProcessor())
+			using (FileStream fs = new FileStream(fileInfo.FullPath, FileMode.Open, FileAccess.Read))
 			{
-				//Load the PDF document.
-				FileStream docStream = new FileStream(fileInfo.FullPath, FileMode.Open, FileAccess.Read);
-
-				var analyzer = new PdfDocumentAnalyzer(docStream);
+				var analyzer = new PdfDocumentAnalyzer(fs);
 
 				//Get the syntax errors.
 				var result = analyzer.AnalyzeSyntax();
@@ -33,18 +29,28 @@ namespace find_plus.Search.Searchs
 				//Check whether the document is corrupted or not.
 				if (result.IsCorrupted)
 				{
-					
 					return;
 				}
-                //Load the PDF document.
-                var loadedDocument = new PdfLoadedDocument(docStream);
-				
+			}
+
+
+
+			using (OCRProcessor processor = new OCRProcessor())
+			{
+
+				//Load the PDF document.
+				using FileStream docStream = new FileStream(fileInfo.FullPath, FileMode.Open, FileAccess.Read);
+
+
+				//Load the PDF document.
+				using var loadedDocument = new PdfLoadedDocument(docStream);
+
 				//Set OCR language.
-				processor.Settings.Language = Languages.English;
+				processor.Settings.Language = Languages.English+ Languages.Chinese;
 				//Set OCR page auto detection rotation.
 				processor.Settings.PageSegment = PageSegMode.AutoOsd;
 				//Perform OCR with input document and tessdata (Language packs).
-				
+
 
 				// Loading page collections
 				var loadedPages = loadedDocument.Pages;
@@ -56,7 +62,7 @@ namespace find_plus.Search.Searchs
 					var lineCollection = new TextLineCollection();
 
 					// Extract text from the first page
-					_ = page.ExtractText(out lineCollection);
+					var allText = page.ExtractText(out lineCollection);
 					// Gets each line from the collection
 					foreach (var line in lineCollection.TextLine)
 					{
@@ -71,13 +77,13 @@ namespace find_plus.Search.Searchs
 
 						foreach (var res in results)
 						{
-							res.PageNumber = i+1;
+							res.PageNumber = i + 1;
 							AddMatch(res);
 						}
 					}
 
-					var  extractedImages = page.ExtractImages();
-					if(extractedImages != null && extractedImages.Length > 0)
+					var extractedImages = page.ExtractImages();
+					if (extractedImages != null && extractedImages.Length > 0)
 					{
 						foreach (var item in extractedImages)
 						{
@@ -104,12 +110,13 @@ namespace find_plus.Search.Searchs
 					}
 
 				}
-				
-				//Close the document.
-				loadedDocument.Close(true);
-				docStream.Close();
+
+				loadedDocument.Close();
+
+				loadedDocument.Close();
+
 			}
-			
+
 		}
 	}
 }

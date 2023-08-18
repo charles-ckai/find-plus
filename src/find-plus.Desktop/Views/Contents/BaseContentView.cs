@@ -44,7 +44,7 @@ namespace find_plus.Desktop.Views.Contents
 	///     <MyNamespace:BaseContentView/>
 	///
 	/// </summary>
-	public  class BaseContentView : UserControl
+	public  class BaseContentView : BaseView
 	{
 		static BaseContentView()
 		{

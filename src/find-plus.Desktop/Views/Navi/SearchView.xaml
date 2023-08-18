@@ -11,16 +11,18 @@
              xmlns:localizer="clr-namespace:find_plus.Desktop.Resources.Localization"
              mc:Ignorable="d" 
                     xmlns:materialIcons="clr-namespace:Material.Icons.WPF;assembly=Material.Icons.WPF"
-        xmlns:syncfusion="http://schemas.syncfusion.com/wpf"
-
-             d:DesignHeight="450" d:DesignWidth="800">
+        xmlns:syncfusion="http://schemas.syncfusion.com/wpf" xmlns:converter="clr-namespace:find_plus.Desktop.Common.Converter" xmlns:treeviewengine="clr-namespace:Syncfusion.UI.Xaml.TreeView.Engine;assembly=Syncfusion.SfTreeView.WPF"
+                d:DesignHeight="450" d:DesignWidth="800">
     <views:BaseView.Resources>
         <common:SearchItemTemplateSelector  x:Key="itemTemplateSelector"></common:SearchItemTemplateSelector>
+        <converter:BoolToVisibilityConverter x:Key="BoolToVisiblityConverter"></converter:BoolToVisibilityConverter>
+        <converter:BoolToNotVisibilityConverter x:Key="BoolToNotVisibilityConverter"></converter:BoolToNotVisibilityConverter>
     </views:BaseView.Resources>
     <Border Padding="8">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"></RowDefinition>
+                <RowDefinition Height="11"></RowDefinition>
                 <RowDefinition Height="Auto"></RowDefinition>
                 <RowDefinition Height="Auto"></RowDefinition>
                 <RowDefinition Height="*"></RowDefinition>
@@ -34,18 +36,23 @@
                 <TextBlock Text="{x:Static localizer:Resources.Search}"></TextBlock>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
-                    <Button Height="24" Command="{Binding RefreshSearchCommand}">
-                        <materialIcons:MaterialIcon Kind="Refresh"></materialIcons:MaterialIcon>
-                    </Button>
-                    <Button Height="24" Command="{Binding CancelSearchCommand}">
-                        <materialIcons:MaterialIcon Kind="Cancel"></materialIcons:MaterialIcon>
-                    </Button>
+                    <Grid>
+                        <Button Height="24" Visibility="{Binding IsSearching,Mode=OneWay,Converter={StaticResource BoolToNotVisibilityConverter}}" Command="{Binding RefreshSearchCommand}">
+                            <materialIcons:MaterialIcon Kind="Refresh"></materialIcons:MaterialIcon>
+                        </Button>
+                        <Button Height="24" Visibility="{Binding IsSearching,Mode=OneWay,Converter={StaticResource BoolToVisiblityConverter}}" Command="{Binding CancelSearchCommand}">
+                            <materialIcons:MaterialIcon Kind="CancelBox"></materialIcons:MaterialIcon>
+                        </Button>
+                    </Grid>
                     <Button Height="24" Command="{Binding ClearResultCommand}">
                         <materialIcons:MaterialIcon Kind="Clear"></materialIcons:MaterialIcon>
                     </Button>
                 </StackPanel>
             </Grid>
-            <Border  Grid.Row="1" Margin="0,12,0,0"  BorderThickness="1" CornerRadius="3" Padding="8" BorderBrush="LightGray">
+            <syncfusion:SfLinearProgressBar BorderThickness="0"   Margin="0,8,0,0"  Grid.Row="1" Visibility="{Binding IsSearching,Mode=OneWay,Converter={StaticResource BoolToVisiblityConverter}}"   AnimationDuration="00:00:02"
+        IsIndeterminate="True"
+        Progress="50"  IndicatorCornerRadius="8"/>
+            <Border  Grid.Row="2" Margin="0,8,0,0"  BorderThickness="1" CornerRadius="3" Padding="8" BorderBrush="LightGray">
                 <Grid >
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"></ColumnDefinition>
@@ -74,18 +81,22 @@
 
                 </Grid>
             </Border>
-            <TextBlock Grid.Row="2" Text="{Binding SearchResult}"></TextBlock>
+            <TextBlock Grid.Row="3" Margin="0,6,0,6" Text="{Binding SearchResult}"></TextBlock>
             <syncfusion:SfTreeView ItemsSource="{Binding SearchResults}"
                                    IsAnimationEnabled="True"  
                                    BorderThickness="0" BorderBrush="Transparent" FocusBorderThickness="0" 
-                                   Grid.Row="3"
-                                   ItemHeight="28"  ExpanderWidth="20"
-                                   ChildPropertyName="Matchs"
+                                   Grid.Row="4"
+                                ChildPropertyName="Matchs"  
+                                   AutoExpandMode="AllNodes"
+                                     ItemTemplateDataContextType="Node"
                                    ItemDoubleTapped="SfTreeView_ItemDoubleTapped"
-                                   ItemTemplateDataContextType="Node"
+                                   xmlns:search="clr-namespace:find_plus.Common.Search;assembly=find-plus.Common"
                                    ItemTemplateSelector="{StaticResource itemTemplateSelector}"
                                    >
-              
+                <!--<syncfusion:SfTreeView.HierarchyPropertyDescriptors>
+                    <treeviewengine:HierarchyPropertyDescriptor IsExpandedPropertyName="IsExpanded" ChildPropertyName="Matchs"  TargetType="{x:Type search:SearchResult}" />
+                </syncfusion:SfTreeView.HierarchyPropertyDescriptors>-->
+
             </syncfusion:SfTreeView>
         </Grid>
     </Border>

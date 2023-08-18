@@ -36,7 +36,7 @@
                     <TextBlock Text="{Binding Content.FileName}"  TextTrimming="CharacterEllipsis"></TextBlock>
                 </Grid>
                 <Grid Grid.Column="1">
-                    <TextBlock Margin="4,0,0,0" Text="{Binding Content.DirPath}" TextTrimming="CharacterEllipsis"
+                    <TextBlock Margin="8,0,0,0" Text="{Binding Content.DirPath}" TextTrimming="CharacterEllipsis"
                                                    />
                 </Grid>
             </Grid>

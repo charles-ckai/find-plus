@@ -120,4 +120,7 @@
   <data name="The PDF document is corrupted." xml:space="preserve">
     <value>PDF文件已经损坏</value>
   </data>
+  <data name="{0} results in {1} files" xml:space="preserve">
+    <value>在{1}个文件中找到{0}个结果</value>
+  </data>
 </root>

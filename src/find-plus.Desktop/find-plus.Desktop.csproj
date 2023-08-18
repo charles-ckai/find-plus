@@ -30,6 +30,7 @@
 	  <PackageReference Include="Material.Icons.WPF" Version="2.0.0" />
     <PackageReference Include="Syncfusion.PdfViewer.WPF" Version="22.2.5" />
     <PackageReference Include="Syncfusion.Presentation.WPF" Version="22.2.5" />
+    <PackageReference Include="Syncfusion.UI.WPF.NET" Version="22.2.5" />
     <PackageReference Include="Syncfusion.XlsIO.WPF" Version="22.2.5" />
     <PackageReference Include="Syncfusion.SfRichTextBoxAdv.WPF" Version="22.2.5" />
     <PackageReference Include="Syncfusion.SfInput.WPF" Version="22.2.5" />

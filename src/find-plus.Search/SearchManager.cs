@@ -21,12 +21,28 @@ namespace find_plus.Search
 		{
 			SearchFactory = searchFactory;
 			this.searchQueueManage = searchQueueManage;
+			searchQueueManage.SearchResultFinishEvent += SearchQueueManage_SearchResultFinishEvent;
+			searchQueueManage.SearchResultStartEvent += SearchQueueManage_SearchResultStartEvent;
 		}
+
+		private void SearchQueueManage_SearchResultStartEvent(SearchResultItem searchResultItem)
+		{
+			SearchResultStartEvent?.Invoke(searchResultItem);
+		}
+
+		private void SearchQueueManage_SearchResultFinishEvent(SearchResultItem searchResultItem)
+		{
+			SearchResultFinishEvent?.Invoke(searchResultItem);
+		}
+
 		private CancellationToken cancellationToken = new CancellationToken();
 
 		public delegate void SearchResultEventHandle(SearchResultItem searchResultItem);
 
-		public event SearchResultEventHandle? NewSearchResultEvent;
+		public event SearchResultEventHandle? SearchResultStartEvent;
+
+
+		public event SearchResultEventHandle? SearchResultFinishEvent;
 
 		public void AddResult(SearchResultItem searchResultItem)
 		{
@@ -37,16 +53,15 @@ namespace find_plus.Search
 		{
 			if (searchParameter == null) return;
 			if (!Directory.Exists(searchParameter.SearchDirectoryPath)) return;
-			var filePaths = Directory.EnumerateFiles(searchParameter.SearchDirectoryPath,"*", SearchOption.AllDirectories);
+			var filePaths = Directory.EnumerateFiles(searchParameter.SearchDirectoryPath, "*", SearchOption.AllDirectories);
 			var supports = SearchFactory.GetSuportExtensions();
 			filePaths = filePaths.Where(x => supports.Contains(Path.GetExtension(x)));
 			searchQueueManage.SetParameter(searchParameter);
 
-			foreach (var item in filePaths)
-			{
-				searchQueueManage.Enqueue(item);
-			}
-			
+
+			searchQueueManage.EnqueueAll(filePaths.ToList());
+
+
 		}
 		public void CancelSearch()
 		{

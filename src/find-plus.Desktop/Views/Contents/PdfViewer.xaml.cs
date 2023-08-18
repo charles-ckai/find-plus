@@ -42,11 +42,12 @@ pdfviewer1.EnableNotificationBar = false;
         public void Dispose()
         {
             pdfviewer1.Unload(true);
-            pdfviewer1 = null;
+			
+			pdfviewer1 = null;
             if (this.DataContext is PdfViewerViewModel pdfViewerViewModel)
             {
 
-                pdfViewerViewModel.FilePath.Dispose();
+                pdfViewerViewModel.FilePath.Close();
 
                 this.DataContext = null;
             }
