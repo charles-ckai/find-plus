@@ -1,4 +1,5 @@
-﻿using System;
+﻿using find_plus.Common.Search;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -51,8 +52,8 @@ namespace find_plus.Desktop.Views.Contents
 			//DefaultStyleKeyProperty.OverrideMetadata(typeof(BaseContentView), new FrameworkPropertyMetadata(typeof(BaseContentView)));
 		}
 
-		public virtual void GoToLine(int number) { }
+		public virtual void GoToLine(SearchMatch match) { }
 
-		public virtual void GoToPage(int page) { }
+		public virtual void GoToPage(SearchMatch match) { }
 	}
 }

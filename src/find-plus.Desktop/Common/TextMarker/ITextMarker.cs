@@ -145,7 +145,9 @@ namespace find_plus.Common
 		/// you need to set one of the Color properties to make it visible.
 		/// </summary>
 		ITextMarker Create(int startOffset, int length);
-		
+
+		ITextMarker Create(string matchStr,int line,int wordIndex);
+
 		/// <summary>
 		/// Gets the list of text markers.
 		/// </summary>

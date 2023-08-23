@@ -1,4 +1,5 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using find_plus.Common.Search;
 
 namespace find_plus.Common.Models
 {
@@ -8,5 +9,8 @@ namespace find_plus.Common.Models
         public string Path { get; set; }
 
         public int InitPage { get; set; }
-    }
+
+		public List<SearchMatch> Matchs { get; set; }
+
+	}
 }

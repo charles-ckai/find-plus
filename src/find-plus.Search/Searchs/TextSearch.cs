@@ -1,6 +1,7 @@
 ﻿using BitMiracle.LibTiff.Classic;
 using find_plus.Common.Search;
 using find_plus.Search.Common;
+using Syncfusion.OCRProcessor;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,12 +33,18 @@ namespace find_plus.Search.Searchs
 			{
 				
 				currentLine++;
-				var results = TextSearchUtil.GetSearchMatches(line, fileInfo).Where(x=>x!=null);
+				var results = TextSearchUtil.GetSearchMatches(line, fileInfo).Where(x=>x!=null).ToList();
 
-				foreach (var res in results)
+				for (int i = 0; i < results.Count(); i++)
 				{
+					var res = results[i];
+					res.SearchInfo = fileInfo;
 					res.LineNumber = currentLine;
 					AddMatch(res);
+				}
+				foreach (var res in results)
+				{
+					
 				}
 				
 			}

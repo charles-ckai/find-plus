@@ -47,7 +47,8 @@ namespace find_plus.Search.Common
 
 		public static List<SearchMatch> GetSearchMatches(string str, SearchFileInfo fileInfo)
 		{
-			var indexs = TextSearchUtil.SearchInText(str, fileInfo.Keywords, fileInfo.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, fileInfo.MatchWholeWord);
+			var trimStr=str;
+			var indexs = SearchInText(trimStr, fileInfo.Keywords, fileInfo.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, fileInfo.MatchWholeWord);
 			var results = new List<SearchMatch>();
 			if (indexs == null || indexs.Count <= 0)
 				return results;
@@ -57,10 +58,10 @@ namespace find_plus.Search.Common
 				var result = new SearchMatch()
 				{
 					FullPath = fileInfo.FullPath,
-					BeforeString = index==0?string.Empty: str.Substring(index > 20 ? index - 20 : 0, 20),
-					MatchString = str.Substring(index, fileInfo.Keywords.Length),
-					AfterString =str.Substring(index+ fileInfo.Keywords.Length, str.Length-index- fileInfo.Keywords.Length >20? 20 : str.Length - index - fileInfo.Keywords.Length),
-
+					BeforeString = (index == 0 ? string.Empty : trimStr.Substring(index > 20 ? index - 20 : 0, index > 20 ? 20 : index))?.Trim(),
+					MatchString = trimStr.Substring(index, fileInfo.Keywords.Length),
+					AfterString = (trimStr.Substring(index + fileInfo.Keywords.Length, trimStr.Length - index - fileInfo.Keywords.Length > 20 ? 20 : trimStr.Length - index - fileInfo.Keywords.Length))?.Trim(),
+					WordIndex = index
 				};
 				results.Add(result);
 			}

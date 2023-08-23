@@ -19,6 +19,7 @@ namespace find_plus.Search
 		private List<Task> searchTasks = new List<Task>();
 		private object locker = new object();
 
+		private int threadCountLimit = Environment.ProcessorCount;
 
 		private int taskCount = 0;
 
@@ -53,32 +54,33 @@ namespace find_plus.Search
 			SearchFactory = searchFactory;
 			Task.Run(Start);
 		}
-		private void Start()
+		private async void Start()
 		{
 
 			while (true)
 			{
 				if (!IsRunSearch)
 				{
-					Task.Delay(1000);
+					await Task.Delay(1000);
 					continue;
 				}
-				//if (searchTasks.Count > 50)
-				//{
-				//	Task.Delay(100).Wait(cancellationToken.Token);
-				//	continue;
-				//}
+				
 
-				if (searchQueue.TryDequeue(out var path))
+				if(searchTasks.Where(x => x.IsCompleted == false).Count() < threadCountLimit)
 				{
-					if (string.IsNullOrWhiteSpace(path))
-						continue;
-					var task = Task.Run(() =>
+					if (searchQueue.TryDequeue(out var path))
 					{
-						Handle(path, cancellationToken.Token);
-					}, cancellationToken.Token);
-					searchTasks.Add(task);
+						if (string.IsNullOrWhiteSpace(path))
+							continue;
+						var task = Task.Run(() =>
+						{
+							Handle(path, cancellationToken.Token);
+						}, cancellationToken.Token);
+						searchTasks.Add(task);
+					}
 				}
+
+				
 				if (searchTasks.Count == taskCount && taskCount > 0)
 				{
 					if (searchTasks.Where(x => x.IsCompleted == true).Count() == taskCount)
@@ -133,6 +135,19 @@ namespace find_plus.Search
 			lock (locker)
 			{
 				IsRunSearch = false;
+				foreach (var task in searchTasks)
+				{
+					try
+					{
+						task.Dispose();
+					}
+					catch (Exception)
+					{
+
+						
+					}
+					
+				}
 				searchTasks.Clear();
 			}
 

@@ -9,7 +9,7 @@
              d:DesignHeight="450" d:DesignWidth="800">
     <Grid>
     <cc:PdfViewerControl  
-            x:Name="pdfviewer1"
+            x:Name="pdfviewer"
             WarnBeforeClose="False"
             AllowDrop="True"
             BorderThickness="1px"

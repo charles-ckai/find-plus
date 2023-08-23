@@ -2,8 +2,10 @@
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using find_plus.Common.Models;
+using find_plus.Common.Search;
 using find_plus.Desktop.Message;
 using find_plus.Desktop.Views.Contents;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
@@ -51,7 +53,6 @@ namespace find_plus.Desktop.ViewModels
 				SelectItem = tabItem;
 				Goto(message, tabItem.Content);
 				return;
-
 			}
 
 			var item = new TabItemInfo()
@@ -64,7 +65,7 @@ namespace find_plus.Desktop.ViewModels
 					Title = node.Name
 				},
 				Content = GetView
-		(node.Path)
+		(node.Path, message.SearchMatchs)
 			};
 			TabItems.Add(item);
 			SelectItem = item;
@@ -72,28 +73,28 @@ namespace find_plus.Desktop.ViewModels
 			Goto(message, item.Content);
 
 		}
-		private BaseContentView GetView(string path)
+		private BaseContentView GetView(string path,List<SearchMatch> searchMatches)
 		{
 			var fileExtension = Path.GetExtension(path);
 			switch (fileExtension.ToLower())
 			{
 				case ".pdf":
-					return new PdfViewer(new PdfViewInfo() { Path = path });
+					return new PdfViewer(new PdfViewInfo() { Path = path, Matchs = searchMatches }); 
 				default:
-					return new TextViewer(new TextViewInfo() { Path = path });
+					return new TextViewer(new TextViewInfo() { Path = path , Matchs = searchMatches });
 			}
 
 		}
 
 		private void Goto(AddTabItem message,BaseContentView view)
 		{
-			if (message.PageNumber > 0)
+			if (message?.CurrentMatch?.PageNumber > 0)
 			{
-				view.GoToPage(message.PageNumber);
+				view.GoToPage(message.CurrentMatch);
 			}
-			if (message.LineNumber > 0)
+			else if (message?.CurrentMatch?.LineNumber > 0)
 			{
-				view.GoToLine(message.LineNumber);
+				view.GoToLine(message.CurrentMatch);
 			}
 		}
 	}

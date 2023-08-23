@@ -21,26 +21,27 @@ using System.Windows.Shapes;
 
 namespace find_plus.Desktop.Views.Navi
 {
-    /// <summary>
-    /// SearchView.xaml 的交互逻辑
-    /// </summary>
-    public partial class SearchView : BaseView
-    {
-        public SearchView()
-        {
-            InitializeComponent();
-            DataContext = App.Current.Services.GetRequiredService<SearchViewModel>();
-        }
+	/// <summary>
+	/// SearchView.xaml 的交互逻辑
+	/// </summary>
+	public partial class SearchView : BaseView
+	{
+		public SearchView()
+		{
+			InitializeComponent();
+			DataContext = App.Current.Services.GetRequiredService<SearchViewModel>();
+		}
 
 		private void SfTreeView_ItemDoubleTapped(object sender, Syncfusion.UI.Xaml.TreeView.ItemDoubleTappedEventArgs e)
 		{
-			if (e.Node.Content is SearchMatch match)
+			if (e.Node.ParentNode?.Content is SearchResult result)
 			{
-                WeakReferenceMessenger.Default.Send(new AddTabItem(new FileTreeItem(match.FullPath, true))
-                {
-                    LineNumber = match.LineNumber,
-                    PageNumber=match.PageNumber,
-                }) ;
+				if (e.Node.Content is SearchMatch match)
+					WeakReferenceMessenger.Default.Send(new AddTabItem(new FileTreeItem(result.FullPath, true))
+					{
+						SearchMatchs = result.Matchs.ToList(),
+						CurrentMatch=match
+					});
 			}
 		}
 	}

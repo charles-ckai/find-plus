@@ -1,12 +1,15 @@
 ﻿using find_plus.Common;
 using find_plus.Common.Models;
+using find_plus.Common.Search;
 using find_plus.Desktop.ViewModels.Contents;
 using ICSharpCode.AvalonEdit;
+using Syncfusion.Data.Extensions;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Design;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -26,13 +29,34 @@ namespace find_plus.Desktop.Views.Contents
 	public partial class TextViewer : BaseContentView
 	{
 		private TextViewerViewModel vm;
+
+		private Dictionary<string, ITextMarker> marks = new Dictionary<string, ITextMarker>();
 		public TextViewer(TextViewInfo textViewInfo)
 		{
 			InitializeComponent();
 			vm = new TextViewerViewModel(textViewInfo);
 			DataContext = vm;
 			InitializeTextMarkerService();
+
+			if (textViewInfo.Matchs != null && textViewInfo.Matchs.Count > 0)
+			{
+				foreach (var match in textViewInfo.Matchs)
+				{
+					AddSearchMark(match);
+				}
+			}
+
 		}
+
+		private void AddSearchMark(SearchMatch match)
+		{
+			ITextMarker marker = textMarkerService.Create(match.MatchString, match.LineNumber, match.WordIndex);
+			marker.MarkerTypes = TextMarkerTypes.ScrollBarRightTriangle;
+			marker.MarkerColor = Colors.Yellow;
+			marker.BackgroundColor = Colors.RosyBrown;
+			marks.Add(match.MatchString + match.LineNumber + match.WordIndex, marker);
+		}
+
 		ITextMarkerService textMarkerService;
 
 		void InitializeTextMarkerService()
@@ -40,7 +64,6 @@ namespace find_plus.Desktop.Views.Contents
 			var textMarkerService = new TextMarkerService(vm.DocumentRoot.Document);
 			avEditor.TextArea.TextView.BackgroundRenderers.Add(textMarkerService);
 			avEditor.TextArea.TextView.LineTransformers.Add(textMarkerService);
-		
 			this.textMarkerService = textMarkerService;
 		}
 
@@ -70,13 +93,34 @@ namespace find_plus.Desktop.Views.Contents
 				return true;
 			return false;
 		}
-		public override void GoToLine(int number)
+		public override void GoToLine(SearchMatch match)
 		{
-		
-			avEditor.ScrollToLine(number);
+			var key = match.MatchString + match.LineNumber + match.WordIndex;
+			if (!marks.ContainsKey(key))
+			{
+				AddSearchMark(match);
+			}
+			else
+			{
+				marks[key].BackgroundColor = Colors.LightSlateGray;
+				marks.ForEach(mark => {
+					if (mark.Key != key)
+					{
+						mark.Value.BackgroundColor = Colors.RosyBrown;
+					}
+				});
+			}
+			if (avEditor.IsLoaded)
+				avEditor.ScrollToLine(match.LineNumber);
+			avEditor.Loaded += (sender, s) =>
+			{
+				avEditor.ScrollToLine(match.LineNumber);
+			};
 		}
 
-		public override void GoToPage(int page)
+
+
+		public override void GoToPage(SearchMatch match)
 		{
 		}
 	}

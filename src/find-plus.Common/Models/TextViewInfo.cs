@@ -1,4 +1,5 @@
-﻿using System;
+﻿using find_plus.Common.Search;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -11,5 +12,7 @@ namespace find_plus.Common.Models
 		public string Path { get; set; }
 
 		public int InitLine { get; set; }
-	}
+
+        public List<SearchMatch> Matchs { get; set; }
+    }
 }
