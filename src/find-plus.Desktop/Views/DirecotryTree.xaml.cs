@@ -19,12 +19,17 @@ namespace find_plus.Desktop.Views
 		{
 			InitializeComponent();
 			DataContext = App.Current.Services.GetRequiredService<FileTreeViewModel>();
-			fileTree.ItemDoubleTapped += FileTree_ItemDoubleTapped;
 		}
 
 		private void FileTree_ItemDoubleTapped(object? sender, Syncfusion.UI.Xaml.TreeView.ItemDoubleTappedEventArgs e)
 		{
-			if(e.Node.Content is FileTreeItem treeItem)
+			
+			if (e.Node.HasChildNodes)
+			{
+				e.Node.IsExpanded = !e.Node.IsExpanded;
+				return;
+			}
+			if (e.Node.Content is FileTreeItem treeItem)
 			{
 				WeakReferenceMessenger.Default.Send(new AddTabItem(treeItem));
 			}

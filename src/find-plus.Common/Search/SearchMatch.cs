@@ -1,10 +1,4 @@
-﻿using Syncfusion.Drawing;
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.Drawing;
 
 namespace find_plus.Common.Search
 {
@@ -22,7 +16,7 @@ namespace find_plus.Common.Search
 
 		public bool IsPic { get; set; }
 
-		public Rectangle Rectangle { get; set; }
+		public Rectangle LineRectangle { get; set; }
 
         public SearchInfo SearchInfo { get; set; }
 

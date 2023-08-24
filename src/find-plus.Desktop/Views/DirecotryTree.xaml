@@ -18,7 +18,7 @@
 
         </Border>
 
-        <syncfusion:SfTreeView Grid.Row="1" BorderThickness="0" BorderBrush="Transparent" FocusBorderThickness="0"
+        <syncfusion:SfTreeView Grid.Row="1" BorderThickness="0" ItemDoubleTapped="FileTree_ItemDoubleTapped" BorderBrush="Transparent" FocusBorderThickness="0"
             x:Name="fileTree"  IsAnimationEnabled="True" 
             ChildPropertyName="Children"
             ItemsSource="{Binding Items}">

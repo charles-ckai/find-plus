@@ -16,6 +16,9 @@
     
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="7.0.0" />
     <PackageReference Include="Microsoft.Xaml.Behaviors.Wpf" Version="1.1.39" />
+    <PackageReference Include="Syncfusion.DocToPDFConverter.Wpf" Version="22.2.5" />
+    <PackageReference Include="Syncfusion.ExcelToPdfConverter.Wpf" Version="22.2.5" />
+    <PackageReference Include="Syncfusion.PresentationToPdfConverter.Wpf" Version="22.2.5" />
     <PackageReference Include="Syncfusion.SfSkinManager.WPF" Version="22.2.5" />
     <PackageReference Include="Syncfusion.Shared.WPF" Version="22.2.5" />
 	  <PackageReference Include="Syncfusion.Pdf.NET" Version="22.2.5">
@@ -43,6 +46,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\find-plus.Common\find-plus.Common.csproj" />
+    <ProjectReference Include="..\find-plus.Convert\find-plus.Convert.csproj" />
     <ProjectReference Include="..\find-plus.Search\find-plus.Search.csproj" />
   </ItemGroup>
 

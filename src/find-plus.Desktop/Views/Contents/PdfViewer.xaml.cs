@@ -1,9 +1,15 @@
 ﻿using find_plus.Common.Models;
 using find_plus.Common.Search;
 using find_plus.Desktop.ViewModels;
+using Syncfusion.Drawing;
+using Syncfusion.Pdf.Graphics;
+using Syncfusion.Windows.PdfViewer;
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace find_plus.Desktop.Views.Contents
 {
@@ -21,20 +27,12 @@ namespace find_plus.Desktop.Views.Contents
 
 
 			InitializeComponent();
-
+			
 			DataContext = new PdfViewerViewModel(pdfViewInfo);
 			pdfviewer.ToolbarSettings.ShowFileTools = false;
 			pdfviewer.ToolbarSettings.ShowAnnotationTools = false;
 
-			if (pdfViewInfo.Matchs != null && pdfViewInfo.Matchs.Count > 0)
-			{
-				pdfviewer.Loaded += (sender, e) =>
-				{
-					pdfviewer.SearchText(pdfViewInfo.Matchs.FirstOrDefault()?.MatchString,);
-
-				};
-				
-			}
+			
 
 #if !DEBUG
 pdfviewer1.EnableNotificationBar = false;

@@ -12,6 +12,6 @@ namespace find_plus.Search
 	{
         public static string[] Extensions { get; }
 
-		public void StartSearch(SearchFileInfo searchFileInfo);
+		public void StartSearch(SearchFileInfo searchFileInfo,CancellationToken cancellationToken);
     }
 }

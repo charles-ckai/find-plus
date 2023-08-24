@@ -19,7 +19,7 @@ namespace find_plus.Search
 		private List<Task> searchTasks = new List<Task>();
 		private object locker = new object();
 
-		private int threadCountLimit = Environment.ProcessorCount;
+		private int threadCountLimit = Environment.ProcessorCount/2;
 
 		private int taskCount = 0;
 
@@ -108,7 +108,7 @@ namespace find_plus.Search
 				Keywords = searchParameter.Keywords,
 				MatchCase = searchParameter.MatchCase,
 				MatchWholeWord = searchParameter.MatchWholeWord,
-			});
+			},ct);
 
 		}
 
@@ -139,6 +139,7 @@ namespace find_plus.Search
 				{
 					try
 					{
+						
 						task.Dispose();
 					}
 					catch (Exception)

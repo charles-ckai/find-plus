@@ -29,7 +29,9 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "wpf", "wpf", "{0B8025AC-57A
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "find-plus.Desktop", "src\find-plus.Desktop\find-plus.Desktop.csproj", "{426A1541-25AD-4DD4-901D-310F677A8D45}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "find-plus.Search", "src\find-plus.Search\find-plus.Search.csproj", "{D0264B60-CE19-4026-85D4-E528111EE1B6}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "find-plus.Search", "src\find-plus.Search\find-plus.Search.csproj", "{D0264B60-CE19-4026-85D4-E528111EE1B6}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "find-plus.Convert", "src\find-plus.Convert\find-plus.Convert.csproj", "{4373C804-9D40-4DCD-8735-73A65B0B09E1}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -131,6 +133,18 @@ Global
 		{D0264B60-CE19-4026-85D4-E528111EE1B6}.Release|x64.Build.0 = Release|Any CPU
 		{D0264B60-CE19-4026-85D4-E528111EE1B6}.Release|x86.ActiveCfg = Release|Any CPU
 		{D0264B60-CE19-4026-85D4-E528111EE1B6}.Release|x86.Build.0 = Release|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Debug|x64.Build.0 = Debug|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Debug|x86.Build.0 = Debug|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Release|x64.ActiveCfg = Release|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Release|x64.Build.0 = Release|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Release|x86.ActiveCfg = Release|Any CPU
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -149,6 +163,7 @@ Global
 		{0B8025AC-57A2-4139-B1FB-C79C08DDA8FF} = {0B88A02C-3465-43FB-8F34-2E480F12136E}
 		{426A1541-25AD-4DD4-901D-310F677A8D45} = {0B8025AC-57A2-4139-B1FB-C79C08DDA8FF}
 		{D0264B60-CE19-4026-85D4-E528111EE1B6} = {0788B283-E467-4005-B98D-9BBA97225D87}
+		{4373C804-9D40-4DCD-8735-73A65B0B09E1} = {0788B283-E467-4005-B98D-9BBA97225D87}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {B0A7E0EA-6F13-4307-A5BA-7A0B63683692}

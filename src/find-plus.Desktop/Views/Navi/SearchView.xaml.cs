@@ -34,6 +34,11 @@ namespace find_plus.Desktop.Views.Navi
 
 		private void SfTreeView_ItemDoubleTapped(object sender, Syncfusion.UI.Xaml.TreeView.ItemDoubleTappedEventArgs e)
 		{
+			if (e.Node.HasChildNodes)
+			{
+				e.Node.IsExpanded = !e.Node.IsExpanded;
+				return;
+			}
 			if (e.Node.ParentNode?.Content is SearchResult result)
 			{
 				if (e.Node.Content is SearchMatch match)

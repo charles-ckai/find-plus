@@ -1,0 +1,17 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net7.0-windows</TargetFramework>
+    <RootNamespace>find_plus.Convert</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+	<ItemGroup>
+		<PackageReference Include="Syncfusion.DocToPDFConverter.Wpf" Version="22.2.5" />
+		<PackageReference Include="Syncfusion.ExcelToPdfConverter.Wpf" Version="22.2.5" />
+		<PackageReference Include="Syncfusion.PresentationToPdfConverter.Wpf" Version="22.2.5" />
+	</ItemGroup>
+	<ItemGroup>
+	  <ProjectReference Include="..\find-plus.Common\find-plus.Common.csproj" />
+	</ItemGroup>
+</Project>
