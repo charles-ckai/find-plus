@@ -1,5 +1,6 @@
 ﻿using find_plus.Common;
 using find_plus.Common.Search;
+using find_plus.Search.ImageOcr;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -32,6 +33,8 @@ namespace find_plus.Search
 
 		private void SearchQueueManage_SearchResultFinishEvent(SearchResultItem searchResultItem)
 		{
+			TessaWraper.Instance.Dispose();
+
 			SearchResultFinishEvent?.Invoke(searchResultItem);
 		}
 

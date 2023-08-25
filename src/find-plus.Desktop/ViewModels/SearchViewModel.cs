@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using find_plus.Common.Search;
 using find_plus.Desktop.Models;
 using find_plus.Search;
+using find_plus.Search.ImageOcr;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -19,6 +20,8 @@ namespace find_plus.Desktop.ViewModels
 
 		private MainViewModel mainViewModel;
 
+
+		private DateTime time = DateTime.Now;
 		private object locker = new object();
 		public SearchViewModel(SearchManager searchManager, MainViewModel mainViewModel)
 		{
@@ -66,29 +69,42 @@ namespace find_plus.Desktop.ViewModels
 				return;
 			var searchItem = SearchResults.FirstOrDefault(x => x.FullPath == searchResultItem.FullPath);
 
-			App.Current.Dispatcher.Invoke(() =>
+
+
+
+
+
+			if (searchItem == null)
 			{
-
-				if (searchItem == null)
+				var res = new SearchResult()
 				{
-					var res = new SearchResult()
-					{
-						FullPath = searchResultItem.FullPath,
-						FileName = searchResultItem.FileName,
-						Matchs = new ObservableCollection<SearchMatch>() { searchResultItem.Match }
-					};
+					FullPath = searchResultItem.FullPath,
+					FileName = searchResultItem.FileName,
+					Matchs = new ObservableCollection<SearchMatch>() { searchResultItem.Match }
+				};
+
+				App.Current.Dispatcher.Invoke(() =>
+				{
 					SearchResults.Add(res);
-				}
-					
-				else
+				});
+
+
+			}
+
+			else
+			{
+				App.Current.Dispatcher.Invoke(() =>
+				{
 					searchItem.Matchs.Add(searchResultItem.Match);
+				});
+			}
 
-				
 
+			SearchResult = string.Format(Resources.Localization.Resources._0__results_in__1__files, SearchResults.SelectMany(x => x.Matchs).Count(), SearchResults.Count);
 
-				SearchResult = string.Format(Resources.Localization.Resources._0__results_in__1__files, SearchResults.SelectMany(x => x.Matchs).Count(), SearchResults.Count);
-			});
 		}
+
+
 
 		[ObservableProperty]
 		private SearchInfoModel searchInfo = new SearchInfoModel();
@@ -97,9 +113,9 @@ namespace find_plus.Desktop.ViewModels
 		private ObservableCollection<SearchResult> searchResults = new ObservableCollection<SearchResult>();
 
 
-	
+
 		[ObservableProperty]
-		private bool isSearching=false;
+		private bool isSearching = false;
 		[ObservableProperty]
 		private string searchResult;
 
@@ -111,7 +127,7 @@ namespace find_plus.Desktop.ViewModels
 			SearchResults.Clear();
 			_ = Task.Run(() =>
 			{
-				
+
 				searchManager.Start(new SearchParameter
 				{
 					SearchDirectoryPath = mainViewModel.CurrentDirPath,
@@ -120,12 +136,15 @@ namespace find_plus.Desktop.ViewModels
 					MatchWholeWord = searchInfo!.MatchWholeWord,
 
 				});
+				TessaWraper.Instance.Init();
 			});
 		}
 		[RelayCommand]
 		private async Task CancelSearch()
 		{
 			searchManager.CancelSearch();
+			TessaWraper.Instance.Dispose();
+
 		}
 
 		[RelayCommand]

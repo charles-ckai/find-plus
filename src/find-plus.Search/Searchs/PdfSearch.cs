@@ -1,6 +1,7 @@
 ﻿using find_plus.Common.Search;
 using find_plus.Convert;
 using find_plus.Search.Common;
+using find_plus.Search.ImageOcr;
 using Syncfusion.OCRProcessor;
 using Syncfusion.Pdf;
 using Syncfusion.Pdf.Exporting;
@@ -41,124 +42,118 @@ namespace find_plus.Search.Searchs
 
 
 
-			using (OCRProcessor processor = new OCRProcessor())
+
+
+			var docStream = ConvertFactory.Instance.ConvertToPdf(fileInfo.FullPath);
+
+			if (docStream == null) return;
+
+			//Load the PDF document.
+
+			//Load the PDF document.
+			using var loadedDocument = new PdfLoadedDocument(docStream);
+
+
+			// Loading page collections
+			var loadedPages = loadedDocument.Pages;
+
+
+			for (int i = 0; i < loadedPages.Count; i++)
 			{
+				if (cancellationToken.IsCancellationRequested) break;
 
-				var docStream = ConvertFactory.Instance.ConvertToPdf(fileInfo.FullPath);
-
-				if (docStream == null) return;
-
-				//Load the PDF document.
-
-				//Load the PDF document.
-				using var loadedDocument = new PdfLoadedDocument(docStream);
-
-				//Set OCR language.
-				processor.Settings.Language = Languages.English + "+" + Languages.Chinese;
-				//Set OCR page auto detection rotation.
-				processor.Settings.PageSegment = PageSegMode.AutoOsd;
-				//Perform OCR with input document and tessdata (Language packs).
-
-
-				// Loading page collections
-				var loadedPages = loadedDocument.Pages;
-
-
-				for (int i = 0; i < loadedPages.Count; i++)
+				try
 				{
-					if (cancellationToken.IsCancellationRequested) break;
+					var page = loadedDocument.Pages[i];
+					var lineCollection = new TextLines();
 
-					try
+					// Extract text from the first page
+					var allText = page.ExtractText(out lineCollection);
+					// Gets each line from the collection
+					foreach (var line in lineCollection)
 					{
-						var page = loadedDocument.Pages[i];
-						var lineCollection = new TextLines();
+						if (cancellationToken.IsCancellationRequested) break;
 
-						// Extract text from the first page
-						var allText = page.ExtractText(out lineCollection);
-						// Gets each line from the collection
-						foreach (var line in lineCollection)
+						// Gets bounds of the line
+						var lineBounds = line.Bounds;
+						// Gets text in the line
+						string text = line.Text;
+						// Gets collection of the words in the line
+						var textWordCollection = line.WordCollection;
+						var results = TextSearchUtil.GetSearchMatches(text, fileInfo).Where(x => x != null);
+						foreach (var res in results)
 						{
-							if (cancellationToken.IsCancellationRequested) break;
-
-							// Gets bounds of the line
-							var lineBounds = line.Bounds;
-							// Gets text in the line
-							string text = line.Text;
-							// Gets collection of the words in the line
-							var textWordCollection = line.WordCollection;
-							var results = TextSearchUtil.GetSearchMatches(text, fileInfo).Where(x => x != null);
-							foreach (var res in results)
-							{
-								res.PageNumber = i + 1;
-								res.LineRectangle = new Rectangle((int)lineBounds.X, (int)lineBounds.Y, (int)lineBounds.Width, (int)lineBounds.Height);
-								AddMatch(res);
-							}
+							res.PageNumber = i + 1;
+							res.LineRectangle = new Rectangle((int)lineBounds.X, (int)lineBounds.Y, (int)lineBounds.Width, (int)lineBounds.Height);
+							AddMatch(res);
 						}
+					}
 
-						var extractedImages = page.ExtractImages();
+					var extractedImages = page.ExtractImages();
 
-						if (extractedImages == null || extractedImages.Length <= 0) continue;
+					if (extractedImages == null || extractedImages.Length <= 0) continue;
 
 
 
-						foreach (var item in extractedImages)
+					foreach (var item in extractedImages)
+					{
+						if (cancellationToken.IsCancellationRequested) break;
+
+#if DEBUG
+						Stopwatch stopwatch = new Stopwatch();
+						stopwatch.Start();
+#endif
+
+						OCRLayoutResult layoutResult = new OCRLayoutResult();
+						TessaWraper.Instance.Process(new Bitmap(item), ref layoutResult);
+						//processor.PerformOCR(new Bitmap(item), @"Tessdata/", out layoutResult);
+#if DEBUG
+
+						stopwatch.Stop();
+						Debug.WriteLine(fileInfo.FullPath + $"pic 转换时间" + stopwatch.ElapsedMilliseconds);
+#endif
+						foreach (var pageIn in layoutResult.Pages)
 						{
 							if (cancellationToken.IsCancellationRequested) break;
 
-#if DEBUG
-							Stopwatch stopwatch = new Stopwatch();
-							stopwatch.Start();
-#endif
-
-							OCRLayoutResult layoutResult = new OCRLayoutResult();
-							processor.PerformOCR(new Bitmap(item), @"Tessdata/", out layoutResult);
-#if DEBUG
-
-							stopwatch.Stop();
-							Debug.WriteLine(fileInfo.FullPath + $"pic 转换时间" + stopwatch.ElapsedMilliseconds);
-#endif
-							foreach (var pageIn in layoutResult.Pages)
+							//Get each OCR'ed line and its bounds.
+							foreach (Line line in pageIn.Lines)
 							{
 								if (cancellationToken.IsCancellationRequested) break;
 
-								//Get each OCR'ed line and its bounds.
-								foreach (Line line in pageIn.Lines)
+								string text = line.Text;
+
+								var bounds = line.Rectangle;
+
+								var results = TextSearchUtil.GetSearchMatches(text, fileInfo).Where(x => x != null);
+
+								foreach (var res in results)
 								{
-									if (cancellationToken.IsCancellationRequested) break;
-
-									string text = line.Text;
-
-									var bounds = line.Rectangle;
-
-									var results = TextSearchUtil.GetSearchMatches(text, fileInfo).Where(x => x != null);
-
-									foreach (var res in results)
-									{
-										res.PageNumber = i + 1;
-										res.IsPic = true;
-										res.LineRectangle = bounds;
-										AddMatch(res);
-									}
+									res.PageNumber = i + 1;
+									res.IsPic = true;
+									res.LineRectangle = bounds;
+									AddMatch(res);
 								}
 							}
 						}
-
 					}
-					catch (Exception e)
-					{
 
-
-					}
-					finally
-					{
-
-						GC.Collect();
-					}
 				}
+				catch (Exception e)
+				{
+
+
+				}
+				finally
+				{
+
+					GC.Collect();
+				}
+
 				loadedDocument.Close();
 
 				docStream.Close();
-				processor.Dispose();
+
 			}
 
 		}

@@ -25,12 +25,11 @@ namespace find_plus.Search
 
 		private bool isRunSearch = false;
 
-
 		public event SearchResultEventHandle? SearchResultFinishEvent;
 
 		public event SearchResultEventHandle? SearchResultStartEvent;
 
-
+		private Task taskManager;
 		public bool IsRunSearch
 		{
 			get { return isRunSearch; }
@@ -39,9 +38,14 @@ namespace find_plus.Search
 
 				if (IsRunSearch && !value)
 				{
+					cancellationToken.Cancel();
 					SearchResultFinishEvent?.Invoke(null);
 				}
-				else if (!IsRunSearch && value) { SearchResultStartEvent?.Invoke(null); }
+				else if (!IsRunSearch && value) { 
+					SearchResultStartEvent?.Invoke(null);
+					cancellationToken=new CancellationTokenSource();
+					taskManager =Task.Run(Start, cancellationToken.Token);
+				}
 				isRunSearch = value;
 			}
 		}
@@ -52,18 +56,14 @@ namespace find_plus.Search
 		public SearchQueueManage(SearchFactory searchFactory)
 		{
 			SearchFactory = searchFactory;
-			Task.Run(Start);
+			
 		}
 		private async void Start()
 		{
 
 			while (true)
 			{
-				if (!IsRunSearch)
-				{
-					await Task.Delay(1000);
-					continue;
-				}
+				if (cancellationToken.IsCancellationRequested) break ;
 				
 
 				if(searchTasks.Where(x => x.IsCompleted == false).Count() < threadCountLimit)
@@ -131,7 +131,6 @@ namespace find_plus.Search
 
 			searchQueue.Clear();
 			cancellationToken.Cancel();
-			cancellationToken = new CancellationTokenSource();
 			lock (locker)
 			{
 				IsRunSearch = false;

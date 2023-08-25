@@ -35,7 +35,7 @@ namespace find_plus.Desktop.Views.Contents
 			
 
 #if !DEBUG
-pdfviewer1.EnableNotificationBar = false;
+pdfviewer.EnableNotificationBar = false;
 #endif
 		}
 

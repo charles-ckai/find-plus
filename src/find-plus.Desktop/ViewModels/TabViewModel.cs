@@ -79,13 +79,15 @@ namespace find_plus.Desktop.ViewModels
 			switch (fileExtension.ToLower())
 			{
 				case ".pdf":
-				case ".doc":
-				case ".docx":
+				
 				case ".xls":
 				case ".xlsx":
 				case ".ppt":
 				case ".pptx":
 					return new PdfViewer(new PdfViewInfo() { Path = path, Matchs = searchMatches }); 
+				case ".doc":
+				case ".docx":
+					return new DocumentView(new TextViewInfo() { Path = path, Matchs = searchMatches });
 				default:
 					return new TextViewer(new TextViewInfo() { Path = path , Matchs = searchMatches });
 			}
