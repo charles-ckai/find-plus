@@ -11,7 +11,7 @@ namespace find_plus.Search.Searchs
 {
 	public class DocSearch : SearchBase, ISearch
 	{
-		public static string[] Extensions => new string[] { ".doc",".docx" };
+		public static string[] Extensions => new string[] { ".doc", ".docx",".rtf" };
 
 		public DocSearch(SearchManager searchManager) : base(searchManager)
 		{
@@ -25,10 +25,24 @@ namespace find_plus.Search.Searchs
 			//Opens an existing document from file system through constructor of WordDocument class
 			using (WordDocument document = new WordDocument(fileStreamPath, FormatType.Automatic))
 			{
+				var texts = document.FindAll(searchFileInfo.Keywords, searchFileInfo.MatchCase, searchFileInfo.MatchWholeWord);
+
+				if (texts == null)
+					return;
+				foreach (var text in texts)
+				{
+					var ranges = text.GetRanges();
+					foreach (var range in ranges)
+					{
+						
+					}
+				}
 				foreach (WSection section in document.Sections)
 				{
+					
 					//Accesses the Body of section where all the contents in document are apart
 					WTextBody sectionBody = section.Body;
+					
 					IterateTextBody(sectionBody);
 					WHeadersFooters headersFooters = section.HeadersFooters;
 					//Consider that OddHeader and OddFooter are applied to this document
@@ -56,7 +70,10 @@ namespace find_plus.Search.Searchs
 				{
 					case EntityType.Paragraph:
 						WParagraph paragraph = bodyItemEntity as WParagraph;
+
+
 						
+
 						//Checks for particular style name and removes the paragraph from DOM
 						if (paragraph.StyleName == "MyStyle")
 						{
@@ -71,8 +88,11 @@ namespace find_plus.Search.Searchs
 						break;
 					case EntityType.BlockContentControl:
 						BlockContentControl blockContentControl = bodyItemEntity as BlockContentControl;
+						
 						//Iterates to the body items of Block Content Control.
 						IterateTextBody(blockContentControl.TextBody);
+						break;
+					case EntityType.Comment:
 						break;
 				}
 			}
@@ -82,6 +102,7 @@ namespace find_plus.Search.Searchs
 			//Iterates the row collection in a table
 			foreach (WTableRow row in table.Rows)
 			{
+				
 				//Iterates the cell collection in a table row
 				foreach (WTableCell cell in row.Cells)
 				{

@@ -80,7 +80,7 @@ namespace find_plus.Desktop.ViewModels
 				{
 					FullPath = searchResultItem.FullPath,
 					FileName = searchResultItem.FileName,
-					Matchs = new ObservableCollection<SearchMatch>() { searchResultItem.Match }
+					Matchs = new ObservableCollection<SearchMatchBase>() { searchResultItem.Match }
 				};
 
 				App.Current.Dispatcher.Invoke(() =>

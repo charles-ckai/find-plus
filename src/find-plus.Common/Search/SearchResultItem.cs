@@ -13,6 +13,6 @@ namespace find_plus.Common.Search
 
 		public string FileName { get; set; }
 
-		public SearchMatch Match { get; set; }
+		public SearchMatchBase Match { get; set; }
 	}
 }

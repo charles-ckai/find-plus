@@ -24,7 +24,7 @@ namespace find_plus.Search
 		}
 
 
-		public void AddMatch(SearchMatch searchMatch)
+		public void AddMatch(SearchMatchBase searchMatch)
 		{
 			if (searchMatch == null) return;
 			SearchResultItem item = new SearchResultItem()

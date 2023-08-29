@@ -66,13 +66,14 @@ pdfviewer.EnableNotificationBar = false;
 			GC.SuppressFinalize(this);
 		}
 
-		public override void GoToLine(SearchMatch match)
+		public override void GoTo(SearchMatchBase match)
 		{
+
+			if(match is SearchPdfMatch pdfMatch)
+				pdfviewer.GotoPage(pdfMatch.PageNumber);
+
 		}
 
-		public override void GoToPage(SearchMatch match)
-		{
-			pdfviewer.GotoPage(match.PageNumber);
-		}
+
 	}
 }

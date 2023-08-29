@@ -45,17 +45,17 @@ namespace find_plus.Search.Common
 			return resultIndexs;
 		}
 
-		public static List<SearchMatch> GetSearchMatches(string str, SearchFileInfo fileInfo)
+		public static List<SearchTextMatch> GetSearchMatches(string str, SearchFileInfo fileInfo)
 		{
 			var trimStr=str;
 			var indexs = SearchInText(trimStr, fileInfo.Keywords, fileInfo.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase, fileInfo.MatchWholeWord);
-			var results = new List<SearchMatch>();
+			var results = new List<SearchTextMatch>();
 			if (indexs == null || indexs.Count <= 0)
 				return results;
 
 			foreach (var index in indexs)
 			{
-				var result = new SearchMatch()
+				var result = new SearchTextMatch()
 				{
 					FullPath = fileInfo.FullPath,
 					BeforeString = (index == 0 ? string.Empty : trimStr.Substring(index > 20 ? index - 20 : 0, index > 20 ? 20 : index))?.Trim(),

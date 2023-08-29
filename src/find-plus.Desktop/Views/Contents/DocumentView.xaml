@@ -7,7 +7,7 @@
                        mc:Ignorable="d" 
              d:DesignHeight="450" d:DesignWidth="800">
     <Grid>
-        <syncfusion:SfRichTextBoxAdv  x:Name="richTextBoxAdv" />
-        <Notification:SfBusyIndicator IsHitTestVisible="False" x:Name="loading"/>
+        <syncfusion:SfRichTextBoxAdv IsReadOnly="True"  x:Name="richTextBoxAdv" VerticalScrollBarVisibility="True" />
+        <Notification:SfBusyIndicator IsHitTestVisible="False" x:Name="loading" />
     </Grid>
 </local:BaseContentView>

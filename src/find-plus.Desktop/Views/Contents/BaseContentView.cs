@@ -52,8 +52,7 @@ namespace find_plus.Desktop.Views.Contents
 			//DefaultStyleKeyProperty.OverrideMetadata(typeof(BaseContentView), new FrameworkPropertyMetadata(typeof(BaseContentView)));
 		}
 
-		public virtual void GoToLine(SearchMatch match) { }
+		public virtual void GoTo(SearchMatchBase match) { }
 
-		public virtual void GoToPage(SearchMatch match) { }
 	}
 }

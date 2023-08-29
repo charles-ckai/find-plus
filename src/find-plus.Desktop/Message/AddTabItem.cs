@@ -11,8 +11,8 @@ namespace find_plus.Desktop.Message
 		public AddTabItem(FileTreeItem value) : base(value)
 		{
 		}
-        public List<SearchMatch> SearchMatchs { get; set; }
+        public List<SearchMatchBase> SearchMatchs { get; set; }
 
-        public SearchMatch CurrentMatch { get; set; }
+        public SearchMatchBase CurrentMatch { get; set; }
     }
 }

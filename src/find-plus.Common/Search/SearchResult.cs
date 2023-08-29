@@ -23,6 +23,6 @@ namespace find_plus.Common.Search
 
 		
 		[ObservableProperty]
-		public ObservableCollection<SearchMatch> matchs;
+		public ObservableCollection<SearchMatchBase> matchs;
 	}
 }

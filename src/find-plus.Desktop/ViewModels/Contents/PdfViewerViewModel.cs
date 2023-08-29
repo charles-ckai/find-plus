@@ -1,6 +1,7 @@
 ﻿
 using CommunityToolkit.Mvvm.ComponentModel;
 using find_plus.Common.Models;
+using find_plus.Common.Search;
 using find_plus.Convert;
 using Syncfusion.DocIO;
 using Syncfusion.DocIO.DLS;
@@ -48,7 +49,7 @@ namespace find_plus.Desktop.ViewModels
 					InitFile = initFile;
 
 					var extension = Path.GetExtension(initFile.Path);
-					
+
 
 					var fileExtension = extension.ToLower().Trim();
 					if (fileExtension == ".pdf")
@@ -85,8 +86,14 @@ namespace find_plus.Desktop.ViewModels
 					PdfLoadedDocument document = new PdfLoadedDocument(fsStream);
 					if (InitFile.Matchs != null && InitFile.Matchs.Count > 0)
 					{
+						var matchs = new List<SearchPdfMatch>();
+
+						foreach (var item in InitFile.Matchs)
+						{
+							matchs.Add((SearchPdfMatch)item);
+						}
 						// Enable the redaction mode.
-						var pageGroup = InitFile.Matchs.GroupBy(x => x.PageNumber).ToDictionary(x => x.Key, y => y.Select(a => a).ToList());
+						var pageGroup = matchs.GroupBy(x => x.PageNumber).ToDictionary(x => x.Key, y => y.Select(a => a).ToList());
 
 						foreach (var page in pageGroup)
 						{

@@ -41,7 +41,7 @@ namespace find_plus.Desktop.Views.Navi
 			}
 			if (e.Node.ParentNode?.Content is SearchResult result)
 			{
-				if (e.Node.Content is SearchMatch match)
+				if (e.Node.Content is SearchPdfMatch match)
 					WeakReferenceMessenger.Default.Send(new AddTabItem(new FileTreeItem(result.FullPath, true))
 					{
 						SearchMatchs = result.Matchs.ToList(),

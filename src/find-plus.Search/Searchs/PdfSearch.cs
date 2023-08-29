@@ -17,7 +17,7 @@ namespace find_plus.Search.Searchs
 		{
 		}
 
-		public static string[] Extensions => new string[] { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx" };
+		public static string[] Extensions => new string[] { ".pdf",  ".ppt", ".pptx" };
 
 		public void StartSearch(SearchFileInfo searchFileInfo, CancellationToken cancellationToken)
 		{
@@ -83,9 +83,10 @@ namespace find_plus.Search.Searchs
 						var results = TextSearchUtil.GetSearchMatches(text, fileInfo).Where(x => x != null);
 						foreach (var res in results)
 						{
-							res.PageNumber = i + 1;
-							res.LineRectangle = new Rectangle((int)lineBounds.X, (int)lineBounds.Y, (int)lineBounds.Width, (int)lineBounds.Height);
-							AddMatch(res);
+							SearchPdfMatch match = (SearchPdfMatch)res;
+							match.PageNumber = i + 1;
+							match.LineRectangle = new Rectangle((int)lineBounds.X, (int)lineBounds.Y, (int)lineBounds.Width, (int)lineBounds.Height);
+							AddMatch(match);
 						}
 					}
 
@@ -129,10 +130,12 @@ namespace find_plus.Search.Searchs
 
 								foreach (var res in results)
 								{
-									res.PageNumber = i + 1;
-									res.IsPic = true;
-									res.LineRectangle = bounds;
-									AddMatch(res);
+									SearchPdfMatch match = (SearchPdfMatch)res;
+
+									match.PageNumber = i + 1;
+									match.IsPic = true;
+									match.LineRectangle = bounds;
+									AddMatch(match);
 								}
 							}
 						}

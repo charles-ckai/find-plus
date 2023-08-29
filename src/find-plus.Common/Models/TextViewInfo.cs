@@ -13,6 +13,6 @@ namespace find_plus.Common.Models
 
 		public int InitLine { get; set; }
 
-        public List<SearchMatch> Matchs { get; set; }
+        public List<SearchMatchBase> Matchs { get; set; }
     }
 }

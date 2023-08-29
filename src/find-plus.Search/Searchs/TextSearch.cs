@@ -39,7 +39,7 @@ namespace find_plus.Search.Searchs
 				for (int i = 0; i < results.Count(); i++)
 				{
 					var res = results[i];
-					res.SearchInfo = fileInfo;
+					
 					res.LineNumber = currentLine;
 					AddMatch(res);
 				}

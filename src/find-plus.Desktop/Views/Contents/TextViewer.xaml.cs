@@ -42,13 +42,14 @@ namespace find_plus.Desktop.Views.Contents
 			{
 				foreach (var match in textViewInfo.Matchs)
 				{
-					AddSearchMark(match);
+					if(match is SearchTextMatch textMatch)
+						AddSearchMark(textMatch);
 				}
 			}
 
 		}
 
-		private void AddSearchMark(SearchMatch match)
+		private void AddSearchMark(SearchTextMatch match)
 		{
 			ITextMarker marker = textMarkerService.Create(match.MatchString, match.LineNumber, match.WordIndex);
 			marker.MarkerTypes = TextMarkerTypes.ScrollBarRightTriangle;
@@ -93,35 +94,38 @@ namespace find_plus.Desktop.Views.Contents
 				return true;
 			return false;
 		}
-		public override void GoToLine(SearchMatch match)
+		public override void GoTo(SearchMatchBase textMatch)
 		{
-			var key = match.MatchString + match.LineNumber + match.WordIndex;
-			if (!marks.ContainsKey(key))
+			if (textMatch is SearchTextMatch match)
 			{
-				AddSearchMark(match);
-			}
-			else
-			{
-				marks[key].BackgroundColor = Colors.LightSlateGray;
-				marks.ForEach(mark => {
-					if (mark.Key != key)
+				var key = match.MatchString + match.LineNumber + match.WordIndex;
+				if (!marks.ContainsKey(key))
+				{
+					AddSearchMark(match);
+				}
+				else
+				{
+					marks[key].BackgroundColor = Colors.LightSlateGray;
+					marks.ForEach(mark =>
 					{
-						mark.Value.BackgroundColor = Colors.RosyBrown;
-					}
-				});
+						if (mark.Key != key)
+						{
+							mark.Value.BackgroundColor = Colors.RosyBrown;
+						}
+					});
+				}
+				if (avEditor.IsLoaded)
+					avEditor.ScrollToLine(match.LineNumber);
+				avEditor.Loaded += (sender, s) =>
+				{
+					avEditor.ScrollToLine(match.LineNumber);
+				};
 			}
-			if (avEditor.IsLoaded)
-				avEditor.ScrollToLine(match.LineNumber);
-			avEditor.Loaded += (sender, s) =>
-			{
-				avEditor.ScrollToLine(match.LineNumber);
-			};
+
 		}
 
 
 
-		public override void GoToPage(SearchMatch match)
-		{
-		}
+	
 	}
 }

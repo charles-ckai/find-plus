@@ -73,7 +73,7 @@ namespace find_plus.Desktop.ViewModels
 			Goto(message, item.Content);
 
 		}
-		private BaseContentView GetView(string path,List<SearchMatch> searchMatches)
+		private BaseContentView GetView(string path,List<SearchMatchBase> searchMatches)
 		{
 			var fileExtension = Path.GetExtension(path);
 			switch (fileExtension.ToLower())
@@ -96,14 +96,11 @@ namespace find_plus.Desktop.ViewModels
 
 		private void Goto(AddTabItem message,BaseContentView view)
 		{
-			if (message?.CurrentMatch?.PageNumber > 0)
+			if (message?.CurrentMatch!=null)
 			{
-				view.GoToPage(message.CurrentMatch);
+				view.GoTo(message.CurrentMatch);
 			}
-			else if (message?.CurrentMatch?.LineNumber > 0)
-			{
-				view.GoToLine(message.CurrentMatch);
-			}
+			
 		}
 	}
 }

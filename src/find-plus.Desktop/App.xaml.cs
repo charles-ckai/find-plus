@@ -71,6 +71,7 @@ namespace find_plus.Desktop
 
 			services.AddTransient<TextSearch>();
 			services.AddTransient<PdfSearch>();
+			services.AddTransient<DocSearch>();
 
 
 			return services.BuildServiceProvider();
