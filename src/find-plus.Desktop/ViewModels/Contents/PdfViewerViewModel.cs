@@ -86,14 +86,9 @@ namespace find_plus.Desktop.ViewModels
 					PdfLoadedDocument document = new PdfLoadedDocument(fsStream);
 					if (InitFile.Matchs != null && InitFile.Matchs.Count > 0)
 					{
-						var matchs = new List<SearchPdfMatch>();
-
-						foreach (var item in InitFile.Matchs)
-						{
-							matchs.Add((SearchPdfMatch)item);
-						}
+						
 						// Enable the redaction mode.
-						var pageGroup = matchs.GroupBy(x => x.PageNumber).ToDictionary(x => x.Key, y => y.Select(a => a).ToList());
+						var pageGroup = InitFile.Matchs.OfType<SearchPdfMatch>().GroupBy(x => x.PageNumber).ToDictionary(x => x.Key, y => y.Select(a => a).ToList());
 
 						foreach (var page in pageGroup)
 						{
