@@ -1,4 +1,5 @@
-﻿using find_plus.Common.Search;
+﻿using find_plus.Common;
+using find_plus.Common.Search;
 using Syncfusion.DocIO;
 using Syncfusion.DocIO.DLS;
 using System;
@@ -35,19 +36,16 @@ namespace find_plus.Search.Searchs
 					var ranges = text.GetRanges();
 					foreach (var range in ranges)
 					{
-						
-						var sb = new StringBuilder();
-						int start=-1;
-						GetRelativePath(range, range.Owner, ref sb);
-						Type type = typeof(ParagraphItem);
-						
-						PropertyInfo propertyInfo = type.GetProperty("StartPos", BindingFlags.NonPublic | BindingFlags.Instance);
 
-						if (propertyInfo != null)
-						{
-							object value = propertyInfo.GetValue(range);
-							int.TryParse(value?.ToString(), out start);
-						}
+						var sb = new StringBuilder();
+						int start = -1;
+						GetRelativePath(range, range.Owner, ref sb);
+						
+						var value = range.GetPropInternalValue<ParagraphItem>("StartPos");
+
+
+						int.TryParse(value?.ToString(), out start);
+
 						var trimStr = range.OwnerParagraph.Text;
 						AddMatch(new SearchDocMatch()
 						{
@@ -56,7 +54,7 @@ namespace find_plus.Search.Searchs
 							AfterString = (trimStr.Substring(start + fileInfo.Keywords.Length, trimStr.Length - start - fileInfo.Keywords.Length > 20 ? 20 : trimStr.Length - start - fileInfo.Keywords.Length))?.Trim(),
 							MatchString = range.Text,
 							FullPath = fileInfo.FullPath,
-							StartTextPositionStr = sb?.ToString()+start.ToString(),
+							StartTextPositionStr = sb?.ToString() + start.ToString(),
 							EndTextPositionStr = sb?.ToString() + (start + range.Text.Length).ToString(),
 
 						});
@@ -89,8 +87,8 @@ namespace find_plus.Search.Searchs
 			{
 				case EntityType.Paragraph:
 					WParagraph paragraph = (WParagraph)owner;
-					path.Insert(0,paragraph.ChildEntities.IndexOf(entity) + ";");
-					
+					path.Insert(0, paragraph.ChildEntities.IndexOf(entity) + ";");
+
 					GetRelativePath(owner, owner.Owner, ref path);
 					break;
 				case EntityType.TableCell:
