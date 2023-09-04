@@ -8,6 +8,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
+using static System.Net.Mime.MediaTypeNames;
 
 namespace find_plus.Search.Searchs
 {
@@ -31,16 +32,17 @@ namespace find_plus.Search.Searchs
 
 				if (texts == null)
 					return;
-				foreach (var text in texts)
+
+				for (int i = 0; i < texts.Count(); i++)
 				{
-					var ranges = text.GetRanges();
+					var ranges = texts[i].GetRanges();
 					foreach (var range in ranges)
 					{
 
-						var sb = new StringBuilder();
+						//var sb = new StringBuilder();
 						int start = -1;
-						GetRelativePath(range, range.Owner, ref sb);
-						
+						//GetRelativePath(range, range.Owner, ref sb);
+
 						var value = range.GetPropInternalValue<ParagraphItem>("StartPos");
 
 
@@ -49,17 +51,19 @@ namespace find_plus.Search.Searchs
 						var trimStr = range.OwnerParagraph.Text;
 						AddMatch(new SearchDocMatch()
 						{
+
+							
 							BeforeString = (start == 0 ? string.Empty : trimStr.Substring(start > 20 ? start - 20 : 0, start > 20 ? 20 : start))?.Trim(),
 
 							AfterString = (trimStr.Substring(start + fileInfo.Keywords.Length, trimStr.Length - start - fileInfo.Keywords.Length > 20 ? 20 : trimStr.Length - start - fileInfo.Keywords.Length))?.Trim(),
 							MatchString = range.Text,
 							FullPath = fileInfo.FullPath,
-							StartTextPositionStr = sb?.ToString() + start.ToString(),
-							EndTextPositionStr = sb?.ToString() + (start + range.Text.Length).ToString(),
+							IndexInSearch=i
 
 						});
 					}
 				}
+				
 				//foreach (WSection section in document.Sections)
 				//{
 

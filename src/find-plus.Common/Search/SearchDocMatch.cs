@@ -13,5 +13,7 @@ namespace find_plus.Common.Search
 		public string EndTextPositionStr { get; set; }
 
 
+		public int IndexInSearch { get; set; }
+
 	}
 }

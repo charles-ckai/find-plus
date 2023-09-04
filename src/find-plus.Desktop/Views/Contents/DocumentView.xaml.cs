@@ -30,12 +30,12 @@ namespace find_plus.Desktop.Views.Contents
 
 		private Task task;
 
-		private ConcurrentDictionary<string, TextPosition> postions = new ConcurrentDictionary<string, TextPosition>();
+		private ConcurrentDictionary<int, (TextPosition, TextPosition)> postions = new ConcurrentDictionary<int, (TextPosition, TextPosition)>();
 
 		public DocumentView(TextViewInfo textViewInfo)
 		{
 			InitializeComponent();
-		    task = richTextBoxAdv.LoadAsync(textViewInfo.Path);
+			task = richTextBoxAdv.LoadAsync(textViewInfo.Path);
 
 			Task.Run(() =>
 			{
@@ -46,25 +46,38 @@ namespace find_plus.Desktop.Views.Contents
 
 						if (task.IsCompleted)
 						{
+
 							loading.Dispatcher.Invoke(() => { loading.Visibility = Visibility.Collapsed; });
 							var docMatchs = textViewInfo.Matchs.OfType<SearchDocMatch>();
 							richTextBoxAdv.Dispatcher.Invoke(() =>
 							{
-								foreach (var match in docMatchs)
+								if (textViewInfo.SearchParameter == null) return;
+								FindOptions findOptions = FindOptions.None;
+								if (textViewInfo.SearchParameter.MatchCase)
 								{
-									var startTextPosition = richTextBoxAdv.Document.GetTextPosition(match.StartTextPositionStr);
-									if (startTextPosition == null) return;
-									var endTextPosition = richTextBoxAdv.Document.GetTextPosition(match.EndTextPositionStr);
-									if (endTextPosition == null) return;
-									startTextPosition.Paragraph.CharacterFormat.HighlightColor = HighlightColor.Yellow;
-									startTextPosition.Paragraph.CharacterFormat.FontColor = Colors.Red;
-									endTextPosition.Paragraph.CharacterFormat.HighlightColor = HighlightColor.Yellow;
-									endTextPosition.Paragraph.CharacterFormat.FontColor = Colors.Red;
-									postions.TryAdd(match.StartTextPositionStr, startTextPosition);
-									postions.TryAdd(match.EndTextPositionStr, endTextPosition);
-									richTextBoxAdv.Selection.SelectionRanges.Add(startTextPosition, endTextPosition);
-									
+									if (textViewInfo.SearchParameter.MatchWholeWord)
+										findOptions = FindOptions.CaseSensitiveWholeWord;
+									else
+										findOptions = FindOptions.CaseSensitive;
 								}
+								var searchResults = richTextBoxAdv.FindAll(textViewInfo.SearchParameter.Keywords, findOptions);
+
+								if (searchResults == null) return;
+
+								for (int i = 0; i < searchResults.Count; i++)
+								{
+									//searchResults[i].Start.Paragraph.CharacterFormat.HighlightColor = HighlightColor.Yellow;
+									//searchResults[i].Start.Paragraph.CharacterFormat.FontColor = Colors.Red;
+									//searchResults[i].End.Paragraph.CharacterFormat.HighlightColor = HighlightColor.Yellow;
+									//searchResults[i].End.Paragraph.CharacterFormat.FontColor = Colors.Red;
+									richTextBoxAdv.Selection.CharacterFormat.HighlightColor=HighlightColor.Yellow;
+									richTextBoxAdv.Selection.CharacterFormat.FontColor = Colors.Red;
+									richTextBoxAdv.Selection.SelectionRanges.Add(searchResults[i].Start, searchResults[i].End);
+									postions.TryAdd(i, (searchResults[i].Start, searchResults[i].End));
+								}
+
+
+								
 
 							});
 
@@ -73,7 +86,7 @@ namespace find_plus.Desktop.Views.Contents
 					}
 					catch (Exception e)
 					{
-
+						break;
 
 					}
 				}
@@ -96,24 +109,11 @@ namespace find_plus.Desktop.Views.Contents
 						{
 							if (match is SearchDocMatch docMatch)
 							{
-								if (postions.ContainsKey(docMatch.StartTextPositionStr))
-									postions[docMatch.StartTextPositionStr]?.MoveToLineStart();
-								else
+								if (postions.ContainsKey(docMatch.IndexInSearch))
 								{
-									richTextBoxAdv.Dispatcher.Invoke(() => {
-
-										var startTextPosition = richTextBoxAdv.Document.GetTextPosition(docMatch.StartTextPositionStr);
-										if (startTextPosition == null) return;
-										var endTextPosition = richTextBoxAdv.Document.GetTextPosition(docMatch.EndTextPositionStr);
-										if (endTextPosition == null) return;
-										startTextPosition.Paragraph.CharacterFormat.HighlightColor = HighlightColor.Yellow;
-										startTextPosition.Paragraph.CharacterFormat.FontColor = Colors.Red;
-										endTextPosition.Paragraph.CharacterFormat.HighlightColor = HighlightColor.Yellow;
-										endTextPosition.Paragraph.CharacterFormat.FontColor = Colors.Red;
-										postions.TryAdd(docMatch.StartTextPositionStr, startTextPosition);
-										postions.TryAdd(docMatch.EndTextPositionStr, endTextPosition);
-										richTextBoxAdv.Selection.SelectionRanges.Add(startTextPosition, endTextPosition);
-										startTextPosition.MoveToLineStart();
+									richTextBoxAdv.Dispatcher.Invoke(() =>
+									{
+										postions[docMatch.IndexInSearch].Item1.MoveToParagraphStart();
 									});
 									
 								}

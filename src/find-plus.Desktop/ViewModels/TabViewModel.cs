@@ -5,19 +5,20 @@ using find_plus.Common.Models;
 using find_plus.Common.Search;
 using find_plus.Desktop.Message;
 using find_plus.Desktop.Views.Contents;
+using find_plus.Search;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using System.Windows.Controls;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.Tab;
 
 namespace find_plus.Desktop.ViewModels
 {
 	public partial class TabViewModel : ObservableObject, IRecipient<AddTabItem>
 	{
-		public TabViewModel()
+		private SearchQueueManage searchQueue;
+		public TabViewModel(SearchQueueManage searchQueueManage)
 		{
+			searchQueue=searchQueueManage;
 			TabItems = new ObservableCollection<TabItemInfo>();
 			WeakReferenceMessenger.Default.Register(this);
 		}
@@ -87,7 +88,7 @@ namespace find_plus.Desktop.ViewModels
 					return new PdfViewer(new PdfViewInfo() { Path = path, Matchs = searchMatches }); 
 				case ".doc":
 				case ".docx":
-					return new DocumentView(new TextViewInfo() { Path = path, Matchs = searchMatches });
+					return new DocumentView(new TextViewInfo() { Path = path,SearchParameter= searchQueue.GetParameter(), Matchs = searchMatches });
 				default:
 					return new TextViewer(new TextViewInfo() { Path = path , Matchs = searchMatches });
 			}

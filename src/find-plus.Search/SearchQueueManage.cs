@@ -19,7 +19,7 @@ namespace find_plus.Search
 		private List<Task> searchTasks = new List<Task>();
 		private object locker = new object();
 
-		private int threadCountLimit = Environment.ProcessorCount/2;
+		private int threadCountLimit = 1;// Environment.ProcessorCount / 2;
 
 		private int taskCount = 0;
 
@@ -41,10 +41,10 @@ namespace find_plus.Search
 					cancellationToken.Cancel();
 					SearchResultFinishEvent?.Invoke(null);
 				}
-				else if (!IsRunSearch && value) { 
+				else if (!IsRunSearch && value) {
 					SearchResultStartEvent?.Invoke(null);
-					cancellationToken=new CancellationTokenSource();
-					taskManager =Task.Run(Start, cancellationToken.Token);
+					cancellationToken = new CancellationTokenSource();
+					taskManager = Task.Run(Start, cancellationToken.Token);
 				}
 				isRunSearch = value;
 			}
@@ -56,17 +56,17 @@ namespace find_plus.Search
 		public SearchQueueManage(SearchFactory searchFactory)
 		{
 			SearchFactory = searchFactory;
-			
+
 		}
 		private async void Start()
 		{
 
 			while (true)
 			{
-				if (cancellationToken.IsCancellationRequested) break ;
-				
+				if (cancellationToken.IsCancellationRequested) break;
 
-				if(searchTasks.Where(x => x.IsCompleted == false).Count() < threadCountLimit)
+
+				if (searchTasks.Where(x => x.IsCompleted == false).Count() < threadCountLimit)
 				{
 					if (searchQueue.TryDequeue(out var path))
 					{
@@ -80,7 +80,7 @@ namespace find_plus.Search
 					}
 				}
 
-				
+
 				if (searchTasks.Count == taskCount && taskCount > 0)
 				{
 					if (searchTasks.Where(x => x.IsCompleted == true).Count() == taskCount)
@@ -108,7 +108,7 @@ namespace find_plus.Search
 				Keywords = searchParameter.Keywords,
 				MatchCase = searchParameter.MatchCase,
 				MatchWholeWord = searchParameter.MatchWholeWord,
-			},ct);
+			}, ct);
 
 		}
 
@@ -125,6 +125,10 @@ namespace find_plus.Search
 
 			}
 
+		}
+		public SearchParameter GetParameter()
+		{
+			return searchParameter;
 		}
 		public void CancelSearch()
 		{
