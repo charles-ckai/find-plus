@@ -1,0 +1,158 @@
+name: Release packages
+
+run-name: "Release ${{ github.event.release.tag_name || github.ref_name }}"
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "release-${{ github.event.release.tag_name || github.ref }}"
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux
+            arch: x64
+            artifact: find-plus-linux-x64
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
+            arch: x64
+            artifact: find-plus-windows-x64
+          - name: macOS Apple Silicon
+            os: macos-15
+            target: aarch64-apple-darwin
+            platform: macos
+            arch: arm64
+            artifact: find-plus-macos-arm64
+          - name: macOS Intel
+            os: macos-15
+            target: x86_64-apple-darwin
+            platform: macos
+            arch: x64
+            artifact: find-plus-macos-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libssl-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Build release
+        working-directory: rust
+        run: cargo build --release --locked -p find-plus-gpui --target ${{ matrix.target }}
+
+      - name: Import macOS signing certificate
+        if: matrix.platform == 'macos'
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: bash rust/scripts/import-macos-certificate.sh
+
+      - name: Package Linux or macOS
+        if: matrix.platform != 'windows'
+        env:
+          PACKAGE_VERSION: ${{ github.event.release.tag_name || github.sha }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          bash rust/scripts/package-release.sh \
+            "${{ matrix.target }}" \
+            "${{ matrix.platform }}" \
+            "${{ matrix.arch }}" \
+            "$PACKAGE_VERSION"
+
+      - name: Package Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ github.event.release.tag_name || github.sha }}
+        run: |
+          ./rust/scripts/package-release.ps1 `
+            -TargetTriple "${{ matrix.target }}" `
+            -Platform "${{ matrix.platform }}" `
+            -Arch "${{ matrix.arch }}" `
+            -Version "$env:PACKAGE_VERSION"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            rust/dist/release/*.tar.gz
+            rust/dist/release/*.tar.gz.sha256
+            rust/dist/release/*.zip
+            rust/dist/release/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Upload GitHub Release assets
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: release-assets
+        run: |
+          find . -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" \) \
+            -printf "%f\n" \
+            | sort \
+            | xargs -r sha256sum > SHA256SUMS.txt
+
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" release-assets/* --clobber

@@ -1,0 +1,109 @@
+# find+ Rust/GPUI 客户端
+
+Rust 工作区实现本地目录搜索、持久化全文索引、PDF 与 Word/PowerPoint 页面预览、Excel/Access/Project 表格查看、OCR、字幕时段、图片相似度和音频相似度检索。Office 解析使用纯 Rust 库，不需要 LibreOffice。
+
+## 环境
+
+- Rust `1.100.1`，由 [`rust-toolchain.toml`](rust-toolchain.toml) 固定。
+- Windows 10/11 x64 为首发目标。
+- Linux 构建 GPUI 需要 X11/Wayland、fontconfig、xkbcommon 的本地运行或开发库。
+
+运行：
+
+```bash
+cargo run -p find-plus-gpui
+```
+
+Linux x64 的 OCR、PDF、FFmpeg、Whisper、SigLIP 2、CLAP 和 ONNX Runtime 已放在 [`runtime/linux-x64/`](runtime/linux-x64/README.md)。Office 解析库编译进应用。使用本地运行时启动：
+
+```bash
+./runtime/linux-x64/run.sh
+```
+
+也可以直接指定工作区：
+
+```bash
+./runtime/linux-x64/run.sh /path/to/workspace
+```
+
+只加载环境后自行运行：
+
+```bash
+source runtime/linux-x64/env.sh
+cargo run -p find-plus-gpui
+```
+
+## 已验证命令
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test -p find-plus-core
+cargo test -p find-plus-gpui --features test-support
+cargo check --workspace --all-targets
+```
+
+GPUI 无头 UI 测试位于 [`tests/ui.rs`](crates/find-plus-gpui/tests/ui.rs)，覆盖搜索、结果打开、文本定位、标签关闭和设置页导航。
+
+## 发行包
+
+[`release.yml`](../.github/workflows/release.yml) 在 GitHub Release 发布后构建并上传四个发行包：
+
+- `find-plus-<version>-linux-x64.tar.gz`
+- `find-plus-<version>-windows-x64.zip`
+- `find-plus-<version>-macos-arm64.zip`
+- `find-plus-<version>-macos-x64.zip`
+
+工作流也支持手动触发，此时只保留 Actions artifacts，不修改 GitHub Release。发行包包含应用二进制、README、文档和运行时清单；PDF、OCR、媒体工具及模型权重不打包，模型由设置页下载。
+
+macOS 包默认未签名。配置以下仓库 secrets 后会自动导入证书、签名和提交 notarization：
+
+```text
+MACOS_CERTIFICATE_BASE64
+MACOS_CERTIFICATE_PASSWORD
+MACOS_SIGN_IDENTITY
+APPLE_ID
+APPLE_APP_PASSWORD
+APPLE_TEAM_ID
+```
+
+Windows 包默认未签名，代码签名需要后续接入证书 secrets 和 `signtool`。
+
+## 本地运行时
+
+模型可由设置页按需下载；其余资源来自本地运行时。以下命令可来自 `PATH`，也可用环境变量指定绝对路径：
+
+| 能力 | 默认程序 | 环境变量 |
+|---|---|---|
+| PDF 页面栅格化 | `pdftoppm` | `FIND_PLUS_PDFTOPPM` |
+| PDF 页数读取 | `pdfinfo` | `FIND_PLUS_PDFINFO` |
+| Office 中文字体 | 运行时 Noto Sans SC | `FIND_PLUS_OFFICE_FONT` |
+| OCR | `tesseract` | `FIND_PLUS_TESSERACT` |
+| OCR 语言 | `chi_sim+eng` | `FIND_PLUS_TESSERACT_LANGS` |
+| OCR 数据目录 | Tesseract 默认值 | `TESSDATA_PREFIX` |
+| 媒体探测、字幕、关键帧 | `ffmpeg` | `FIND_PLUS_FFMPEG` |
+| PDFium 动态库 | Linux x64 运行时已包含 | `FIND_PLUS_PDFIUM_PATH` |
+| 视觉模型资产 | Linux x64 运行时已包含 | `FIND_PLUS_VISUAL_MODEL` |
+| 音频模型资产 | Linux x64 运行时已包含 | `FIND_PLUS_AUDIO_MODEL` |
+| 语音模型资产 | Linux x64 运行时已包含 | `FIND_PLUS_SPEECH_MODEL` |
+
+扫描页 OCR 的栅格化 DPI 由 `FIND_PLUS_OCR_DPI` 控制，默认 `200`。PDF OCR 可设置 `FIND_PLUS_PDF_OCR_MODE=all` 强制逐页识别。视频关键帧间隔由 `FIND_PLUS_VIDEO_FRAME_INTERVAL` 控制，默认 `10` 秒。
+
+未安装的外部引擎会在设置页显示不可用状态。Word/PowerPoint 预览失败时回退到提取文字，Excel/Access/Project 使用表格页；图片仍可打开；OCR 或媒体分析失败会作为文件级警告处理，不终止整个搜索。
+
+## 当前检索实现
+
+- Tantivy 保存持久化全文索引、页文本、媒体片段和定位元数据。
+- 每次索引查询先执行增量文件对账，再读取已提交索引；实时扫描同时运行以覆盖未建库文件。
+- 图片相似度使用本地颜色/布局指纹；音频相似度使用本地能量包络和过零率指纹。它们是完全离线的基础相似检索，可替换为 SigLIP/CLAP 本地模型。
+- 关键字图片检索来自 OCR；媒体关键字检索来自字幕、转写 sidecar、媒体标签和视频关键帧 OCR。
+- 自然语言图片/视频语义检索使用本地 SigLIP 2 模型；语音关键词使用 Whisper；未配置模型时不会伪造语义相似结果。
+
+## 数据位置
+
+- 用户配置：平台配置目录下的 `find-plus/config.json`。
+- 应用数据：平台本地数据目录下的 `find-plus/`。
+- 工作区索引：`find-plus/workspaces/<workspace-hash>/`。
+- 页面和媒体缓存：`find-plus/cache/`。
+
+敏感文件默认不持久化正文。索引重建或策略改变时应删除并重建旧索引。

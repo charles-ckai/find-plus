@@ -1,0 +1,2664 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>find+ 全页面产品原型</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #1f1f1f;
+      --foreground: #cccccc;
+      --muted: #969696;
+      --card: #181818;
+      --popover: #202020;
+      --secondary: #252526;
+      --border: #2b2b2b;
+      --ring: #0078d4;
+      --primary: #0078d4;
+      --primary-foreground: #ffffff;
+      --destructive: #f14c4c;
+      --warning: #d7a641;
+      --warning-surface: #3a2e0e;
+      --success: #59a869;
+      --info: #3794ff;
+      --code-background: #1f1f1f;
+      --radius: 7px;
+      --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      --activity: #181818;
+      --sidebar: #181818;
+      --editor: #1f1f1f;
+      --titlebar: #181818;
+      --statusbar: #181818;
+      --hover: #252526;
+      --raised: #252526;
+      --muted-text: #8d8d8d;
+      --line-number: #6e7681;
+      --selection: #264f78;
+      --match-bg: #613214;
+      --match-fg: #f8c555;
+      --marker: #0078d4;
+      --shadow: 0 22px 60px rgb(0 0 0 / 0.38);
+      --paper: #ffffff;
+      --paper-text: #24292f;
+      --paper-muted: #6e7781;
+      --paper-border: #d0d7de;
+      --grid-line: #d8dee4;
+      --grid-head: #f6f8fa;
+      --syntax-keyword: #c586c0;
+      --syntax-type: #4ec9b0;
+      --syntax-string: #ce9178;
+      --syntax-number: #b5cea8;
+      --syntax-comment: #6a9955;
+      --syntax-function: #dcdcaa;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --background: #ffffff;
+      --foreground: #24292f;
+      --muted: #6e7781;
+      --card: #f3f3f3;
+      --popover: #ffffff;
+      --secondary: #f3f3f3;
+      --border: #d0d7de;
+      --ring: #0969da;
+      --primary: #0969da;
+      --primary-foreground: #ffffff;
+      --destructive: #cf222e;
+      --warning: #9a6700;
+      --warning-surface: #fff8c5;
+      --success: #1a7f37;
+      --info: #0969da;
+      --code-background: #ffffff;
+      --activity: #f6f8fa;
+      --sidebar: #f6f8fa;
+      --editor: #ffffff;
+      --titlebar: #eaeef2;
+      --statusbar: #eaeef2;
+      --hover: #eaeef2;
+      --raised: #ffffff;
+      --muted-text: #57606a;
+      --line-number: #8c959f;
+      --selection: #b6e3ff;
+      --match-bg: #fff1b8;
+      --match-fg: #5c3b00;
+      --marker: #0969da;
+      --shadow: 0 22px 60px rgb(31 35 40 / 0.16);
+      --paper: #ffffff;
+      --paper-text: #24292f;
+      --paper-muted: #6e7781;
+      --paper-border: #d0d7de;
+      --grid-line: #d8dee4;
+      --grid-head: #f6f8fa;
+      --syntax-keyword: #cf222e;
+      --syntax-type: #0550ae;
+      --syntax-string: #0a3069;
+      --syntax-number: #0550ae;
+      --syntax-comment: #6e7781;
+      --syntax-function: #8250df;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--foreground);
+      font-family: var(--font-sans);
+    }
+
+    button,
+    input,
+    select {
+      font: inherit;
+    }
+
+    button {
+      color: inherit;
+    }
+
+    .prototype-root {
+      width: 100%;
+      padding: 0;
+    }
+
+    .app {
+      height: 790px;
+      width: 100%;
+      overflow: hidden;
+      display: grid;
+      grid-template-rows: 38px minmax(0, 1fr) 24px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--editor);
+      box-shadow: var(--shadow);
+      font-size: 13px;
+    }
+
+    .titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-width: 0;
+      background: var(--titlebar);
+      border-bottom: 1px solid var(--border);
+      user-select: none;
+    }
+
+    .title-left,
+    .title-right,
+    .window-actions,
+    .workspace-chip,
+    .brand {
+      display: flex;
+      align-items: center;
+    }
+
+    .title-left {
+      min-width: 0;
+      gap: 12px;
+      padding-left: 12px;
+    }
+
+    .brand {
+      gap: 8px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    .brand-mark {
+      width: 19px;
+      height: 19px;
+      border-radius: 5px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+      font-weight: 800;
+    }
+
+    .workspace-chip {
+      gap: 6px;
+      min-width: 0;
+      color: var(--muted-text);
+      font-size: 11px;
+    }
+
+    .workspace-chip span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .title-right {
+      margin-left: auto;
+    }
+
+    .command-center {
+      width: min(320px, 34vw);
+      height: 23px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: var(--muted-text);
+      background: color-mix(in srgb, var(--titlebar) 55%, var(--background));
+      font-size: 10px;
+      margin-right: 8px;
+    }
+
+    .window-actions {
+      align-self: stretch;
+    }
+
+    .window-button {
+      width: 40px;
+      border: 0;
+      background: transparent;
+      color: var(--muted-text);
+      display: grid;
+      place-items: center;
+      align-self: stretch;
+      cursor: default;
+    }
+
+    .window-button:hover {
+      background: var(--hover);
+    }
+
+    .window-button.close:hover {
+      background: #c42b1c;
+      color: #fff;
+    }
+
+    .main {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 46px 300px minmax(0, 1fr);
+    }
+
+    .main.settings-mode {
+      grid-template-columns: 46px 210px minmax(0, 1fr);
+    }
+
+    .activitybar {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 6px 0;
+      background: var(--activity);
+      border-right: 1px solid var(--border);
+    }
+
+    .activity-button {
+      width: 46px;
+      height: 42px;
+      border: 0;
+      border-left: 2px solid transparent;
+      background: transparent;
+      color: var(--muted-text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .activity-button:hover {
+      color: var(--foreground);
+    }
+
+    .activity-button.active {
+      color: var(--foreground);
+      border-left-color: var(--primary);
+    }
+
+    .activity-badge {
+      position: absolute;
+      top: 4px;
+      right: 5px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      display: grid;
+      place-items: center;
+      font-size: 9px;
+      font-weight: 700;
+    }
+
+    .activity-spacer {
+      flex: 1;
+    }
+
+    .sidebar {
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+    }
+
+    .sidebar-heading {
+      height: 36px;
+      flex: 0 0 auto;
+      padding: 0 10px 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--muted-text);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .sidebar-title-actions {
+      display: flex;
+      gap: 1px;
+    }
+
+    .icon-button {
+      width: 24px;
+      height: 24px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--muted-text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .icon-button:hover {
+      background: var(--hover);
+      color: var(--foreground);
+    }
+
+    .search-form {
+      padding: 0 10px 7px;
+      display: grid;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+
+    .field {
+      height: 29px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--background);
+    }
+
+    .field:focus-within {
+      border-color: var(--ring);
+      box-shadow: 0 0 0 1px var(--ring);
+    }
+
+    .field input {
+      min-width: 0;
+      flex: 1;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--foreground);
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+
+    .tools-row {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .tool-button {
+      min-width: 28px;
+      height: 24px;
+      padding: 0 6px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--muted-text);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      cursor: pointer;
+    }
+
+    .tool-button:hover {
+      background: var(--hover);
+      color: var(--foreground);
+    }
+
+    .tool-button.active {
+      color: var(--foreground);
+      border-color: var(--border);
+      background: color-mix(in srgb, var(--primary) 20%, transparent);
+    }
+
+    .search-submit {
+      height: 24px;
+      margin-left: auto;
+      padding: 0 9px;
+      border: 1px solid color-mix(in srgb, var(--primary) 70%, var(--border));
+      border-radius: 4px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-size: 10px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .filters {
+      margin: 0 10px 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      overflow: hidden;
+      flex: 0 0 auto;
+      background: color-mix(in srgb, var(--background) 88%, var(--sidebar));
+    }
+
+    .filter-row {
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr);
+      min-height: 27px;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .filter-row:last-child {
+      border-bottom: 0;
+    }
+
+    .filter-label {
+      padding-left: 7px;
+      color: var(--muted-text);
+      font-size: 9px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .filter-row input {
+      width: 100%;
+      height: 26px;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      padding: 0 7px;
+      background: transparent;
+      color: var(--foreground);
+      font-family: var(--font-mono);
+      font-size: 9px;
+    }
+
+    .index-strip {
+      margin: 0 10px 7px;
+      min-height: 27px;
+      padding: 0 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--muted-text);
+      font-size: 9px;
+      flex: 0 0 auto;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 14%, transparent);
+    }
+
+    .summary-bar {
+      height: 26px;
+      flex: 0 0 auto;
+      padding: 0 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--muted-text);
+      font-size: 9px;
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .scroll-pane {
+      min-height: 0;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+    }
+
+    .file-group {
+      border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    }
+
+    .file-row,
+    .tree-row {
+      width: 100%;
+      min-height: 27px;
+      border: 0;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 8px;
+      text-align: left;
+      color: var(--foreground);
+      cursor: pointer;
+      font-size: 10px;
+    }
+
+    .file-row:hover,
+    .tree-row:hover {
+      background: var(--hover);
+    }
+
+    .file-name {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: 10px;
+    }
+
+    .file-dir {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      color: var(--muted-text);
+      font-size: 9px;
+    }
+
+    .count-pill {
+      min-width: 17px;
+      height: 16px;
+      padding: 0 5px;
+      border-radius: 8px;
+      display: grid;
+      place-items: center;
+      background: var(--raised);
+      color: var(--muted-text);
+      font-size: 8px;
+      font-weight: 650;
+    }
+
+    .match-row {
+      width: 100%;
+      min-height: 23px;
+      border: 0;
+      border-left: 2px solid transparent;
+      background: transparent;
+      color: var(--foreground);
+      display: grid;
+      grid-template-columns: 30px minmax(0, 1fr);
+      gap: 5px;
+      padding: 3px 7px 3px 24px;
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      line-height: 15px;
+    }
+
+    .match-row:hover {
+      background: var(--hover);
+    }
+
+    .match-row.active {
+      background: var(--secondary);
+      border-left-color: var(--primary);
+    }
+
+    .match-line {
+      color: var(--line-number);
+      text-align: right;
+    }
+
+    .match-text {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    mark {
+      padding: 0;
+      border-radius: 2px;
+      background: var(--match-bg);
+      color: var(--match-fg);
+    }
+
+    mark.selected {
+      outline: 2px solid var(--marker);
+      outline-offset: 1px;
+    }
+
+    .tree-label {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .tree-indent {
+      width: 12px;
+      flex: 0 0 auto;
+    }
+
+    .tree-folder {
+      color: var(--warning);
+    }
+
+    .tree-file {
+      color: var(--syntax-type);
+    }
+
+    .workspace {
+      min-width: 0;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: 34px minmax(0, 1fr);
+      background: var(--editor);
+    }
+
+    .tabs {
+      min-width: 0;
+      display: flex;
+      background: color-mix(in srgb, var(--sidebar) 70%, var(--editor));
+      border-bottom: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .tab {
+      min-width: 0;
+      max-width: 180px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 7px 0 10px;
+      border-right: 1px solid var(--border);
+      border-top: 1px solid transparent;
+      color: var(--muted-text);
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .tab.active {
+      color: var(--foreground);
+      background: var(--editor);
+      border-top-color: var(--primary);
+    }
+
+    .tab-label {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: 10px;
+    }
+
+    .tab-close {
+      margin-left: auto;
+      width: 18px;
+      height: 18px;
+      border: 0;
+      border-radius: 3px;
+      background: transparent;
+      color: var(--muted-text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+
+    .tab-close:hover {
+      background: var(--hover);
+      color: var(--foreground);
+    }
+
+    .content {
+      min-width: 0;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+      background: var(--editor);
+    }
+
+    .empty-state {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--muted-text);
+      text-align: center;
+      padding: 24px;
+    }
+
+    .empty-state strong {
+      color: var(--foreground);
+      font-size: 16px;
+      font-weight: 500;
+    }
+
+    .shortcut-list {
+      display: flex;
+      gap: 18px;
+      margin-top: 10px;
+      font-size: 10px;
+    }
+
+    kbd {
+      border: 1px solid var(--border);
+      border-bottom-width: 2px;
+      border-radius: 4px;
+      padding: 1px 5px;
+      background: var(--secondary);
+      color: var(--foreground);
+      font-family: var(--font-mono);
+      font-size: 9px;
+    }
+
+    .viewer {
+      height: 100%;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .viewer-bar {
+      min-height: 28px;
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted-text);
+      font-size: 9px;
+      flex: 0 0 auto;
+    }
+
+    .viewer-bar .spacer {
+      flex: 1;
+    }
+
+    .viewer-button {
+      height: 21px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0 6px;
+      background: transparent;
+      color: var(--muted-text);
+      font-size: 9px;
+      cursor: pointer;
+    }
+
+    .viewer-button:hover,
+    .viewer-button.active {
+      background: var(--hover);
+      color: var(--foreground);
+    }
+
+    .viewer-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+    }
+
+    .code-view {
+      min-width: max-content;
+      padding: 8px 0 24px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 20px;
+    }
+
+    .code-line {
+      display: grid;
+      grid-template-columns: 44px minmax(max-content, 1fr);
+      min-width: max-content;
+      padding-right: 36px;
+    }
+
+    .code-line.selected-line {
+      background: color-mix(in srgb, var(--selection) 54%, transparent);
+    }
+
+    .line-no {
+      padding-right: 11px;
+      text-align: right;
+      color: var(--line-number);
+      user-select: none;
+    }
+
+    .line-code {
+      white-space: pre;
+      padding-left: 10px;
+      color: var(--foreground);
+    }
+
+    .tok-kw { color: var(--syntax-keyword); }
+    .tok-type { color: var(--syntax-type); }
+    .tok-str { color: var(--syntax-string); }
+    .tok-num { color: var(--syntax-number); }
+    .tok-com { color: var(--syntax-comment); }
+    .tok-fn { color: var(--syntax-function); }
+
+    .markdown-preview {
+      width: min(690px, calc(100% - 38px));
+      margin: 20px auto 40px;
+      color: var(--foreground);
+      line-height: 1.7;
+      font-size: 12px;
+    }
+
+    .markdown-preview h1 {
+      margin: 0 0 8px;
+      font-size: 25px;
+      font-weight: 650;
+    }
+
+    .markdown-preview h2 {
+      margin: 26px 0 8px;
+      font-size: 17px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .markdown-preview p,
+    .markdown-preview li {
+      color: color-mix(in srgb, var(--foreground) 90%, var(--muted-text));
+    }
+
+    .markdown-preview code {
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: var(--secondary);
+      font-family: var(--font-mono);
+      font-size: 10px;
+    }
+
+    .markdown-preview .callout {
+      padding: 10px 12px;
+      border-left: 3px solid var(--primary);
+      background: color-mix(in srgb, var(--primary) 8%, transparent);
+    }
+
+    .doc-stage {
+      min-height: 100%;
+      padding: 18px;
+      background:
+        radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--primary) 5%, transparent), transparent 35%),
+        color-mix(in srgb, var(--editor) 92%, var(--sidebar));
+    }
+
+    .paper {
+      width: min(650px, 100%);
+      min-height: 560px;
+      margin: 0 auto;
+      padding: 38px 42px;
+      background: var(--paper);
+      color: var(--paper-text);
+      border: 1px solid var(--paper-border);
+      box-shadow: 0 10px 28px rgb(0 0 0 / 0.24);
+      font-family: Georgia, "Times New Roman", serif;
+      line-height: 1.55;
+      position: relative;
+    }
+
+    .paper.doc-page {
+      font-family: var(--font-sans);
+      font-size: 12px;
+    }
+
+    .paper h1 {
+      margin: 0 0 8px;
+      font-size: 25px;
+      letter-spacing: -0.02em;
+    }
+
+    .paper .subtitle {
+      color: var(--paper-muted);
+      font-size: 11px;
+      margin-bottom: 26px;
+    }
+
+    .paper h2 {
+      font-size: 16px;
+      margin: 24px 0 8px;
+    }
+
+    .paper p {
+      margin: 8px 0;
+    }
+
+    .paper table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 10px;
+    }
+
+    .paper th,
+    .paper td {
+      border: 1px solid var(--paper-border);
+      padding: 7px 8px;
+      text-align: left;
+    }
+
+    .paper th {
+      background: var(--grid-head);
+    }
+
+    .keyword-box {
+      position: absolute;
+      border: 2px solid var(--warning);
+      background: color-mix(in srgb, var(--warning) 20%, transparent);
+      border-radius: 2px;
+      pointer-events: none;
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 28%, transparent);
+    }
+
+    .pdf-layout {
+      display: grid;
+      grid-template-columns: 62px minmax(0, 1fr);
+      gap: 12px;
+      padding: 12px;
+      min-height: 100%;
+    }
+
+    .thumb-rail {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .page-thumb {
+      aspect-ratio: 0.72;
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      background: var(--paper);
+      color: var(--paper-muted);
+      display: grid;
+      place-items: center;
+      font-size: 9px;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .page-thumb.active {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    .page-thumb::after {
+      content: "";
+      position: absolute;
+      inset: 12px 10px;
+      background: repeating-linear-gradient(to bottom, var(--grid-line) 0 1px, transparent 1px 6px);
+      opacity: 0.8;
+    }
+
+    .pdf-page {
+      width: min(590px, 100%);
+      aspect-ratio: 0.72;
+      margin: 0 auto;
+      padding: 38px 42px;
+      background: var(--paper);
+      color: var(--paper-text);
+      border: 1px solid var(--paper-border);
+      box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+      position: relative;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 11px;
+      line-height: 1.55;
+    }
+
+    .pdf-page h1,
+    .pdf-page h2 {
+      font-family: var(--font-sans);
+    }
+
+    .pdf-page h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+    }
+
+    .pdf-page h2 {
+      margin: 22px 0 8px;
+      font-size: 15px;
+    }
+
+    .pdf-caption {
+      margin-top: 18px;
+      padding: 8px;
+      background: var(--grid-head);
+      border-left: 3px solid var(--primary);
+      font-family: var(--font-sans);
+      font-size: 9px;
+      color: var(--paper-muted);
+    }
+
+    .slide-layout {
+      height: 100%;
+      padding: 15px;
+      display: grid;
+      grid-template-columns: 68px minmax(0, 1fr);
+      gap: 12px;
+      min-height: 100%;
+    }
+
+    .slide-thumbs {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .slide-thumb {
+      aspect-ratio: 16 / 9;
+      border: 1px solid var(--border);
+      background: var(--secondary);
+      display: grid;
+      place-items: center;
+      font-size: 9px;
+      color: var(--muted-text);
+      cursor: pointer;
+    }
+
+    .slide-thumb.active {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    .slide {
+      aspect-ratio: 16 / 9;
+      width: min(610px, 100%);
+      margin: auto;
+      padding: 33px 38px;
+      border-radius: 3px;
+      background: var(--paper);
+      color: var(--paper-text);
+      box-shadow: 0 10px 28px rgb(0 0 0 / 0.22);
+      position: relative;
+      font-family: var(--font-sans);
+      overflow: hidden;
+    }
+
+    .slide::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 8px;
+      background: var(--primary);
+    }
+
+    .slide h1 {
+      font-size: 23px;
+      margin: 0 0 8px;
+    }
+
+    .slide p {
+      font-size: 11px;
+      color: var(--paper-muted);
+      line-height: 1.5;
+      max-width: 75%;
+    }
+
+    .slide-diagram {
+      position: absolute;
+      right: 36px;
+      bottom: 34px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .diagram-box {
+      width: 74px;
+      height: 42px;
+      border: 1px solid var(--paper-border);
+      border-radius: 4px;
+      display: grid;
+      place-items: center;
+      font-size: 9px;
+      background: var(--grid-head);
+    }
+
+    .diagram-arrow {
+      color: var(--primary);
+      font-weight: 700;
+    }
+
+    .sheet-wrap {
+      padding: 12px;
+      min-height: 100%;
+      overflow: auto;
+    }
+
+    .sheet {
+      width: max-content;
+      min-width: 720px;
+      border-collapse: collapse;
+      background: var(--paper);
+      color: var(--paper-text);
+      font-family: var(--font-sans);
+      font-size: 9px;
+    }
+
+    .sheet th,
+    .sheet td {
+      min-width: 72px;
+      height: 25px;
+      border: 1px solid var(--grid-line);
+      padding: 0 5px;
+    }
+
+    .sheet th {
+      background: var(--grid-head);
+      color: var(--paper-muted);
+      font-weight: 500;
+      text-align: center;
+    }
+
+    .sheet td.row-head {
+      min-width: 30px;
+      text-align: center;
+      background: var(--grid-head);
+      color: var(--paper-muted);
+    }
+
+    .sheet td.selected-cell {
+      outline: 2px solid var(--primary);
+      outline-offset: -2px;
+      background: color-mix(in srgb, var(--primary) 12%, var(--paper));
+    }
+
+    .image-stage {
+      min-height: 100%;
+      padding: 25px;
+      display: grid;
+      place-items: center;
+      background:
+        linear-gradient(45deg, color-mix(in srgb, var(--border) 20%, transparent) 25%, transparent 25% 75%, color-mix(in srgb, var(--border) 20%, transparent) 75%) 0 0 / 18px 18px,
+        var(--editor);
+    }
+
+    .invoice {
+      width: min(430px, 100%);
+      min-height: 540px;
+      padding: 38px;
+      position: relative;
+      background: var(--paper);
+      color: var(--paper-text);
+      box-shadow: 0 12px 30px rgb(0 0 0 / 0.24);
+      font-family: var(--font-sans);
+    }
+
+    .invoice-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 32px;
+    }
+
+    .invoice-logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+    }
+
+    .invoice h1 {
+      margin: 0;
+      font-size: 25px;
+      letter-spacing: 0.08em;
+    }
+
+    .invoice .meta {
+      color: var(--paper-muted);
+      font-size: 9px;
+      line-height: 1.6;
+    }
+
+    .invoice-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 25px;
+      font-size: 9px;
+    }
+
+    .invoice-table th,
+    .invoice-table td {
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--paper-border);
+      text-align: left;
+    }
+
+    .invoice-table th {
+      color: var(--paper-muted);
+      font-weight: 500;
+    }
+
+    .ocr-box {
+      position: absolute;
+      left: 37px;
+      top: 245px;
+      width: 225px;
+      height: 27px;
+      border: 2px solid var(--warning);
+      background: color-mix(in srgb, var(--warning) 15%, transparent);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 26%, transparent);
+    }
+
+    .ocr-tag {
+      position: absolute;
+      left: 0;
+      top: -20px;
+      padding: 2px 5px;
+      background: var(--warning);
+      color: #1f1f1f;
+      border-radius: 3px 3px 0 0;
+      font-size: 8px;
+      font-family: var(--font-sans);
+      white-space: nowrap;
+    }
+
+    .settings-content {
+      height: 100%;
+      overflow: auto;
+      padding: 24px 28px 40px;
+      background: var(--editor);
+      scrollbar-width: thin;
+    }
+
+    .settings-header {
+      max-width: 780px;
+      margin: 0 auto 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .settings-header h1 {
+      margin: 0 0 5px;
+      font-size: 23px;
+      font-weight: 500;
+    }
+
+    .settings-header p {
+      margin: 0;
+      color: var(--muted-text);
+      font-size: 11px;
+    }
+
+    .settings-card {
+      max-width: 780px;
+      margin: 0 auto 16px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--editor) 96%, var(--sidebar));
+      overflow: hidden;
+    }
+
+    .settings-card-head {
+      padding: 13px 15px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .settings-card-head strong {
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .settings-card-body {
+      padding: 13px 15px;
+    }
+
+    .setting-row {
+      min-height: 37px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    }
+
+    .setting-row:last-child {
+      border-bottom: 0;
+    }
+
+    .setting-label strong {
+      display: block;
+      font-size: 11px;
+      font-weight: 550;
+      margin-bottom: 2px;
+    }
+
+    .setting-label span,
+    .setting-help {
+      color: var(--muted-text);
+      font-size: 9px;
+      line-height: 1.5;
+    }
+
+    .setting-control select,
+    .setting-control input[type="text"] {
+      height: 26px;
+      min-width: 130px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0 7px;
+      background: var(--background);
+      color: var(--foreground);
+      font-size: 10px;
+    }
+
+    .switch {
+      width: 34px;
+      height: 18px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--secondary);
+      padding: 2px;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .switch::after {
+      content: "";
+      display: block;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--muted-text);
+      transition: transform 130ms ease, background 130ms ease;
+    }
+
+    .switch.on {
+      border-color: var(--primary);
+      background: color-mix(in srgb, var(--primary) 32%, transparent);
+    }
+
+    .switch.on::after {
+      transform: translateX(16px);
+      background: var(--primary-foreground);
+    }
+
+    .choice-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .theme-card {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      background: var(--secondary);
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .theme-card.active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+
+    .theme-preview {
+      height: 62px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      margin-bottom: 7px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .theme-preview.dark-preview {
+      background: #1f1f1f;
+    }
+
+    .theme-preview.light-preview {
+      background: #ffffff;
+    }
+
+    .theme-preview.system-preview {
+      background: linear-gradient(135deg, #1f1f1f 0 50%, #ffffff 50%);
+    }
+
+    .theme-preview::before {
+      content: "";
+      position: absolute;
+      inset: 8px 8px 8px 20%;
+      border-radius: 3px;
+      background: color-mix(in srgb, var(--primary) 20%, transparent);
+      border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+    }
+
+    .theme-label {
+      font-size: 10px;
+      font-weight: 550;
+      color: var(--foreground);
+    }
+
+    .index-meter {
+      height: 8px;
+      border-radius: 4px;
+      background: var(--secondary);
+      overflow: hidden;
+      margin: 4px 0 8px;
+    }
+
+    .index-meter span {
+      display: block;
+      height: 100%;
+      width: 86%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, var(--primary), var(--success));
+    }
+
+    .engine-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 42px;
+      border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    }
+
+    .engine-row:last-child {
+      border-bottom: 0;
+    }
+
+    .engine-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      background: var(--secondary);
+      display: grid;
+      place-items: center;
+      color: var(--primary);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+    }
+
+    .engine-copy {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .engine-copy strong {
+      display: block;
+      font-size: 10px;
+      font-weight: 550;
+    }
+
+    .engine-copy span {
+      color: var(--muted-text);
+      font-size: 9px;
+    }
+
+    .engine-status {
+      color: var(--success);
+      font-size: 9px;
+      white-space: nowrap;
+    }
+
+    .settings-button {
+      height: 25px;
+      padding: 0 9px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--secondary);
+      color: var(--foreground);
+      font-size: 9px;
+      cursor: pointer;
+    }
+
+    .settings-button.primary {
+      border-color: var(--primary);
+      background: var(--primary);
+      color: var(--primary-foreground);
+    }
+
+    .settings-sidebar-item {
+      min-height: 30px;
+      border: 0;
+      border-left: 2px solid transparent;
+      background: transparent;
+      color: var(--muted-text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px;
+      text-align: left;
+      font-size: 10px;
+      cursor: pointer;
+    }
+
+    .settings-sidebar-item:hover {
+      background: var(--hover);
+      color: var(--foreground);
+    }
+
+    .settings-sidebar-item.active {
+      border-left-color: var(--primary);
+      background: var(--secondary);
+      color: var(--foreground);
+    }
+
+    .statusbar {
+      min-width: 0;
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 15px;
+      background: var(--statusbar);
+      border-top: 1px solid var(--border);
+      color: var(--muted-text);
+      font-size: 9px;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .status-left,
+    .status-right,
+    .status-item {
+      display: flex;
+      align-items: center;
+    }
+
+    .status-left,
+    .status-right {
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .status-item {
+      gap: 4px;
+    }
+
+    .status-item.accent {
+      color: var(--foreground);
+    }
+
+    .loading-cover {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: color-mix(in srgb, var(--editor) 88%, transparent);
+      backdrop-filter: blur(2px);
+    }
+
+    .loading-card {
+      min-width: 220px;
+      padding: 18px 20px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--popover);
+      box-shadow: var(--shadow);
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .spinner {
+      width: 20px;
+      height: 20px;
+      border: 2px solid color-mix(in srgb, var(--foreground) 15%, transparent);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 800ms linear infinite;
+      flex: 0 0 auto;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .loading-card strong {
+      display: block;
+      font-size: 11px;
+      font-weight: 550;
+      margin-bottom: 3px;
+    }
+
+    .loading-card span {
+      color: var(--muted-text);
+      font-size: 9px;
+    }
+
+    .toast {
+      position: absolute;
+      right: 16px;
+      bottom: 34px;
+      z-index: 8;
+      max-width: 290px;
+      padding: 8px 11px;
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--primary);
+      border-radius: 5px;
+      background: var(--popover);
+      color: var(--foreground);
+      box-shadow: var(--shadow);
+      font-size: 10px;
+      opacity: 0;
+      transform: translateY(5px);
+      pointer-events: none;
+      transition: opacity 140ms ease, transform 140ms ease;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @media (max-width: 760px) {
+      .app {
+        height: 760px;
+      }
+
+      .main {
+        grid-template-columns: 43px 274px minmax(0, 1fr);
+      }
+
+      .main.settings-mode {
+        grid-template-columns: 43px 188px minmax(0, 1fr);
+      }
+
+      .activity-button {
+        width: 43px;
+      }
+
+      .command-center {
+        display: none;
+      }
+
+      .settings-content {
+        padding: 18px 16px 30px;
+      }
+
+      .choice-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .main {
+        grid-template-columns: 42px 238px minmax(0, 1fr);
+      }
+
+      .main.settings-mode {
+        grid-template-columns: 42px 168px minmax(0, 1fr);
+      }
+
+      .file-dir {
+        display: none;
+      }
+
+      .paper,
+      .pdf-page {
+        padding: 26px 24px;
+      }
+
+      .slide {
+        padding: 24px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <svg class="sr-only" aria-hidden="true">
+    <symbol id="i-files" viewBox="0 0 24 24"><path d="M4.5 5.5h5l1.6 1.8h8.4v11.2h-15z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16.2 16.2 4.1 4.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-db" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="7" ry="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 5.5v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6M5 11.5v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.8 6.5h6l1.7 2h8.7v9.8H3.8z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3.8h7l5 5v11.4H6z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13 3.8v5h5" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 8.2A7.5 7.5 0 1 0 19.2 15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M19 4.8v4.1h-4.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.2 4.2L19 6.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <main class="prototype-root">
+    <section class="app" aria-label="find+ 全页面交互原型">
+      <header class="titlebar">
+        <div class="title-left">
+          <div class="brand"><span class="brand-mark">f+</span><span>find+</span></div>
+          <div class="workspace-chip">
+            <svg width="13" height="13"><use href="#i-folder"></use></svg>
+            <span id="workspace-label">find-plus / product-docs</span>
+          </div>
+        </div>
+        <div class="title-right">
+          <div class="command-center">
+            <svg width="12" height="12"><use href="#i-search"></use></svg>
+            <span>搜索项目与文档</span>
+          </div>
+          <div class="window-actions">
+            <button class="window-button" aria-label="最小化">—</button>
+            <button class="window-button" aria-label="最大化">□</button>
+            <button class="window-button close" aria-label="关闭">×</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="main" id="main-grid">
+        <nav class="activitybar" aria-label="活动栏">
+          <button class="activity-button" data-action="screen" data-screen="explorer" aria-label="资源管理器">
+            <svg width="22" height="22"><use href="#i-files"></use></svg>
+          </button>
+          <button class="activity-button active" data-action="screen" data-screen="search" aria-label="搜索">
+            <svg width="22" height="22"><use href="#i-search"></use></svg>
+            <span class="activity-badge" id="activity-badge">8</span>
+          </button>
+          <button class="activity-button" data-action="screen" data-screen="index" aria-label="索引">
+            <svg width="21" height="21"><use href="#i-db"></use></svg>
+          </button>
+          <span class="activity-spacer"></span>
+          <button class="activity-button" data-action="toggle-theme" aria-label="切换亮色或暗色主题">
+            <svg width="21" height="21"><use href="#i-sun"></use></svg>
+          </button>
+          <button class="activity-button" data-action="screen" data-screen="settings" aria-label="设置">
+            <svg width="21" height="21"><use href="#i-settings"></use></svg>
+          </button>
+        </nav>
+
+        <aside class="sidebar" id="sidebar" aria-label="侧栏"></aside>
+        <section class="workspace" id="workspace" aria-label="工作区"></section>
+      </div>
+
+      <footer class="statusbar">
+        <div class="status-left">
+          <span class="status-item accent">
+            <span class="status-dot"></span>
+            <span id="status-index">索引已就绪</span>
+          </span>
+          <span class="status-item" id="status-results">8 个结果</span>
+          <span class="status-item" id="status-file">search.rs</span>
+        </div>
+        <div class="status-right">
+          <span class="status-item" id="status-cursor">Ln 42, Col 18</span>
+          <span class="status-item">UTF-8</span>
+          <span class="status-item">Rust</span>
+        </div>
+      </footer>
+
+      <div class="toast" id="toast" role="status"></div>
+    </section>
+  </main>
+
+  <script>
+    const files = {
+      code: {
+        id: "code",
+        name: "search.rs",
+        path: "rust/crates/find-plus-core/src/search.rs",
+        kind: "code",
+        keyword: "needle",
+        target: 42,
+        matches: [
+          { line: 42, text: "let compiled = Arc::new(CompiledQuery::compile(query)?);" },
+          { line: 57, text: "worker_sender.send(SearchEvent::FileMatches { query_id, file: needle });" },
+          { line: 71, text: "SearchEvent::Finished { query_id, stats }" }
+        ],
+        lines: [
+          [34, '<span class="tok-com">// Validate the workspace before starting workers.</span>'],
+          [35, '<span class="tok-kw">if</span> !query.root.is_dir() {'],
+          [36, '    <span class="tok-kw">return</span> <span class="tok-type">Err</span>(SearchError::<span class="tok-fn">InvalidRoot</span>(query.root));'],
+          [37, '}'],
+          [38, ''],
+          [39, '<span class="tok-kw">let</span> query_id = query.id;'],
+          [40, '<span class="tok-kw">let</span> compiled = <span class="tok-type">Arc</span>::new(<span class="tok-type">CompiledQuery</span>::<span class="tok-fn">compile</span>(query)?);'],
+          [41, '<span class="tok-kw">let</span> registry = <span class="tok-type">Arc</span>::new(<span class="tok-type">FormatRegistry</span>::<span class="tok-fn">default</span>());'],
+          [42, '<span class="tok-kw">let</span> matcher = compiled.<span class="tok-fn">matcher_for</span>(<span class="tok-str">"needle"</span>);'],
+          [43, '<span class="tok-kw">let</span> index = <span class="tok-type">Index</span>::<span class="tok-fn">open</span>(&amp;query.root, &amp;index_config)?;'],
+          [44, ''],
+          [45, '<span class="tok-kw">let</span> (sender, receiver) = <span class="tok-fn">sync_channel</span>(<span class="tok-num">1024</span>);'],
+          [46, '<span class="tok-kw">let</span> worker = thread::<span class="tok-type">Builder</span>::<span class="tok-fn">new</span>()'],
+          [47, '    .<span class="tok-fn">name</span>(<span class="tok-fn">format!</span>(<span class="tok-str">"find-plus-search-{query_id}"</span>))'],
+          [48, '    .<span class="tok-fn">spawn</span>(<span class="tok-kw">move</span> || {'],
+          [49, '        <span class="tok-fn">run_search</span>('],
+          [50, '            query_id,'],
+          [51, '            root,'],
+          [52, '            config,'],
+          [53, '            compiled,'],
+          [54, '            registry,'],
+          [55, '            index,'],
+          [56, '            worker_sender,'],
+          [57, '        );'],
+          [58, '    })?;'],
+          [59, ''],
+          [60, '<span class="tok-type">Ok</span>(<span class="tok-type">Self</span>::<span class="tok-fn">new</span>(query_id, receiver, cancel, worker))']
+        ]
+      },
+      markdown: {
+        id: "markdown",
+        name: "05-rust-gpui-design.md",
+        path: "docs/05-rust-gpui-design.md",
+        kind: "markdown",
+        keyword: "needle",
+        target: 2,
+        matches: [
+          { line: 18, text: "The query pipeline compiles the needle matcher once per search." },
+          { line: 46, text: "Each result stores a needle match and its page or line location." }
+        ]
+      },
+      pdf: {
+        id: "pdf",
+        name: "search-architecture.pdf",
+        path: "docs/search-architecture.pdf",
+        kind: "pdf",
+        keyword: "needle",
+        targetPage: 3,
+        pages: 8,
+        matches: [
+          { line: 3, text: "Page 3 · Streaming needle matches through the event channel" },
+          { line: 6, text: "Page 6 · Indexed needle lookup and live fallback" }
+        ]
+      },
+      word: {
+        id: "word",
+        name: "product-requirements.docx",
+        path: "docs/product-requirements.docx",
+        kind: "word",
+        keyword: "needle",
+        targetPage: 2,
+        pages: 5,
+        matches: [
+          { line: 2, text: "Page 2 · Every needle result must open at the matching paragraph" },
+          { line: 4, text: "Page 4 · Search result groups are ordered by file relevance" }
+        ]
+      },
+      ppt: {
+        id: "ppt",
+        name: "search-flow.pptx",
+        path: "presentation/search-flow.pptx",
+        kind: "ppt",
+        keyword: "needle",
+        targetPage: 4,
+        pages: 7,
+        matches: [
+          { line: 4, text: "Slide 4 · Query needle → index lookup → live supplement" },
+          { line: 6, text: "Slide 6 · Result card highlights the needle phrase" }
+        ]
+      },
+      excel: {
+        id: "excel",
+        name: "index-metrics.xlsx",
+        path: "data/index-metrics.xlsx",
+        kind: "excel",
+        keyword: "needle",
+        targetPage: 1,
+        cell: "D18",
+        matches: [
+          { line: 18, text: "Row 18 · needle query latency · 82 ms" },
+          { line: 24, text: "Row 24 · needle result count · 8" }
+        ]
+      },
+      image: {
+        id: "image",
+        name: "invoice-scan.png",
+        path: "scans/invoice-scan.png",
+        kind: "image",
+        keyword: "needle",
+        targetPage: 1,
+        matches: [
+          { line: 1, text: "OCR line 9 · Project needle consultation · ¥1,280.00" }
+        ]
+      }
+    };
+
+    const state = {
+      screen: "search",
+      settingsSection: "appearance",
+      query: "needle",
+      flags: { case: false, word: false, regex: false },
+      tabs: ["code", "pdf", "word"],
+      activeFile: "code",
+      selectedMatch: { file: "code", match: 0 },
+      theme: "dark",
+      indexStatus: "ready",
+      indexDocs: 28641,
+      openedFolders: new Set(["rust", "docs", "presentation", "data", "scans"]),
+      loading: false
+    };
+
+    const sidebar = document.getElementById("sidebar");
+    const workspace = document.getElementById("workspace");
+    const mainGrid = document.getElementById("main-grid");
+    const toast = document.getElementById("toast");
+    const activityBadge = document.getElementById("activity-badge");
+
+    const icon = (id, size = 15) =>
+      `<svg width="${size}" height="${size}"><use href="#${id}"></use></svg>`;
+
+    const escapeHtml = (value) =>
+      String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+
+    function highlight(text, query = state.query) {
+      if (!query) return escapeHtml(text);
+      const safe = escapeHtml(text);
+      const escaped = escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return safe.replace(new RegExp(escaped, "gi"), (match) => `<mark>${match}</mark>`);
+    }
+
+    function selectedMark(text, query = state.query) {
+      if (!query) return escapeHtml(text);
+      const safe = escapeHtml(text);
+      const escaped = escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return safe.replace(new RegExp(escaped, "gi"), (match) => `<mark class="selected selected-match-box">${match}</mark>`);
+    }
+
+    function showToast(message) {
+      toast.textContent = message;
+      toast.classList.add("visible");
+      clearTimeout(showToast.timer);
+      showToast.timer = setTimeout(() => toast.classList.remove("visible"), 1800);
+    }
+
+    function setTheme(theme) {
+      state.theme = theme;
+      document.documentElement.dataset.theme = theme;
+      render();
+      showToast(theme === "light" ? "已切换到亮色主题" : "已切换到暗色主题");
+    }
+
+    function setScreen(screen) {
+      state.screen = screen;
+      if (screen === "index") {
+        state.screen = "settings";
+        state.settingsSection = "index";
+      }
+      if (screen === "settings" && !["appearance", "search", "index", "ocr", "engines", "privacy"].includes(state.settingsSection)) {
+        state.settingsSection = "appearance";
+      }
+      render();
+      if (screen === "search") {
+        requestAnimationFrame(() => document.getElementById("query-input")?.focus());
+      }
+    }
+
+    function openFile(fileId, matchIndex = 0) {
+      const file = files[fileId];
+      if (!file) return;
+      if (!state.tabs.includes(fileId)) state.tabs.push(fileId);
+      state.activeFile = fileId;
+      state.selectedMatch = { file: fileId, match: matchIndex };
+      const needsPreparation = ["pdf", "word", "ppt", "excel", "image"].includes(file.kind);
+      if (needsPreparation) {
+        state.loading = true;
+        renderWorkspace();
+        setTimeout(() => {
+          state.loading = false;
+          renderWorkspace();
+          focusSelectedTarget();
+        }, file.kind === "image" ? 850 : 620);
+      } else {
+        renderWorkspace();
+        focusSelectedTarget();
+      }
+    }
+
+    function closeTab(fileId) {
+      const index = state.tabs.indexOf(fileId);
+      if (index < 0) return;
+      state.tabs.splice(index, 1);
+      if (state.activeFile === fileId) {
+        state.activeFile = state.tabs.at(-1) || null;
+      }
+      renderWorkspace();
+    }
+
+    function focusSelectedTarget() {
+      requestAnimationFrame(() => {
+        const scroll = document.querySelector(".viewer-scroll");
+        const target = document.querySelector(".selected-line, .selected-match-box, .selected-cell, .selected-slide, .selected-page");
+        if (!scroll || !target) return;
+        target.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+      });
+    }
+
+    function renderActivity() {
+      document.querySelectorAll(".activity-button").forEach((button) => {
+        const target = button.dataset.screen;
+        const active = target === state.screen || (target === "index" && state.screen === "settings" && state.settingsSection === "index");
+        button.classList.toggle("active", active);
+      });
+    }
+
+    function resultGroups() {
+      return Object.values(files).map((file) => ({
+        file,
+        matches: file.matches.filter((match) =>
+          match.text.toLowerCase().includes(state.query.toLowerCase())
+        )
+      })).filter((group) => group.matches.length);
+    }
+
+    function renderSearchSidebar() {
+      const groups = resultGroups();
+      const total = groups.reduce((sum, group) => sum + group.matches.length, 0);
+      activityBadge.textContent = total;
+      sidebar.innerHTML = `
+        <div class="sidebar-heading">
+          <span>搜索</span>
+          <div class="sidebar-title-actions">
+            <button class="icon-button" data-action="run-search" aria-label="重新搜索">${icon("i-refresh", 15)}</button>
+            <button class="icon-button" aria-label="更多选项">${icon("i-more", 15)}</button>
+          </div>
+        </div>
+        <form class="search-form" id="search-form">
+          <div class="field">
+            ${icon("i-search", 13)}
+            <label class="sr-only" for="query-input">搜索关键字</label>
+            <input id="query-input" value="${escapeHtml(state.query)}" autocomplete="off" spellcheck="false">
+            <button type="button" class="icon-button" data-action="clear-query" aria-label="清空搜索">${icon("i-close", 13)}</button>
+          </div>
+          <div class="tools-row">
+            <button type="button" class="tool-button ${state.flags.case ? "active" : ""}" data-action="toggle-flag" data-flag="case">Aa</button>
+            <button type="button" class="tool-button ${state.flags.word ? "active" : ""}" data-action="toggle-flag" data-flag="word">ab</button>
+            <button type="button" class="tool-button ${state.flags.regex ? "active" : ""}" data-action="toggle-flag" data-flag="regex">.*</button>
+            <button class="search-submit" type="submit">搜索</button>
+          </div>
+        </form>
+        <div class="filters">
+          <div class="filter-row"><label class="filter-label">包含</label><input value="**/*" spellcheck="false"></div>
+          <div class="filter-row"><label class="filter-label">排除</label><input value="target/**, node_modules/**" spellcheck="false"></div>
+        </div>
+        <div class="index-strip"><span class="status-dot"></span><span>索引已更新 · ${state.indexDocs.toLocaleString()} 个文档</span></div>
+        <div class="summary-bar"><span>${total} 个结果，${groups.length} 个文件</span><span>0.08 秒</span></div>
+        <div class="scroll-pane">
+          ${groups.length ? groups.map(({ file, matches }) => `
+            <section class="file-group">
+              <button class="file-row" data-action="open-file" data-file="${file.id}" data-match="0">
+                ${icon("i-chevron", 11)}
+                ${icon("i-file", 13)}
+                <span class="file-name">${escapeHtml(file.name)}</span>
+                <span class="file-dir">${escapeHtml(file.path.split("/").slice(0, -1).join("/"))}</span>
+                <span class="count-pill">${matches.length}</span>
+              </button>
+              ${matches.map((match, index) => `
+                <button class="match-row ${state.activeFile === file.id && state.selectedMatch.match === index ? "active" : ""}"
+                  data-action="open-file" data-file="${file.id}" data-match="${index}">
+                  <span class="match-line">${match.line}</span>
+                  <span class="match-text">${highlight(match.text.trim())}</span>
+                </button>
+              `).join("")}
+            </section>
+          `).join("") : `
+            <div class="empty-state" style="height:180px">
+              <strong>未找到结果</strong>
+              <span>调整关键字、包含或排除规则后重试</span>
+            </div>
+          `}
+        </div>
+      `;
+      document.getElementById("status-results").textContent = `${total} 个结果`;
+      document.getElementById("status-file").textContent = files[state.activeFile]?.name || "无打开文件";
+    }
+
+    function treeFiles() {
+      return [
+        ["rust", 0, "folder"], ["find-plus-core", 1, "folder"], ["src", 2, "folder"],
+        ["search.rs", 3, "code"],
+        ["docs", 0, "folder"], ["05-rust-gpui-design.md", 1, "markdown"],
+        ["search-architecture.pdf", 1, "pdf"], ["product-requirements.docx", 1, "word"],
+        ["presentation", 0, "folder"], ["search-flow.pptx", 1, "ppt"],
+        ["data", 0, "folder"], ["index-metrics.xlsx", 1, "excel"],
+        ["scans", 0, "folder"], ["invoice-scan.png", 1, "image"]
+      ];
+    }
+
+    function renderExplorerSidebar() {
+      sidebar.innerHTML = `
+        <div class="sidebar-heading">
+          <span>资源管理器</span>
+          <div class="sidebar-title-actions">
+            <button class="icon-button" aria-label="打开文件夹">${icon("i-folder", 15)}</button>
+            <button class="icon-button" aria-label="更多">${icon("i-more", 15)}</button>
+          </div>
+        </div>
+        <div class="tree-row" style="min-height:29px;font-weight:600;padding-left:8px">
+          ${icon("i-chevron", 11)} ${icon("i-folder", 13)} <span class="tree-label">PRODUCT-DOCS</span>
+        </div>
+        <div class="scroll-pane" style="flex:1">
+          ${treeFiles().map(([name, depth, kind]) => {
+            const fileId = kind;
+            const isFile = !!files[fileId];
+            return `
+              <button class="tree-row" ${isFile ? `data-action="open-file" data-file="${fileId}" data-match="0"` : ""}>
+                <span class="tree-indent" style="width:${depth * 13 + 10}px"></span>
+                ${kind === "folder" ? `${icon("i-chevron", 10)}<span class="tree-folder">${icon("i-folder", 13)}</span>` : `<span class="tree-file">${icon("i-file", 13)}</span>`}
+                <span class="tree-label">${escapeHtml(name)}</span>
+              </button>
+            `;
+          }).join("")}
+        </div>
+        <div class="summary-bar"><span>16 个文件 · 9 个文件夹</span><span>按名称排序</span></div>
+      `;
+      document.getElementById("status-results").textContent = "资源管理器";
+      document.getElementById("status-file").textContent = files[state.activeFile]?.name || "未打开文件";
+    }
+
+    function settingsSections() {
+      return [
+        ["appearance", "外观"],
+        ["search", "搜索"],
+        ["index", "索引与缓存"],
+        ["ocr", "OCR"],
+        ["engines", "文档引擎"],
+        ["privacy", "隐私"]
+      ];
+    }
+
+    function renderSettingsSidebar() {
+      sidebar.innerHTML = `
+        <div class="sidebar-heading"><span>设置</span></div>
+        <div class="scroll-pane">
+          ${settingsSections().map(([id, label]) => `
+            <button class="settings-sidebar-item ${state.settingsSection === id ? "active" : ""}" data-action="settings-section" data-section="${id}">
+              ${label}
+            </button>
+          `).join("")}
+        </div>
+        <div class="summary-bar"><span>find+ 0.1.0</span><span>本地应用</span></div>
+      `;
+    }
+
+    function renderSettings() {
+      const section = state.settingsSection;
+      const titles = {
+        appearance: ["外观", "调整主题、密度和编辑区阅读体验。"],
+        search: ["搜索", "设置搜索模式、结果行为和文件范围。"],
+        index: ["索引与缓存", "管理全文索引、文档数量和磁盘占用。"],
+        ocr: ["OCR", "配置扫描文档识别语言、清晰度和执行策略。"],
+        engines: ["文档引擎", "检查 PDF、Office 转换和 OCR 运行组件。"],
+        privacy: ["隐私", "控制敏感文件、索引正文和本地数据清理。"]
+      };
+      const [title, description] = titles[section];
+
+      let cards = "";
+      if (section === "appearance") {
+        cards = `
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>主题</strong></div>
+            <div class="settings-card-body">
+              <div class="choice-grid">
+                <button class="theme-card ${state.theme === "dark" ? "active" : ""}" data-action="theme" data-theme="dark">
+                  <div class="theme-preview dark-preview"></div><span class="theme-label">深色</span>
+                </button>
+                <button class="theme-card ${state.theme === "light" ? "active" : ""}" data-action="theme" data-theme="light">
+                  <div class="theme-preview light-preview"></div><span class="theme-label">亮色</span>
+                </button>
+                <button class="theme-card" data-action="theme-system">
+                  <div class="theme-preview system-preview"></div><span class="theme-label">跟随系统</span>
+                </button>
+              </div>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>界面</strong></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>界面密度</strong><span>控制搜索结果和菜单的间距。</span></div><div class="setting-control"><select><option>紧凑</option><option>标准</option></select></div></div>
+              <div class="setting-row"><div class="setting-label"><strong>编辑区字体大小</strong><span>影响文本、PDF 和 Office 页面工具栏。</span></div><div class="setting-control"><select><option>12 px</option><option selected>13 px</option><option>14 px</option></select></div></div>
+              <div class="setting-row"><div class="setting-label"><strong>减少动画</strong><span>减少页面切换和预览加载动画。</span></div><button class="switch" data-action="toggle-setting" aria-label="减少动画"></button></div>
+            </div>
+          </section>
+        `;
+      } else if (section === "search") {
+        cards = `
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>搜索默认值</strong></div>
+            <div class="settings-card-body">
+              ${["区分大小写", "全字匹配", "使用正则表达式"].map((label, i) => `<div class="setting-row"><div class="setting-label"><strong>${label}</strong><span>新窗口打开时保持此设置。</span></div><button class="switch ${i === 2 ? "" : "on"}" data-action="toggle-setting"></button></div>`).join("")}
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>结果</strong></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>结果分组</strong><span>按文件聚合搜索结果。</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+              <div class="setting-row"><div class="setting-label"><strong>最大结果数</strong><span>达到上限后停止追加并提示。</span></div><div class="setting-control"><select><option>10,000</option><option selected>50,000</option><option>100,000</option></select></div></div>
+            </div>
+          </section>
+        `;
+      } else if (section === "index") {
+        cards = `
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>当前工作区索引</strong><span class="engine-status">● 已就绪</span></div>
+            <div class="settings-card-body">
+              <div class="setting-label"><strong>${state.indexDocs.toLocaleString()} 个文档</strong><span>最后更新：刚刚 · 索引大小 1.84 GB · 8 个待处理文件</span></div>
+              <div class="index-meter"><span></span></div>
+              <div class="tools-row" style="margin-top:12px">
+                <button class="settings-button primary" data-action="rebuild-index">重建索引</button>
+                <button class="settings-button" data-action="pause-index">暂停监听</button>
+                <button class="settings-button" data-action="clear-index">删除索引</button>
+              </div>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>索引策略</strong></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>后台增量更新</strong><span>文件变化后自动更新索引。</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+              <div class="setting-row"><div class="setting-label"><strong>索引 OCR 文本</strong><span>让扫描图片和扫描版 PDF 可搜索。</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+              <div class="setting-row"><div class="setting-label"><strong>单工作区上限</strong><span>超过上限时暂停并提示。</span></div><div class="setting-control"><select><option>2 GB</option><option selected>5 GB</option><option>10 GB</option></select></div></div>
+            </div>
+          </section>
+        `;
+      } else if (section === "ocr") {
+        cards = `
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>识别语言</strong><span class="engine-status">Tesseract 5</span></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>简体中文</strong><span>chi_sim · 已安装</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+              <div class="setting-row"><div class="setting-label"><strong>英文</strong><span>eng · 已安装</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+              <div class="setting-row"><div class="setting-label"><strong>繁体中文</strong><span>chi_tra · 未安装</span></div><button class="switch" data-action="toggle-setting"></button></div>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>执行策略</strong></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>文本层不足时自动 OCR</strong><span>页面文字少于 20 个有效字符时执行。</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+              <div class="setting-row"><div class="setting-label"><strong>最高渲染 DPI</strong><span>更高 DPI 改善识别，增加处理时间。</span></div><div class="setting-control"><select><option>200</option><option selected>300</option><option>400</option></select></div></div>
+            </div>
+          </section>
+        `;
+      } else if (section === "engines") {
+        cards = `
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>文档引擎状态</strong></div>
+            <div class="settings-card-body">
+              <div class="engine-row"><div class="engine-icon">PDF</div><div class="engine-copy"><strong>PDFium</strong><span>页面渲染与文本坐标 · 1.2.0</span></div><span class="engine-status">运行正常</span></div>
+              <div class="engine-row"><div class="engine-icon">LO</div><div class="engine-copy"><strong>LibreOffice</strong><span>Word、PowerPoint、Excel 与 ODF 转换 · 26.8</span></div><span class="engine-status">运行正常</span></div>
+              <div class="engine-row"><div class="engine-icon">OCR</div><div class="engine-copy"><strong>Tesseract</strong><span>中文和英文语言包 · 5.5</span></div><span class="engine-status">运行正常</span></div>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>Office 转换</strong></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>转换服务路径</strong><span>/Applications/LibreOffice.app/Contents/MacOS/soffice</span></div><button class="settings-button" data-action="test-engine">测试</button></div>
+              <div class="setting-row"><div class="setting-label"><strong>保留转换缓存</strong><span>源文件修改后自动失效。</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+            </div>
+          </section>
+        `;
+      } else {
+        cards = `
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>敏感文件</strong></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>默认排除凭据文件</strong><span>.env、.npmrc、.gitconfig、私钥和证书不写入索引。</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+              <div class="setting-row"><div class="setting-label"><strong>允许临时搜索敏感文件</strong><span>只在内存中处理，不持久化正文。</span></div><button class="switch on" data-action="toggle-setting"></button></div>
+            </div>
+          </section>
+          <section class="settings-card">
+            <div class="settings-card-head"><strong>本地数据</strong></div>
+            <div class="settings-card-body">
+              <div class="setting-row"><div class="setting-label"><strong>清理搜索历史</strong><span>移除最近查询和工作区记录。</span></div><button class="settings-button" data-action="clear-history">清理</button></div>
+              <div class="setting-row"><div class="setting-label"><strong>清除索引正文</strong><span>保留索引结构，但删除正文与 OCR 缓存。</span></div><button class="settings-button" data-action="clear-index">清除</button></div>
+            </div>
+          </section>
+        `;
+      }
+
+      workspace.innerHTML = `
+        <div class="tabs">
+          <div class="tab active"><span class="tree-file">${icon("i-settings", 13)}</span><span class="tab-label">设置</span></div>
+        </div>
+        <div class="settings-content">
+          <header class="settings-header"><h1>${title}</h1><p>${description}</p></header>
+          ${cards}
+        </div>
+      `;
+      document.getElementById("status-results").textContent = "设置";
+      document.getElementById("status-file").textContent = title;
+    }
+
+    function renderTabs() {
+      return `
+        <div class="tabs">
+          ${state.tabs.map((fileId) => {
+            const file = files[fileId];
+            if (!file) return "";
+            return `
+              <button class="tab ${state.activeFile === fileId ? "active" : ""}" data-action="activate-tab" data-file="${fileId}">
+                <span class="tree-file">${icon("i-file", 13)}</span>
+                <span class="tab-label">${escapeHtml(file.name)}</span>
+                <span class="tab-close" data-action="close-tab" data-file="${fileId}" role="button" aria-label="关闭标签页">×</span>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
+    function renderCodeViewer(file) {
+      return `
+        <div class="viewer">
+          <div class="viewer-bar"><span>${escapeHtml(file.path)}</span><span class="spacer"></span><span>UTF-8</span><span>Rust</span></div>
+          <div class="viewer-scroll">
+            <div class="code-view">
+              ${file.lines.map(([lineNo, html]) => {
+                const selected = lineNo === file.target;
+                const rendered = selected ? html.replaceAll(file.keyword, `<mark class="selected">${file.keyword}</mark>`) : html;
+                return `<div class="code-line ${selected ? "selected-line" : ""}"><span class="line-no">${lineNo}</span><span class="line-code">${rendered}</span></div>`;
+              }).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMarkdownViewer(file) {
+      return `
+        <div class="viewer">
+          <div class="viewer-bar"><span>${escapeHtml(file.path)}</span><span class="spacer"></span><button class="viewer-button">预览</button><button class="viewer-button">源码</button></div>
+          <div class="viewer-scroll">
+            <article class="markdown-preview">
+              <h1>find+ Rust/GPUI 重构设计</h1>
+              <p>采用核心与 UI 分层、持久化索引和文档渲染适配器，实现完整桌面搜索体验。</p>
+              <div class="callout">当前命中：${selectedMark("The query pipeline compiles the needle matcher once per search.", "needle")}</div>
+              <h2>搜索管线</h2>
+              <p>搜索先读取已提交索引，再对过期文件进行实时补充扫描。每个结果保存行号、页码或矩形区域。</p>
+              <pre><code>pub struct FileMatch {
+    pub path: PathBuf,
+    pub matches: Vec&lt;Match&gt;,
+}</code></pre>
+              <h2>结果定位</h2>
+              <p>点击结果后，查看器滚动到目标位置并选中 <code>needle</code>，页式文档同时显示矩形高亮。</p>
+              <h2>索引一致性</h2>
+              <ul><li>查询 ID 隔离旧结果</li><li>文件变化使缓存失效</li><li>删除索引后正文不可恢复</li></ul>
+            </article>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderPdfViewer(file) {
+      return `
+        <div class="viewer">
+          <div class="viewer-bar"><button class="viewer-button">−</button><span>${file.targetPage} / ${file.pages}</span><button class="viewer-button">＋</button><span class="spacer"></span><span>示例 PDF 架构说明</span></div>
+          <div class="viewer-scroll">
+            <div class="pdf-layout">
+              <div class="thumb-rail">${Array.from({ length: 6 }, (_, i) => `<button class="page-thumb ${i + 1 === file.targetPage ? "active selected-page" : ""}">${i + 1}</button>`).join("")}</div>
+              <article class="pdf-page">
+                <h1>Local Document Search</h1>
+                <p class="subtitle" style="font-family:var(--font-sans);color:var(--paper-muted)">Architecture brief · Product &amp; Search Platform</p>
+                <h2>Streaming results</h2>
+                <p>The search worker streams <mark class="selected selected-match-box">needle</mark> matches through a bounded event channel. The UI batches updates every 50 milliseconds.</p>
+                <p>Indexed results appear first. Stale files are extracted in the background and replaced when their revision commits.</p>
+                <div class="pdf-caption">Figure 1 · Query ID, index revision and live fallback cooperate to keep results consistent.</div>
+                <h2>Navigation</h2>
+                <p>Double-clicking a match opens the page and places the current match in view. The selected rectangle remains visible while the page is zoomed.</p>
+                <div style="position:absolute;left:40px;right:40px;bottom:28px;display:flex;justify-content:space-between;color:var(--paper-muted);font-size:9px;font-family:var(--font-sans)"><span>find+ internal</span><span>3</span></div>
+              </article>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderWordViewer(file) {
+      return `
+        <div class="viewer">
+          <div class="viewer-bar"><button class="viewer-button">−</button><span>${file.targetPage} / ${file.pages}</span><button class="viewer-button">＋</button><span class="spacer"></span><span>Word → PDF</span></div>
+          <div class="viewer-scroll">
+            <div class="pdf-layout">
+              <div class="thumb-rail">${Array.from({ length: 4 }, (_, i) => `<button class="page-thumb ${i + 1 === file.targetPage ? "active selected-page" : ""}">${i + 1}</button>`).join("")}</div>
+              <article class="paper doc-page">
+                <h1>find+ 产品需求说明</h1>
+                <div class="subtitle">版本 0.1 · 本地全文搜索与文档阅读</div>
+                <h2>搜索结果定位</h2>
+                <p>用户双击搜索结果后，应用必须打开对应文件，滚动到匹配位置，并高亮当前 <mark class="selected selected-match-box">needle</mark> 关键字。</p>
+                <table>
+                  <tr><th>能力</th><th>验收</th></tr>
+                  <tr><td>文本</td><td>定位到行号</td></tr>
+                  <tr><td>PDF</td><td>定位到页面矩形</td></tr>
+                  <tr><td>Office</td><td>定位到版式页面</td></tr>
+                </table>
+                <h2>版面还原</h2>
+                <p>Word 文档通过 LibreOffice 转换为 PDF，再由 PDFium 渲染页面，保持段落、表格、图片、页眉页脚和分页关系。</p>
+                <div style="position:absolute;left:42px;right:42px;bottom:24px;display:flex;justify-content:space-between;color:var(--paper-muted);font-size:9px"><span>product-requirements.docx</span><span>2</span></div>
+              </article>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderPptViewer(file) {
+      return `
+        <div class="viewer">
+          <div class="viewer-bar"><button class="viewer-button">−</button><span>幻灯片 ${file.targetPage} / ${file.pages}</span><button class="viewer-button">＋</button><span class="spacer"></span><span>PowerPoint → PDF</span></div>
+          <div class="viewer-scroll">
+            <div class="slide-layout">
+              <div class="slide-thumbs">${Array.from({ length: 6 }, (_, i) => `<button class="slide-thumb ${i + 1 === file.targetPage ? "active selected-slide" : ""}">${i + 1}</button>`).join("")}</div>
+              <article class="slide">
+                <h1>Search result → document position</h1>
+                <p>Each hit carries a page or line location. Opening the result moves the viewer to the selected <mark class="selected selected-match-box">needle</mark> match.</p>
+                <div class="slide-diagram">
+                  <div class="diagram-box">Result</div><span class="diagram-arrow">→</span>
+                  <div class="diagram-box">Viewer</div><span class="diagram-arrow">→</span>
+                  <div class="diagram-box">Match</div>
+                </div>
+                <div style="position:absolute;left:38px;bottom:18px;color:var(--paper-muted);font-size:9px">find+ · 4</div>
+              </article>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderExcelViewer(file) {
+      const cols = ["A", "B", "C", "D", "E", "F", "G"];
+      return `
+        <div class="viewer">
+          <div class="viewer-bar"><span>Sheet: Index metrics</span><span class="spacer"></span><span>${file.cell}</span></div>
+          <div class="viewer-scroll">
+            <div class="sheet-wrap">
+              <table class="sheet">
+                <tr><th></th>${cols.map((c) => `<th>${c}</th>`).join("")}</tr>
+                ${Array.from({ length: 25 }, (_, rowIndex) => {
+                  const row = rowIndex + 14;
+                  const values = [
+                    row === 18 ? "needle query latency" : row === 24 ? "needle result count" : `metric_${row}`,
+                    row === 18 ? "82 ms" : row === 24 ? "8" : `${row * 13}`,
+                    row === 18 ? "P95" : row === 24 ? "current" : "baseline",
+                    row === 18 ? "Index" : "Core",
+                    "2026-12-03",
+                    "local",
+                    row === 18 ? "selected" : "ok"
+                  ];
+                  return `<tr><td class="row-head">${row}</td>${values.map((value, colIndex) => {
+                    const cell = `${cols[colIndex]}${row}`;
+                    const selected = cell === file.cell;
+                    return `<td class="${selected ? "selected-cell selected-match-box" : ""}">${selected ? selectedMark(value, "needle") : escapeHtml(value)}</td>`;
+                  }).join("")}</tr>`;
+                }).join("")}
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderImageViewer(file) {
+      return `
+        <div class="viewer">
+          <div class="viewer-bar"><button class="viewer-button">−</button><span>100%</span><button class="viewer-button">＋</button><span class="spacer"></span><button class="viewer-button active">OCR 已开启</button></div>
+          <div class="viewer-scroll">
+            <div class="image-stage">
+              <article class="invoice">
+                <div class="invoice-header">
+                  <div class="invoice-logo">N+</div>
+                  <div style="text-align:right"><h1>INVOICE</h1><div class="meta">#INV-2026-1203<br>2026-12-03</div></div>
+                </div>
+                <div class="meta">Billed to<br><strong>find-plus Product Team</strong><br>Local Search Platform</div>
+                <table class="invoice-table">
+                  <tr><th>Description</th><th>Qty</th><th>Amount</th></tr>
+                  <tr><td>needle consultation</td><td>1</td><td>¥1,280.00</td></tr>
+                  <tr><td>Document indexing</td><td>2</td><td>¥860.00</td></tr>
+                  <tr><td>OCR processing</td><td>3</td><td>¥420.00</td></tr>
+                </table>
+                <div class="ocr-box selected-match-box"><span class="ocr-tag">OCR · needle · 98%</span></div>
+                <div style="position:absolute;right:38px;bottom:34px;text-align:right;font-size:10px"><span class="meta">Total</span><br><strong style="font-size:18px">¥2,560.00</strong></div>
+              </article>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderViewer() {
+      if (!state.activeFile) {
+        return `<div class="empty-state"><strong>find+</strong><span>打开文件夹或从搜索结果中选择文件</span><div class="shortcut-list"><span><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> 搜索</span><span><kbd>Ctrl</kbd> <kbd>K</kbd> <kbd>O</kbd> 打开文件夹</span></div></div>`;
+      }
+      const file = files[state.activeFile];
+      let content;
+      if (file.kind === "code") content = renderCodeViewer(file);
+      else if (file.kind === "markdown") content = renderMarkdownViewer(file);
+      else if (file.kind === "pdf") content = renderPdfViewer(file);
+      else if (file.kind === "word") content = renderWordViewer(file);
+      else if (file.kind === "ppt") content = renderPptViewer(file);
+      else if (file.kind === "excel") content = renderExcelViewer(file);
+      else if (file.kind === "image") content = renderImageViewer(file);
+      else content = `<div class="empty-state"><strong>暂不支持预览</strong></div>`;
+
+      return `
+        ${renderTabs()}
+        <div class="content">
+          ${content}
+          ${state.loading ? `<div class="loading-cover"><div class="loading-card"><span class="spinner"></span><div><strong>正在准备文档页面</strong><span>${file.kind === "image" ? "执行 OCR 并恢复文本位置" : "转换文件并栅格化页面"}</span></div></div></div>` : ""}
+        </div>
+      `;
+    }
+
+    function renderWorkspace() {
+      if (state.screen === "settings") {
+        renderSettings();
+        return;
+      }
+      workspace.innerHTML = renderViewer();
+      document.getElementById("status-cursor").textContent =
+        state.activeFile === "code" ? "Ln 42, Col 18" :
+        state.activeFile === "pdf" || state.activeFile === "word" ? "Page 3 of 8" :
+        state.activeFile === "ppt" ? "Slide 4 of 7" :
+        state.activeFile === "excel" ? "D18" :
+        state.activeFile === "image" ? "OCR line 9" : "Ln 1, Col 1";
+    }
+
+    function render() {
+      renderActivity();
+      mainGrid.classList.toggle("settings-mode", state.screen === "settings");
+      if (state.screen === "search") renderSearchSidebar();
+      else if (state.screen === "explorer") renderExplorerSidebar();
+      else renderSettingsSidebar();
+      renderWorkspace();
+      document.getElementById("status-index").textContent =
+        state.indexStatus === "ready" ? `索引已就绪 · ${state.indexDocs.toLocaleString()} 个文档` :
+        state.indexStatus === "rebuilding" ? "正在重建索引 · 72%" : "索引已暂停";
+    }
+
+    document.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-action]");
+      if (!target) return;
+      const action = target.dataset.action;
+      if (action === "screen") setScreen(target.dataset.screen);
+      if (action === "toggle-theme") setTheme(state.theme === "light" ? "dark" : "light");
+      if (action === "theme") setTheme(target.dataset.theme);
+      if (action === "theme-system") showToast("跟随系统主题将在正式实现中启用");
+      if (action === "open-file") openFile(target.dataset.file, Number(target.dataset.match || 0));
+      if (action === "activate-tab") {
+        state.activeFile = target.dataset.file;
+        renderWorkspace();
+        focusSelectedTarget();
+      }
+      if (action === "close-tab") {
+        event.stopPropagation();
+        closeTab(target.dataset.file);
+      }
+      if (action === "toggle-flag") {
+        state.flags[target.dataset.flag] = !state.flags[target.dataset.flag];
+        renderSearchSidebar();
+      }
+      if (action === "run-search") {
+        runSearch();
+      }
+      if (action === "clear-query") {
+        state.query = "";
+        renderSearchSidebar();
+        document.getElementById("query-input")?.focus();
+      }
+      if (action === "settings-section") {
+        state.settingsSection = target.dataset.section;
+        render();
+      }
+      if (action === "toggle-setting") target.classList.toggle("on");
+      if (action === "rebuild-index") {
+        state.indexStatus = "rebuilding";
+        state.indexDocs = 28641;
+        render();
+        setTimeout(() => {
+          state.indexStatus = "ready";
+          state.indexDocs = 28654;
+          render();
+          showToast("索引重建完成");
+        }, 1200);
+      }
+      if (action === "pause-index") {
+        state.indexStatus = state.indexStatus === "paused" ? "ready" : "paused";
+        render();
+      }
+      if (action === "clear-index") showToast("索引删除操作需要二次确认");
+      if (action === "test-engine") showToast("LibreOffice 转换测试通过");
+      if (action === "clear-history") showToast("搜索历史已清理");
+    });
+
+    document.addEventListener("submit", (event) => {
+      if (event.target.id === "search-form") {
+        event.preventDefault();
+        const input = document.getElementById("query-input");
+        if (input) state.query = input.value;
+        runSearch();
+      }
+    });
+
+    document.addEventListener("input", (event) => {
+      if (event.target.id === "query-input") state.query = event.target.value;
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        setScreen("search");
+      }
+    });
+
+    function runSearch() {
+      if (!state.query.trim()) {
+        showToast("请输入搜索关键字");
+        return;
+      }
+      const groups = resultGroups();
+      showToast(`正在本地索引中搜索“${state.query}”`);
+      setTimeout(() => {
+        renderSearchSidebar();
+        showToast(groups.length ? `${groups.reduce((sum, group) => sum + group.matches.length, 0)} 个结果` : "未找到结果");
+      }, 420);
+    }
+
+    render();
+  </script>
+</body>
+</html>

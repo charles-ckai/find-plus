@@ -1,0 +1,63 @@
+use std::path::PathBuf;
+
+use find_plus_core::{AppConfig, ThemePreference, config_path};
+use gpui_kit::{
+    AppContext as _, Bounds, WindowBounds, WindowDecorations, WindowOptions,
+    component::{Theme, ThemeMode, TitleBar},
+    px, size,
+};
+
+use find_plus_gpui::actions::register_keybindings;
+use find_plus_gpui::{Workspace, i18n, theme};
+
+fn main() {
+    let initial_root = std::env::args_os().nth(1).map(PathBuf::from);
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(|cx| {
+            gpui_kit::init(cx);
+            let config = AppConfig::load(&config_path()).unwrap_or_default();
+            let dark = matches!(
+                config.theme,
+                ThemePreference::Dark | ThemePreference::System
+            );
+            theme::set_dark(dark);
+            Theme::change(
+                if dark {
+                    ThemeMode::Dark
+                } else {
+                    ThemeMode::Light
+                },
+                None,
+                cx,
+            );
+            Theme::update(cx, |theme| {
+                theme.font_family = theme::UI_FONT_FAMILY.into();
+                theme.mono_font_family = theme::MONO_FONT_FAMILY.into();
+            });
+            register_keybindings(cx);
+
+            let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            let mut options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(size(px(900.), px(600.))),
+                window_decorations: Some(WindowDecorations::Client),
+                app_id: Some("find-plus".to_owned()),
+                ..TitleBar::window_options()
+            };
+            if let Some(titlebar) = &mut options.titlebar {
+                titlebar.title = Some(i18n::APP_TITLE.into());
+            }
+
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                let workspace = cx.new(|cx| Workspace::new(window, cx));
+                if let Some(root) = initial_root {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.open_workspace_path(root, cx);
+                    });
+                }
+                workspace
+            })
+            .expect("failed to open find+ window");
+        });
+}

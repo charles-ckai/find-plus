@@ -208,6 +208,19 @@ PublishScripts/
 *.nuget.props
 *.nuget.targets
 
+# Rust
+/rust/target/
+/rust/dist/
+/rust/runtime/linux-x64/*
+!/rust/runtime/linux-x64/README.md
+!/rust/runtime/linux-x64/manifest.json
+!/rust/runtime/linux-x64/env.sh
+!/rust/runtime/linux-x64/download-models.sh
+!/rust/runtime/linux-x64/make-lite-pack.sh
+!/rust/runtime/linux-x64/make-minimal-pack.sh
+!/rust/runtime/linux-x64/make-model-pack.sh
+!/rust/runtime/linux-x64/run.sh
+
 # Microsoft Azure Build Output
 csx/
 *.build.csdef

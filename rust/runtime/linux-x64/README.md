@@ -1,0 +1,137 @@
+# Linux x64 本地运行时
+
+本目录保存 find+ 的 Linux x64 离线引擎、模型和字体。`env.sh` 把 PDF、OCR、媒体、语音、视觉模型和中文字体路径固定到本目录，`run.sh` 在设置这些路径后启动 Rust/GPUI 客户端。Word、PowerPoint、Excel、Access 和 Project 解析器编译进应用，不需要 LibreOffice。二进制和模型体积较大，已从 Git 排除；脚本、说明和校验清单可以提交。
+
+## 快速启动
+
+从 `rust` 目录运行：
+
+```bash
+./runtime/linux-x64/run.sh
+```
+
+已有 `target/debug/find-plus-gpui` 时，脚本直接启动该二进制。二进制不存在时，脚本运行 `cargo run -p find-plus-gpui`。也可以手动加载环境：
+
+```bash
+cd rust
+source runtime/linux-x64/env.sh
+cargo run -p find-plus-gpui
+```
+
+`env.sh` 会把 `runtime/linux-x64/bin` 加入 `PATH`，设置 `LD_LIBRARY_PATH`、`TESSDATA_PREFIX`、`GGML_BACKEND_PATH`、`ORT_DYLIB_PATH` 以及应用读取的 `FIND_PLUS_*` 路径。
+
+## 体积方案
+
+完整开发目录为 2.4 GB，其中约 747 MB 的 `libreoffice/` 是旧版夹具生成遗留，不参与应用运行，也不进入发布包。最小包为 277 MB，压缩归档为 114 MB，保留文字搜索、PDF、OCR、字幕、FFmpeg 和模型推理运行库，不包含模型权重。最小包合并模型后为 1009 MB，压缩归档为 630 MB。可选模型包为 785 MB，压缩归档为 536 MB。
+
+最小包排除以下内容：
+
+- `downloads/` 中的 463 MB 重新打包用源压缩包。
+- `models/` 中的 733 MB SigLIP 2、CLAP 和 Whisper 权重。
+- 未被应用调用的 `ffprobe`。
+- 旧版 LibreOffice 目录及其下载源压缩包。
+
+从 `rust` 目录生成最小包、包含模型的运行包和可选模型包：
+
+```bash
+./runtime/linux-x64/make-minimal-pack.sh /path/to/runtime-minimal-linux-x64
+./runtime/linux-x64/make-lite-pack.sh /path/to/runtime-lite-linux-x64
+./runtime/linux-x64/make-model-pack.sh /path/to/models-linux-x64
+```
+
+脚本拒绝覆盖已经存在的输出目录。需要重新生成时，先确认旧目录已经移走或不再需要。`make-lite-pack.sh` 生成最小运行时加模型权重的 1009 MB 目录；`make-model-pack.sh` 单独生成模型包，供设置页下载和离线拷贝复用。
+
+可以进一步生成 gzip 归档：
+
+```bash
+tar -C /path/to/runtime-lite-parent -czf runtime-lite-linux-x64.tar.gz runtime-lite-linux-x64
+tar -C /path/to/models-parent -czf models-linux-x64.tar.gz models-linux-x64
+```
+
+已验证最小包可以完成文字型 PDF、扫描型 PDF、Word、PowerPoint、Excel、Access、Project 和图片 OCR 的检索、查看与定位测试。Word 和 PowerPoint 预览不需要 LibreOffice。
+
+### 运行时下载模型
+
+模型下载器根据 `uname -s` 和 `uname -m` 选择资源。当前 Linux x86_64 环境支持按能力下载：
+
+```bash
+./runtime/linux-x64/download-models.sh --dry-run
+./runtime/linux-x64/download-models.sh --category image
+./runtime/linux-x64/download-models.sh --category audio
+./runtime/linux-x64/download-models.sh --category speech
+./runtime/linux-x64/download-models.sh --category all
+```
+
+下载器先校验已有文件的 SHA-256，缺失时才使用 `curl` 断点续传。当前完整 runtime 的 18 个模型文件均通过校验，因此本机执行不会重复下载。最小包已经包含 ONNX Runtime、Whisper CLI 和 ggml CPU 后端，只下载权重即可。
+
+设置页的“文档引擎”页面也提供同样能力的图形界面。图像、声音和语音模型分别显示大小、状态和进度条；点击下载后后台线程实时更新进度，进入 `.part` 文件后可断点续传，完成后逐文件校验 SHA-256。下载逻辑使用系统 `curl`，Windows 10/11 与 macOS 均自带该命令。模型默认写入 `FIND_PLUS_MODEL_DIR`，未设置时写入用户数据目录下的 `find-plus/models`；运行时只读模型目录仍可作为回退。当前只有 Linux x86_64 运行时完成实测，Windows 和 macOS 还需要对应的 ONNX Runtime、FFmpeg、OCR 和安装包。
+
+体积更小的候选模型需要单独质量评估：
+
+- SigLIP 2 394 MB 可评估 [MobileCLIP2-S0 INT8](https://huggingface.co/felixhrdyn/mobileclip2-s0-onnx) 双塔约 73 MB，预计节省 321 MB。该社区转换需通过许可证、准确率和 Rust 适配验收。
+- Whisper base 142 MB 可评估 [ggml-base-q5_1](https://huggingface.co/ggerganov/whisper.cpp/tree/main) 约 60 MB，预计节省 82 MB。
+- CLAP 199 MB 可评估 [clap-htsat-unfused](https://huggingface.co/Xenova/clap-htsat-unfused) 量化版本，下载器和推理适配完成前不替换当前模型。
+
+## 本地组件
+
+| 组件 | 版本 | 入口 | 用途 |
+|---|---|---|---|
+| Tesseract OCR | 5.5.0 | `bin/tesseract` | 图片、扫描 PDF 和视频关键帧文字识别，包含 `chi_sim`、`eng`、`osd` |
+| Poppler | 26.01.0 | `bin/pdftoppm`、`bin/pdfinfo` | PDF 页面栅格化、页数读取和 OCR 输入 |
+| PDFium | 160.0.8193 | `lib/libpdfium.so` | PDF 页面和文字层访问 |
+| Noto Sans SC | Regular | `fonts/NotoSansSC-Regular.otf` | 中文富文本和 PDF 版面中的中文字形 |
+| FFmpeg | `N-129461-ga2c031c450-20261202` | `bin/ffmpeg`、`bin/ffprobe` | 媒体探测、字幕提取、音轨读取和视频关键帧 |
+| whisper.cpp | 1.9.6 | `bin/whisper-cli` | 本地语音识别 |
+| Whisper base | `ggml-base.bin` | `models/ggml-base.bin` | Whisper 语音识别权重 |
+| ONNX Runtime | 1.32.0 | `lib/libonnxruntime.so` | SigLIP 2 和 CLAP 本地推理 |
+| SigLIP 2 | revision `ba1f3b0` | `models/siglip2/` | 图片与文本的双编码器 |
+| CLAP | revision `d78c399` | `models/clap/` | 音频与文本的双编码器 |
+
+中文字体用于 `rwml` Word PDF 预览和 `betteroffice-pptx` 幻灯片渲染。Office 解析库直接编译进应用二进制。
+
+## 模型接入范围
+
+Rust 客户端已经能通过 `env.sh` 识别全部本地引擎和模型路径。PDF、Word、PowerPoint、Excel、Access、Project、OCR、字幕、媒体标签、视频关键帧 OCR，以及现有颜色/布局和能量包络相似度检索可直接离线运行。
+
+SigLIP 2 已接入文字到图片和视频帧搜索，中文查询“狗”可以命中狗图片和狗视频帧。Whisper 已接入无字幕音频和视频音轨的自动转写，搜索实际说出的词语会返回时间码。CLAP 权重和运行时会话可用，但声音事件搜索仍使用基础音频指纹，CLAP 的声音标签和文本相似排序尚未接入默认查询。
+
+## 验证命令
+
+加载环境后可以复现主要探针：
+
+```bash
+cd rust
+source runtime/linux-x64/env.sh
+tesseract --version
+pdftoppm -v
+pdfinfo -v
+ffmpeg -version
+whisper-cli --version
+```
+
+本机已验证 Tesseract 的 `chi_sim`、`eng`、`osd` 数据；Poppler 页面渲染；`rwml` Word 页面预览；`betteroffice-pptx` 幻灯片渲染；`calamine` Excel 工作表；`jetdb` Access 表和查询；`mpxj-rs` Project 任务；Tesseract 对渲染页的中英文 OCR；FFmpeg 对 MP4 的探测和关键帧提取；Whisper 对本地语音的自动转写；SigLIP 2 对中文“狗”查询的图片和视频帧匹配。
+
+完整哈希、文件大小和来源记录在 [`manifest.json`](manifest.json)。下载源压缩包保留在 `downloads/`，便于重新展开和校验。
+
+## 宿主依赖
+
+运行时在 Ubuntu 26.04.1 LTS x86_64 上验证。已观察到的最高 GLIBC 符号版本为 `2.38`，因此目标系统需要 glibc 2.38 或更高版本。
+
+GPUI 客户端运行需要 X11 或 Wayland 会话及对应系统运行库。重新编译 GPUI 还需要 `xcb`、`xkbcommon`、`xkbcommon-x11` 的开发包或等效无版本链接库。这些图形系统开发文件不在本运行时目录中。
+
+## 许可证
+
+FFmpeg 构建启用了 `--enable-gpl --enable-version3`，按 GPL-3.0 分发。PDFium、ONNX Runtime、whisper.cpp、Noto Sans SC 和模型许可证随对应目录保存或列在 `manifest.json` 中。Rust 解析库的许可证记录在 Cargo 元数据和发布通知中。
+
+| 组件 | 许可证信息 |
+|---|---|
+| Tesseract | [`share/doc/tesseract-ocr/copyright`](share/doc/tesseract-ocr/copyright) |
+| Poppler | [`share/doc/poppler-utils/copyright`](share/doc/poppler-utils/copyright) |
+| PDFium | [`licenses/pdfium/`](licenses/pdfium/) |
+| FFmpeg | [`licenses/ffmpeg/LICENSE.txt`](licenses/ffmpeg/LICENSE.txt) |
+| whisper.cpp | [`licenses/whisper.cpp/LICENSE`](licenses/whisper.cpp/LICENSE) |
+| ONNX Runtime | [`licenses/onnxruntime/LICENSE`](licenses/onnxruntime/LICENSE) |
+| Noto Sans SC | [`licenses/fonts/OFL.txt`](licenses/fonts/OFL.txt) |
+| SigLIP 2、CLAP | [`licenses/models/APACHE-2.0.txt`](licenses/models/APACHE-2.0.txt) |
+
+分发本目录前应重新阅读上游许可证。模型权重和第三方编解码器可能带有独立条款。

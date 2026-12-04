@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+  office:version="1.3"
+  office:mimetype="application/vnd.oasis.opendocument.presentation">
+  <office:body>
+    <office:presentation>
+      <draw:page draw:name="Search overview">
+        <draw:frame
+          draw:name="title"
+          svg:x="2cm"
+          svg:y="2cm"
+          svg:width="22cm"
+          svg:height="4cm">
+          <draw:text-box>
+            <text:p>SLIDENEEDLE presentation search</text:p>
+          </draw:text-box>
+        </draw:frame>
+        <draw:frame
+          draw:name="body"
+          svg:x="2cm"
+          svg:y="7cm"
+          svg:width="22cm"
+          svg:height="7cm">
+          <draw:text-box>
+            <text:p>Full layout restoration and result navigation</text:p>
+            <text:p>Text, images and tables stay on the slide canvas.</text:p>
+          </draw:text-box>
+        </draw:frame>
+      </draw:page>
+      <draw:page draw:name="Media">
+        <draw:frame
+          draw:name="title2"
+          svg:x="2cm"
+          svg:y="2cm"
+          svg:width="22cm"
+          svg:height="4cm">
+          <draw:text-box>
+            <text:p>SLIDENEEDLE second slide</text:p>
+          </draw:text-box>
+        </draw:frame>
+      </draw:page>
+    </office:presentation>
+  </office:body>
+</office:document>
