@@ -1,17 +1,23 @@
 name: Release packages
 
-run-name: "Release ${{ github.event.release.tag_name || github.ref_name }}"
+run-name: "Release ${{ github.event.release.tag_name || github.event.inputs.release_tag || github.ref_name }}"
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to upload packages to
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: "release-${{ github.event.release.tag_name || github.ref }}"
+  group: "release-${{ github.event.release.tag_name || github.event.inputs.release_tag || github.ref }}"
   cancel-in-progress: false
 
 env:
@@ -92,7 +98,7 @@ jobs:
       - name: Package Linux or macOS
         if: matrix.platform != 'windows'
         env:
-          PACKAGE_VERSION: ${{ github.event.release.tag_name || github.sha }}
+          PACKAGE_VERSION: ${{ github.event.release.tag_name || github.event.inputs.release_tag || github.sha }}
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
@@ -108,7 +114,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         env:
-          PACKAGE_VERSION: ${{ github.event.release.tag_name || github.sha }}
+          PACKAGE_VERSION: ${{ github.event.release.tag_name || github.event.inputs.release_tag || github.sha }}
         run: |
           ./rust/scripts/package-release.ps1 `
             -TargetTriple "${{ matrix.target }}" `
@@ -130,7 +136,7 @@ jobs:
 
   publish:
     name: Upload GitHub Release assets
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || github.event.inputs.release_tag != ''
     needs: build
     runs-on: ubuntu-24.04
     permissions:
@@ -155,5 +161,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
         run: gh release upload "$RELEASE_TAG" release-assets/* --clobber
