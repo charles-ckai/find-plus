@@ -75,6 +75,7 @@ jobs:
             pkg-config
 
       - name: Install Rust target
+        working-directory: rust
         run: rustup target add ${{ matrix.target }}
 
       - name: Build release
