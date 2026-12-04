@@ -1546,12 +1546,18 @@ fn overflowing_tabs_scroll_and_support_context_menu_commands() {
         open_explorer_file(&mut cx, handle, name);
     }
     cx.update_window(handle, |_, window, cx| {
+        window.scroll(
+            "tab-bar",
+            ScrollDelta::Pixels(point(px(10000.), px(0.))),
+            cx,
+        );
+        window.render_frame(cx);
         window.click("document-tab-sample.rs", cx);
         window.render_frame(cx);
         assert!(!window.find("document-tab-sample.vbproj").visible());
         window.scroll(
             "tab-bar",
-            ScrollDelta::Pixels(point(px(-2400.), px(0.))),
+            ScrollDelta::Pixels(point(px(-10000.), px(0.))),
             cx,
         );
         window.render_frame(cx);

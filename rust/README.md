@@ -33,6 +33,10 @@ source runtime/linux-x64/env.sh
 cargo run -p find-plus-gpui
 ```
 
+Windows x64 运行时由 [`runtime/windows-x64/download-runtime.ps1`](runtime/windows-x64/download-runtime.ps1)
+按 [`manifest.json`](runtime/windows-x64/manifest.json) 下载并校验。Release
+工作流会在 Windows 打包前自动执行该脚本。
+
 ## 已验证命令
 
 ```bash
@@ -54,7 +58,9 @@ GPUI 无头 UI 测试位于 [`tests/ui.rs`](crates/find-plus-gpui/tests/ui.rs)�
 - `find-plus-<version>-macos-arm64.zip`
 - `find-plus-<version>-macos-x64.zip`
 
-工作流也支持手动触发，此时只保留 Actions artifacts，不修改 GitHub Release。发行包包含应用二进制、README、文档和运行时清单；PDF、OCR、媒体工具及模型权重不打包，模型由设置页下载。
+工作流也支持手动触发，此时只保留 Actions artifacts，不修改 GitHub Release。
+发行包只包含应用二进制、`runtime/` 依赖和 `THIRD_PARTY_NOTICES.txt`；
+README、设计文档和旧发布说明不进入包。模型权重由设置页按需下载到用户数据目录。
 
 macOS 包默认未签名。配置以下仓库 secrets 后会自动导入证书、签名和提交 notarization：
 
@@ -68,6 +74,8 @@ APPLE_TEAM_ID
 ```
 
 Windows 包默认未签名，代码签名需要后续接入证书 secrets 和 `signtool`。
+Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 Windows GUI
+子系统，不显示控制台窗口。
 
 ## 本地运行时
 
@@ -75,14 +83,14 @@ Windows 包默认未签名，代码签名需要后续接入证书 secrets 和 `s
 
 | 能力 | 默认程序 | 环境变量 |
 |---|---|---|
-| PDF 页面栅格化 | `pdftoppm` | `FIND_PLUS_PDFTOPPM` |
-| PDF 页数读取 | `pdfinfo` | `FIND_PLUS_PDFINFO` |
+| PDF 页面渲染和页数读取 | PDFium | `FIND_PLUS_PDFIUM_PATH` |
 | Office 中文字体 | 运行时 Noto Sans SC | `FIND_PLUS_OFFICE_FONT` |
 | OCR | `tesseract` | `FIND_PLUS_TESSERACT` |
 | OCR 语言 | `chi_sim+eng` | `FIND_PLUS_TESSERACT_LANGS` |
-| OCR 数据目录 | Tesseract 默认值 | `TESSDATA_PREFIX` |
+| OCR 数据目录 | 运行时 `share/` | `TESSDATA_PREFIX` |
 | 媒体探测、字幕、关键帧 | `ffmpeg` | `FIND_PLUS_FFMPEG` |
-| PDFium 动态库 | Linux x64 运行时已包含 | `FIND_PLUS_PDFIUM_PATH` |
+| 音频播放 | `ffplay`，Linux 回退 PulseAudio | `FIND_PLUS_FFPLAY` |
+| ONNX Runtime | 运行时 `lib/` | `FIND_PLUS_ONNX_RUNTIME` |
 | 视觉模型资产 | Linux x64 运行时已包含 | `FIND_PLUS_VISUAL_MODEL` |
 | 音频模型资产 | Linux x64 运行时已包含 | `FIND_PLUS_AUDIO_MODEL` |
 | 语音模型资产 | Linux x64 运行时已包含 | `FIND_PLUS_SPEECH_MODEL` |
@@ -90,6 +98,10 @@ Windows 包默认未签名，代码签名需要后续接入证书 secrets 和 `s
 扫描页 OCR 的栅格化 DPI 由 `FIND_PLUS_OCR_DPI` 控制，默认 `200`。PDF OCR 可设置 `FIND_PLUS_PDF_OCR_MODE=all` 强制逐页识别。视频关键帧间隔由 `FIND_PLUS_VIDEO_FRAME_INTERVAL` 控制，默认 `10` 秒。
 
 未安装的外部引擎会在设置页显示不可用状态。Word/PowerPoint 预览失败时回退到提取文字，Excel/Access/Project 使用表格页；图片仍可打开；OCR 或媒体分析失败会作为文件级警告处理，不终止整个搜索。
+
+模型下载器使用 Rust `ureq` 和 rustls，不依赖系统 `curl`。Hugging Face
+地址优先通过 `hf-mirror.com` 下载，失败后回退官方源；两类地址都复用同一个
+`.part` 文件并执行 SHA-256 校验。
 
 ## 当前检索实现
 

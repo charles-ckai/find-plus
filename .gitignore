@@ -221,6 +221,14 @@ PublishScripts/
 !/rust/runtime/linux-x64/make-model-pack.sh
 !/rust/runtime/linux-x64/run.sh
 
+/rust/runtime/windows-x64/*
+!/rust/runtime/windows-x64/README.md
+!/rust/runtime/windows-x64/download-runtime.ps1
+!/rust/runtime/windows-x64/manifest.json
+!/rust/runtime/windows-x64/licenses/
+!/rust/runtime/windows-x64/licenses/noto/
+!/rust/runtime/windows-x64/licenses/noto/OFL.txt
+
 # Microsoft Azure Build Output
 csx/
 *.build.csdef

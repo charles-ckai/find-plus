@@ -1,10 +1,14 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::runtime_paths::{configured_executable, tessdata_dir};
+
 use super::ScanError;
 
 pub(crate) fn executable() -> String {
-    std::env::var("FIND_PLUS_TESSERACT").unwrap_or_else(|_| "tesseract".to_owned())
+    configured_executable("FIND_PLUS_TESSERACT", "tesseract")
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub(crate) fn languages() -> String {
@@ -45,6 +49,9 @@ fn run_tesseract(
         .arg(languages)
         .arg("--psm")
         .arg(page_segmentation);
+    if let Some(directory) = tessdata_dir() {
+        command.env("TESSDATA_PREFIX", directory);
+    }
 
     #[cfg(windows)]
     {

@@ -63,7 +63,7 @@ async fn search_result_opens_the_selected_text_line(cx: &mut TestAppContext) {
         window.press("enter", cx);
         window.render_frame(cx);
         assert!(window.find("result-file-notes.txt").visible());
-        window.double_click("result-match-notes.txt-line-2-1", cx);
+        window.click("result-match-notes.txt-line-2-1", cx);
         window.render_frame(cx);
         assert!(window.find("document-tab-notes.txt").visible());
         window.press("ctrl-w", cx);
@@ -163,6 +163,57 @@ async fn similar_image_search_streams_matching_files(cx: &mut TestAppContext) {
 
     cx.wait_for(handle, Duration::from_secs(5), |window, _| {
         window.try_find("result-file-red.png").is_some()
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn search_folder_button_uses_the_native_folder_prompt(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let workspace_directory = tempdir().expect("workspace");
+    std::fs::write(workspace_directory.path().join("notes.txt"), "needle\n").expect("write source");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        register_keybindings(cx);
+    });
+    let (handle, _workspace) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+        )
+        .expect("open window")
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("search-open-folder", cx);
+    })
+    .expect("open folder picker");
+    assert!(cx.did_prompt_for_paths());
+
+    let selected = workspace_directory.path().to_path_buf();
+    cx.simulate_path_prompt_response(move |options| {
+        assert!(options.directories);
+        assert!(!options.files);
+        Some(vec![selected.clone()])
+    });
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("activity-explorer", cx);
+        window.render_frame(cx);
+    })
+    .expect("show explorer");
+    cx.wait_for(handle, Duration::from_secs(5), |window, _| {
+        window.try_find("explorer-notes.txt").is_some()
     })
     .await;
 }

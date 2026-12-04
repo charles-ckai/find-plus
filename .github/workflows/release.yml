@@ -88,6 +88,12 @@ jobs:
         working-directory: rust
         run: cargo build --release --locked -p find-plus-gpui --target ${{ matrix.target }}
 
+      - name: Prepare Windows runtime
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        working-directory: rust
+        run: ./runtime/windows-x64/download-runtime.ps1
+
       - name: Import macOS signing certificate
         if: matrix.platform == 'macos'
         env:

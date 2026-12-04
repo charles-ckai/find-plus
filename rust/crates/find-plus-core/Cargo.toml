@@ -19,6 +19,7 @@ lofty.workspace = true
 mpxj-rs.workspace = true
 ort.workspace = true
 pdf-extract.workspace = true
+pdfium-render.workspace = true
 regex.workspace = true
 rust-pptx.workspace = true
 rwml.workspace = true

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 use std::path::PathBuf;
 
 use find_plus_core::{AppConfig, ThemePreference, config_path};
@@ -16,6 +21,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            cx.set_app_identity("com.findplus.desktop", "find+");
             let config = AppConfig::load(&config_path()).unwrap_or_default();
             let dark = matches!(
                 config.theme,
@@ -42,7 +48,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(900.), px(600.))),
                 window_decorations: Some(WindowDecorations::Client),
-                app_id: Some("find-plus".to_owned()),
+                app_id: Some("com.findplus.desktop".to_owned()),
                 ..TitleBar::window_options()
             };
             if let Some(titlebar) = &mut options.titlebar {

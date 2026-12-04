@@ -6,7 +6,18 @@ use gpui_kit::{Hsla, rgb};
 
 static DARK_MODE: AtomicBool = AtomicBool::new(true);
 
+#[cfg(target_os = "windows")]
+pub const UI_FONT_FAMILY: &str = "Microsoft YaHei UI";
+#[cfg(target_os = "macos")]
+pub const UI_FONT_FAMILY: &str = "PingFang SC";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub const UI_FONT_FAMILY: &str = "Noto Sans SC";
+
+#[cfg(target_os = "windows")]
+pub const MONO_FONT_FAMILY: &str = "Cascadia Mono";
+#[cfg(target_os = "macos")]
+pub const MONO_FONT_FAMILY: &str = "SF Mono";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub const MONO_FONT_FAMILY: &str = "DejaVu Sans Mono";
 
 pub fn set_dark(dark: bool) {

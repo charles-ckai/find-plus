@@ -38,26 +38,45 @@ esac
 rm -rf -- "$stage_dir"
 mkdir -p "$stage_dir"
 
-write_release_readme() {
+copy_legal_notice() {
     local destination="$1"
-    {
-        printf 'find+ %s\n' "$version"
-        printf 'Target: %s\n' "$target_triple"
-        printf 'Commit: %s\n' "${GITHUB_SHA:-local}"
-        printf 'Workflow run: %s\n\n' "${GITHUB_RUN_ID:-local}"
-        printf 'Word, PowerPoint, Excel, Access, and Project parsing is built into the application.\n'
-        printf 'OCR, PDF rasterization, media playback, and speech analysis require platform-native helper tools.\n'
-        printf 'Open Settings > Document engines to download optional models and inspect engine status.\n'
-        printf 'Windows and macOS packages are unsigned unless release signing secrets are configured.\n'
-    } > "$destination"
+    cp "$repo_root/THIRD_PARTY_NOTICES.txt" "$destination/THIRD_PARTY_NOTICES.txt"
 }
 
-copy_documentation() {
+copy_runtime() {
     local destination="$1"
-    mkdir -p "$destination/docs"
-    cp "$repo_root/README.md" "$destination/README.md"
-    cp -R "$repo_root/docs/." "$destination/docs/"
-    cp "$rust_root/runtime/linux-x64/manifest.json" "$destination/runtime-manifest.json"
+    local source="$2"
+    if [[ ! -d "$source" ]]; then
+        printf 'warning: runtime directory not found: %s\n' "$source" >&2
+        return
+    fi
+
+    mkdir -p "$destination"
+    if [[ -d "$source/bin" ]]; then
+        mkdir -p "$destination/bin"
+        for tool in ffmpeg ffplay ffprobe tesseract whisper-cli; do
+            if [[ -f "$source/bin/$tool" ]]; then
+                install -m 755 "$source/bin/$tool" "$destination/bin/$tool"
+            fi
+        done
+    fi
+    for item in lib fonts licenses; do
+        if [[ -e "$source/$item" ]]; then
+            cp -R "$source/$item" "$destination/$item"
+        fi
+    done
+    if [[ -d "$source/share/tesseract-ocr" ]]; then
+        mkdir -p "$destination/share"
+        cp -R "$source/share/tesseract-ocr" "$destination/share/tesseract-ocr"
+    elif [[ -d "$source/share/tessdata" ]]; then
+        mkdir -p "$destination/share"
+        cp -R "$source/share/tessdata" "$destination/share/tessdata"
+    fi
+    if [[ -f "$source/runtime-manifest.json" ]]; then
+        cp "$source/runtime-manifest.json" "$destination/runtime-manifest.json"
+    elif [[ -f "$source/manifest.json" ]]; then
+        cp "$source/manifest.json" "$destination/runtime-manifest.json"
+    fi
 }
 
 sha256_write() {
@@ -75,8 +94,8 @@ sha256_write() {
 case "$platform" in
     linux)
         install -m 755 "$binary" "$stage_dir/find-plus"
-        copy_documentation "$stage_dir"
-        write_release_readme "$stage_dir/RELEASE.txt"
+        copy_legal_notice "$stage_dir"
+        copy_runtime "$stage_dir/runtime" "$rust_root/runtime/linux-x64"
         archive="$dist_dir/$asset_stem.tar.gz"
         tar -C "$dist_dir" -czf "$archive" "$asset_stem"
         ;;
@@ -84,8 +103,8 @@ case "$platform" in
         app_dir="$stage_dir/find-plus.app"
         mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
         install -m 755 "$binary" "$app_dir/Contents/MacOS/find-plus"
-        copy_documentation "$app_dir/Contents/Resources"
-        write_release_readme "$app_dir/Contents/Resources/RELEASE.txt"
+        copy_legal_notice "$app_dir/Contents/Resources"
+        copy_runtime "$app_dir/Contents/Resources/runtime" "$rust_root/runtime/${platform}-${arch}"
         bundle_version="${GITHUB_RUN_NUMBER:-1}"
         cat > "$app_dir/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

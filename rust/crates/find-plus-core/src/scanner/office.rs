@@ -15,6 +15,7 @@ use rwml::Block;
 use super::ScanError;
 use crate::formats::FormatFamily;
 use crate::model::{DocumentPage, PageSource};
+use crate::runtime_paths::font_dir;
 
 pub(super) fn extract(path: &Path, family: FormatFamily) -> Result<Vec<DocumentPage>, ScanError> {
     match family {
@@ -32,13 +33,27 @@ pub(crate) fn font_files() -> Result<Vec<Vec<u8>>, std::io::Error> {
     if let Some(path) = std::env::var_os("FIND_PLUS_OFFICE_FONT") {
         paths.push(std::path::PathBuf::from(path));
     }
-    if let Some(runtime) = std::env::var_os("FIND_PLUS_RUNTIME_DIR") {
-        paths.push(
-            std::path::PathBuf::from(runtime)
-                .join("fonts")
-                .join("NotoSansSC-Regular.otf"),
-        );
+    if let Some(directory) = font_dir()
+        && let Ok(entries) = std::fs::read_dir(directory)
+    {
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    matches!(
+                        extension.to_ascii_lowercase().as_str(),
+                        "otf" | "ttf" | "ttc"
+                    )
+                })
+            {
+                paths.push(path);
+            }
+        }
     }
+    paths.sort();
+    paths.dedup();
 
     let mut fonts = Vec::new();
     for path in paths {

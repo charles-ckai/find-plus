@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use find_plus_core::{
     AppConfig, CompiledQuery, DiscoveredFile, DocumentId, DocumentPage, ExtractedDocument,
-    FileMatch, HighlightSpan, HitKind, IndexStats, Match, MatchLocation, MatchMode, PageSource,
+    FileMatch, HighlightSpan, IndexStats, Match, MatchLocation, MatchMode, PageSource,
     PersistentVectorIndex, QueryId, QueryMedia, RuntimeCapabilities, ScannerRegistry, SearchConfig,
     SearchEvent, SearchKind, SearchQuery, SearchSession, SearchStats, SensitiveFilePolicy,
     SyncReport, ViewerKind, WorkspaceIndex, app_data_dir, config_path, discover_supported_files,
@@ -17,9 +17,9 @@ use find_plus_core::{
 use gpui_kit::base::{ElementExt as _, InteractiveElementExt as _, StyledExt as _};
 use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, FocusHandle, ImageSource, InteractiveElement,
-    IntoElement, MouseButton, ObjectFit, ParentElement, Pixels, Render, RenderImage, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window,
-    WindowControlArea,
+    IntoElement, MouseButton, ObjectFit, ParentElement, PathPromptOptions, Pixels, Render,
+    RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledImage,
+    Subscription, Task, Window, WindowBounds, WindowControlArea,
     component::{
         Disableable, Icon, IconName, Selectable, Sizable, VirtualListScrollHandle, WindowExt,
         button::{Button, ButtonVariant, ButtonVariants},
@@ -27,8 +27,10 @@ use gpui_kit::{
         input::{Input, InputEvent, InputState},
         menu::{ContextMenuExt as _, PopupMenuItem},
         resizable_panel,
-        scroll::ScrollableElement,
+        scroll::{ScrollableElement, Scrollbar},
+        spinner::Spinner,
         switch::Switch,
+        tooltip::Tooltip,
         v_virtual_list,
     },
     div, img, point,
@@ -110,6 +112,7 @@ struct DocumentTab {
     page_image: Option<(u32, bool, Arc<RenderImage>)>,
     render_error: Option<String>,
     text_scroll: ScrollHandle,
+    page_scroll: ScrollHandle,
     syntax_mode: SyntaxMode,
     syntax_spans: Arc<Vec<Vec<SyntaxSpan>>>,
     media_position_ms: u64,
@@ -173,6 +176,7 @@ pub struct Workspace {
     search_kind: SearchKind,
     screen: Screen,
     sidebar_visible: bool,
+    window_maximized: bool,
     titlebar_move_armed: bool,
     settings_section: SettingsSection,
     groups: Vec<FileGroup>,
@@ -192,6 +196,7 @@ pub struct Workspace {
     config_error: Option<String>,
     capabilities: RuntimeCapabilities,
     explorer_files: Vec<DiscoveredFile>,
+    explorer_receiver: Option<Receiver<Vec<DiscoveredFile>>>,
     index_phase: IndexPhase,
     index_receiver: Option<Receiver<Result<IndexStats, String>>>,
     index_cancel: Option<Arc<AtomicBool>>,
@@ -208,6 +213,8 @@ pub struct Workspace {
     model_download_receiver: Option<Receiver<ModelDownloadEvent>>,
     model_download_category: Option<ModelCategory>,
     model_download_task: Option<Task<()>>,
+    folder_task: Option<Task<()>>,
+    pending_search_after_open: bool,
     _subscriptions: Vec<Subscription>,
     _poll_task: Option<Task<()>>,
     _index_task: Option<Task<()>>,
@@ -250,6 +257,16 @@ impl Workspace {
                     this.start_search(window, cx);
                 }
             });
+        let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
+            let maximized = matches!(
+                window.window_bounds(),
+                WindowBounds::Maximized(_) | WindowBounds::Fullscreen(_)
+            );
+            if this.window_maximized != maximized {
+                this.window_maximized = maximized;
+                cx.notify();
+            }
+        });
 
         Self {
             root: None,
@@ -262,6 +279,10 @@ impl Workspace {
             search_kind: SearchKind::Text,
             screen: Screen::Search,
             sidebar_visible: true,
+            window_maximized: matches!(
+                window.window_bounds(),
+                WindowBounds::Maximized(_) | WindowBounds::Fullscreen(_)
+            ),
             titlebar_move_armed: false,
             settings_section: SettingsSection::Appearance,
             groups: Vec::new(),
@@ -281,6 +302,7 @@ impl Workspace {
             config_error,
             capabilities: RuntimeCapabilities::detect(),
             explorer_files: Vec::new(),
+            explorer_receiver: None,
             index_phase: IndexPhase::NotBuilt,
             index_receiver: None,
             index_cancel: None,
@@ -297,7 +319,9 @@ impl Workspace {
             model_download_receiver: None,
             model_download_category: None,
             model_download_task: None,
-            _subscriptions: vec![query_subscription],
+            folder_task: None,
+            pending_search_after_open: false,
+            _subscriptions: vec![query_subscription, bounds_subscription],
             _poll_task: None,
             _index_task: None,
         }
@@ -334,15 +358,22 @@ impl Workspace {
         )
     }
 
-    fn open_folder(&mut self, _: &OpenFolder, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = rfd::FileDialog::new().pick_folder() else {
-            return;
-        };
-        self.open_workspace_path(path, cx);
+    fn open_folder(&mut self, _: &OpenFolder, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_open_folder(window, cx);
     }
 
     /// Opens a workspace path without invoking the native picker.
     pub fn open_workspace_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let explorer_files = discover_supported_files(&path, 5000).unwrap_or_default();
+        self.apply_workspace_path(path, explorer_files, cx);
+    }
+
+    fn apply_workspace_path(
+        &mut self,
+        path: PathBuf,
+        explorer_files: Vec<DiscoveredFile>,
+        cx: &mut Context<Self>,
+    ) {
         self.cancel_active_search();
         self.stop_media_playback();
         self.root = Some(path);
@@ -353,17 +384,57 @@ impl Workspace {
         }
         self.index_search_receiver = None;
         self.index_phase = IndexPhase::NotBuilt;
-        self.explorer_files = self
-            .root
-            .as_deref()
-            .and_then(|root| discover_supported_files(root, 5000).ok())
-            .unwrap_or_default();
+        self.explorer_receiver = None;
+        self.explorer_files = explorer_files;
         self.reset_results();
         self.screen = Screen::Search;
         self.sidebar_visible = true;
         self.phase = SearchPhase::Idle;
         self.refresh_index_status(cx);
         cx.notify();
+    }
+
+    fn prompt_open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(i18n::OPEN_FOLDER.into()),
+        });
+        self.folder_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = receiver.await else {
+                let _ = this.update(cx, |this, cx| {
+                    this.pending_search_after_open = false;
+                    cx.notify();
+                });
+                return;
+            };
+            let Some(path) = paths.pop() else {
+                let _ = this.update(cx, |this, cx| {
+                    this.pending_search_after_open = false;
+                    cx.notify();
+                });
+                return;
+            };
+            let scan_path = path.clone();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::Builder::new()
+                .name("find-plus-workspace-discovery".to_owned())
+                .spawn(move || {
+                    let files = discover_supported_files(&scan_path, 5000).unwrap_or_default();
+                    let _ = sender.send(files);
+                })
+                .ok();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.apply_workspace_path(path, Vec::new(), cx);
+                this.explorer_receiver = Some(receiver);
+                this.spawn_index_poll(cx);
+                if this.pending_search_after_open {
+                    this.pending_search_after_open = false;
+                    this.start_search(window, cx);
+                }
+            });
+        }));
     }
 
     fn focus_search(&mut self, _: &FocusSearch, window: &mut Window, cx: &mut Context<Self>) {
@@ -376,10 +447,7 @@ impl Workspace {
     }
 
     fn cancel_search(&mut self, _: &CancelSearch, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.session.is_some()
-            || self.visual_receiver.is_some()
-            || self.index_search_receiver.is_some()
-        {
+        if self.is_searching() {
             self.cancel_active_search();
             self.reset_results();
             self.phase = SearchPhase::Cancelled;
@@ -1013,6 +1081,20 @@ impl Workspace {
     fn drain_index_events(&mut self, cx: &mut Context<Self>) -> bool {
         let mut pending = false;
         let mut changed = false;
+        if let Some(receiver) = &self.explorer_receiver {
+            match receiver.try_recv() {
+                Ok(files) => {
+                    self.explorer_files = files;
+                    self.explorer_receiver = None;
+                    changed = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => pending = true,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.explorer_receiver = None;
+                    changed = true;
+                }
+            }
+        }
         if let Some(receiver) = &self.index_receiver {
             match receiver.try_recv() {
                 Ok(Ok(stats)) => {
@@ -1045,6 +1127,7 @@ impl Workspace {
                         for file in files {
                             self.add_file_match(file);
                         }
+                        self.rebuild_rows();
                     }
                     self.index_search_receiver = None;
                     self.index_search_cancel = None;
@@ -1076,6 +1159,7 @@ impl Workspace {
                         for file in files {
                             self.add_file_match(file);
                         }
+                        self.rebuild_rows();
                         self.phase = SearchPhase::Finished(SearchStats {
                             files_scanned: self.explorer_files.len() as u64,
                             files_matched: file_count,
@@ -1168,7 +1252,7 @@ impl Workspace {
         pending
     }
 
-    fn start_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn start_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pattern = self.query_input.read(cx).value().trim().to_owned();
         let similar_image = self.search_kind == SearchKind::SimilarImage;
         let similar_audio = self.search_kind == SearchKind::SimilarAudio;
@@ -1193,16 +1277,9 @@ impl Workspace {
         }
 
         if self.root.is_none() {
-            let Some(path) = rfd::FileDialog::new().pick_folder() else {
-                return;
-            };
-            self.root = Some(path);
-            self.explorer_files = self
-                .root
-                .as_deref()
-                .and_then(|root| discover_supported_files(root, 5000).ok())
-                .unwrap_or_default();
-            self.refresh_index_status(cx);
+            self.pending_search_after_open = true;
+            self.prompt_open_folder(window, cx);
+            return;
         }
 
         let include = non_empty(self.include_input.read(cx).value().to_string());
@@ -1492,6 +1569,7 @@ impl Workspace {
             }
         }
         let had_events = !events.is_empty();
+        let mut matches_added = false;
 
         let mut terminal = false;
         for event in events {
@@ -1504,6 +1582,7 @@ impl Workspace {
                 SearchEvent::FileMatches { query_id, file } => {
                     if self.accepts_query(query_id) {
                         self.add_file_match(file);
+                        matches_added = true;
                     }
                 }
                 SearchEvent::Warning { query_id, .. } => {
@@ -1534,6 +1613,9 @@ impl Workspace {
 
         if terminal {
             self.session = None;
+        }
+        if matches_added {
+            self.rebuild_rows();
         }
         if had_events {
             cx.notify();
@@ -1571,8 +1653,6 @@ impl Workspace {
                 expanded: true,
             });
         }
-
-        self.rebuild_rows();
     }
 
     fn rebuild_rows(&mut self) {
@@ -1701,6 +1781,7 @@ impl Workspace {
             tab.selected = Some(file_match);
             tab.active_page = active_page;
             tab.text_scroll.scroll_to_top_of_item(selected_line);
+            tab.page_scroll.scroll_to_top_of_item(selected_line);
             tab.syntax_mode = syntax_mode;
             tab.syntax_spans = syntax_spans;
             tab.media_position_ms = initial_media_position;
@@ -1715,6 +1796,8 @@ impl Workspace {
         } else {
             let text_scroll = ScrollHandle::new();
             text_scroll.scroll_to_top_of_item(selected_line);
+            let page_scroll = ScrollHandle::new();
+            page_scroll.scroll_to_top_of_item(selected_line);
             self.tabs.push(DocumentTab {
                 document_id: document_id.clone(),
                 path: path.to_path_buf(),
@@ -1726,6 +1809,7 @@ impl Workspace {
                 page_image: None,
                 render_error: None,
                 text_scroll,
+                page_scroll,
                 syntax_mode,
                 syntax_spans,
                 media_position_ms: initial_media_position,
@@ -1802,6 +1886,7 @@ impl Workspace {
                 page_image: None,
                 render_error: None,
                 text_scroll: ScrollHandle::new(),
+                page_scroll: ScrollHandle::new(),
                 syntax_mode,
                 syntax_spans,
                 media_position_ms: 0,
@@ -1859,6 +1944,7 @@ impl Workspace {
             session.cancel();
         }
         self.active_query_id = None;
+        self.visual_started = None;
         self.index_search_receiver = None;
         if let Some(cancelled) = self.index_search_cancel.take() {
             cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1874,6 +1960,13 @@ impl Workspace {
         self.rows.clear();
         self.selected_row = None;
         self.warning_count = 0;
+    }
+
+    fn is_searching(&self) -> bool {
+        matches!(self.phase, SearchPhase::Running)
+            || self.session.is_some()
+            || self.visual_receiver.is_some()
+            || self.index_search_receiver.is_some()
     }
 
     fn result_summary(&self) -> SharedString {
@@ -1996,6 +2089,8 @@ impl Workspace {
         let groups = self.groups.clone();
         let selected_row = self.selected_row;
         let results_scroll = self.results_scroll.clone();
+        let searching = self.is_searching();
+        let summary_workspace = cx.entity().downgrade();
 
         div()
             .w_full()
@@ -2032,19 +2127,39 @@ impl Workspace {
                                     }),
                             )
                             .child(
-                                Button::new("run-search")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Search)
-                                    .tooltip("Enter")
-                                    .on_click({
-                                        let workspace = workspace.clone();
-                                        move |_, window, cx| {
-                                            let _ = workspace.update(cx, |this, cx| {
-                                                this.start_search(window, cx);
-                                            });
-                                        }
-                                    }),
+                                if searching {
+                                    Button::new("cancel-search")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Close)
+                                        .tooltip("停止搜索")
+                                        .on_click({
+                                            let workspace = summary_workspace.clone();
+                                            move |_, window, cx| {
+                                                let _ = workspace.update(cx, |this, cx| {
+                                                    this.cancel_search(
+                                                        &CancelSearch,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            }
+                                        })
+                                } else {
+                                    Button::new("run-search")
+                                        .ghost()
+                                        .xsmall()
+                                        .icon(IconName::Search)
+                                        .tooltip("Enter")
+                                        .on_click({
+                                            let workspace = workspace.clone();
+                                            move |_, window, cx| {
+                                                let _ = workspace.update(cx, |this, cx| {
+                                                    this.start_search(window, cx);
+                                                });
+                                            }
+                                        })
+                                },
                             ),
                     ),
             )
@@ -2116,6 +2231,9 @@ impl Workspace {
                     .aria_label(summary.clone())
                     .text_xs()
                     .text_color(theme::muted_foreground())
+                    .h_flex()
+                    .gap_2()
+                    .when(searching, |this| this.child(Spinner::new().xsmall()))
                     .child(summary),
             )
             .child(
@@ -2138,18 +2256,21 @@ impl Workspace {
                                     .iter()
                                     .map(|row| {
                                         let height = match row {
-                                            ResultRow::File { .. } => 24.,
-                                            _ => 22.,
+                                            ResultRow::File { .. } => 52.,
+                                            _ => 30.,
                                         };
                                         size(px(312.), px(height))
                                     })
                                     .collect::<Vec<_>>(),
                             );
-                            v_virtual_list(
-                                cx.entity(),
-                                "results-list",
-                                row_sizes,
-                                move |_, visible_range, _, _| {
+                            div()
+                                .relative()
+                                .size_full()
+                                .child(v_virtual_list(
+                                    cx.entity(),
+                                    "results-list",
+                                    row_sizes,
+                                    move |_, visible_range, _, _| {
                                     let workspace = workspace.clone();
                                     visible_range
                                         .map(|index| {
@@ -2166,12 +2287,11 @@ impl Workspace {
                                                     };
                                                     div()
                                                         .w_full()
-                                                        .h(px(24.))
+                                                        .h(px(52.))
                                                         .px_2()
                                                         .flex()
                                                         .items_center()
-                                                        .gap_1()
-                                                        .text_sm()
+                                                        .gap_2()
                                                         .text_color(theme::foreground())
                                                         .bg(if selected {
                                                             theme::selected_row()
@@ -2187,10 +2307,22 @@ impl Workspace {
                                                             "result-file-{}",
                                                             group.document_id
                                                         ))
+                                                        .tooltip({
+                                                            let full_path =
+                                                                group.path.display().to_string();
+                                                            move |_, cx| {
+                                                                cx.new(|_| {
+                                                                    Tooltip::new(full_path.clone())
+                                                                        .max_w(px(520.))
+                                                                })
+                                                                .into()
+                                                            }
+                                                        })
                                                         .cursor_pointer()
-                                                        .on_click(move |_, _, cx| {
+                                                        .on_click(move |_, window, cx| {
                                                             let _ =
                                                                 workspace.update(cx, |this, cx| {
+                                                                    this.select_row(index, window, cx);
                                                                     this.activate_row(index, cx);
                                                                 });
                                                         })
@@ -2199,11 +2331,41 @@ impl Workspace {
                                                         } else {
                                                             "▸"
                                                         })
-                                                        .child(Icon::new(IconName::File).small())
-                                                        .child(group.relative_path.clone())
+                                                        .child(file_format_badge(&group.path))
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w(px(0.))
+                                                                .v_flex()
+                                                                .gap_1()
+                                                                .child(
+                                                                    div()
+                                                                        .w_full()
+                                                                        .truncate()
+                                                                        .text_sm()
+                                                                        .child(file_name_label(
+                                                                            &group.path,
+                                                                        )),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .w_full()
+                                                                        .truncate()
+                                                                        .text_xs()
+                                                                        .text_color(
+                                                                            theme::muted_foreground(),
+                                                                        )
+                                                                        .child(
+                                                                            relative_parent_label(
+                                                                                &group.relative_path,
+                                                                            ),
+                                                                        ),
+                                                                ),
+                                                        )
                                                         .child(
                                                             div()
                                                                 .ml_auto()
+                                                                .flex_shrink_0()
                                                                 .text_xs()
                                                                 .text_color(
                                                                     theme::muted_foreground(),
@@ -2228,7 +2390,7 @@ impl Workspace {
                                                     };
                                                     div()
                                                         .w_full()
-                                                        .h(px(22.))
+                                                        .h(px(30.))
                                                         .pl_6()
                                                         .pr_2()
                                                         .flex()
@@ -2251,23 +2413,16 @@ impl Workspace {
                                                             file_match,
                                                         ))
                                                         .cursor_pointer()
-                                                        .on_click(move |event, window, cx| {
+                                                        .on_click(move |_, _, cx| {
                                                             let _ =
                                                                 workspace.update(cx, |this, cx| {
-                                                                    if event.click_count() >= 2 {
-                                                                        this.activate_row(
-                                                                            index, cx,
-                                                                        );
-                                                                    } else {
-                                                                        this.select_row(
-                                                                            index, window, cx,
-                                                                        );
-                                                                    }
+                                                                    this.activate_row(index, cx);
                                                                 });
                                                         })
                                                         .child(
                                                             div()
-                                                                .w_20()
+                                                                .w_12()
+                                                                .flex_shrink_0()
                                                                 .text_color(
                                                                     theme::muted_foreground(),
                                                                 )
@@ -2277,12 +2432,13 @@ impl Workspace {
                                                         )
                                                         .child(
                                                             div()
-                                                                .w(px(32.))
+                                                                .w_12()
+                                                                .flex_shrink_0()
                                                                 .text_color(
                                                                     theme::muted_foreground(),
                                                                 )
-                                                                .child(hit_kind_label(
-                                                                    file_match.kind,
+                                                                .child(file_extension_label(
+                                                                    &groups[group].path,
                                                                 )),
                                                         )
                                                         .when(
@@ -2316,10 +2472,11 @@ impl Workspace {
                                             }
                                         })
                                         .collect::<Vec<_>>()
-                                },
-                            )
-                            .track_scroll(&results_scroll)
-                            .into_any_element()
+                                    },
+                                )
+                                .track_scroll(&results_scroll))
+                                .child(Scrollbar::vertical(&results_scroll))
+                                .into_any_element()
                         }
                     }),
             )
@@ -2533,23 +2690,24 @@ impl Workspace {
                 let active = self.active_tab == Some(index);
                 let tab_id = format!("document-tab-{}", tab.document_id);
                 let close_id = format!("close-tab-{}", tab.document_id);
+                let full_path = tab.path.display().to_string();
+                let file_name = tab
+                    .path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+                    .to_owned();
                 div()
                     .h_full()
-                    .min_w(px(144.))
-                    .max_w(px(240.))
+                    .min_w(px(168.))
+                    .max_w(px(320.))
                     .flex_shrink_0()
-                    .px_2()
+                    .px_3()
                     .flex()
                     .items_center()
                     .gap_2()
                     .border_r_1()
                     .border_color(theme::panel_border())
-                    .border_t_1()
-                    .border_color(if active {
-                        theme::accent()
-                    } else {
-                        theme::editor()
-                    })
                     .bg(if active {
                         theme::editor()
                     } else {
@@ -2564,18 +2722,16 @@ impl Workspace {
                     })
                     .id(tab_id)
                     .cursor_pointer()
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| Tooltip::new(full_path.clone()).max_w(px(520.)))
+                            .into()
+                    })
                     .on_click(move |_, _, cx| {
                         let _ = workspace.update(cx, |this, cx| {
                             this.activate_tab(index, cx);
                         });
                     })
-                    .child(
-                        tab.path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("file")
-                            .to_owned(),
-                    )
+                    .child(div().flex_1().min_w(px(0.)).truncate().child(file_name))
                     .child(
                         Button::new(close_id)
                             .ghost()
@@ -2643,36 +2799,29 @@ impl Workspace {
                     .id("tab-bar")
                     .h(px(34.))
                     .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .track_scroll(&self.tabs_scroll)
+                    .overflow_x_scroll()
+                    .border_b_1()
+                    .border_color(theme::panel_border())
                     .observe()
-                    .child(
-                        div()
-                            .id("tab-bar-scroll")
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .track_scroll(&self.tabs_scroll)
-                            .overflow_x_scrollbar()
-                            .border_b_1()
-                            .border_color(theme::panel_border())
-                            .on_scroll(cx.listener(
-                                move |this, event: &gpui_kit::ScrollEvent, _, cx| {
-                                    let delta = event.delta.pixel_delta(px(24.));
-                                    let horizontal =
-                                        if delta.x != px(0.) { delta.x } else { delta.y };
-                                    if horizontal == px(0.) {
-                                        return;
-                                    }
-                                    let current = this.tabs_scroll.offset();
-                                    let max_x = this.tabs_scroll.max_offset().x.min(px(0.));
-                                    this.tabs_scroll.set_offset(point(
-                                        (current.x + horizontal).clamp(max_x, px(0.)),
-                                        px(0.),
-                                    ));
-                                    cx.notify();
-                                },
-                            ))
-                            .children(tabs),
-                    ),
+                    .on_scroll(
+                        cx.listener(move |this, event: &gpui_kit::ScrollEvent, _, cx| {
+                            let delta = event.delta.pixel_delta(px(24.));
+                            if delta.x != px(0.) || delta.y == px(0.) {
+                                return;
+                            }
+                            let current = this.tabs_scroll.offset();
+                            let max_x = this.tabs_scroll.max_offset().x.min(px(0.));
+                            this.tabs_scroll.set_offset(point(
+                                (current.x + delta.y).clamp(max_x, px(0.)),
+                                px(0.),
+                            ));
+                            cx.notify();
+                        }),
+                    )
+                    .children(tabs),
             )
             .child(content)
     }
@@ -2778,6 +2927,14 @@ impl Workspace {
             ViewerKind::Pdf | ViewerKind::Office => {
                 let page_number = page.map_or(1, |page| page.page_number);
                 let total_pages = tab.document.pages.len().max(1);
+                let paper_width = page
+                    .map_or(612.0, |page| page.width.max(1.0))
+                    .mul_add(1.2 * tab.zoom, 0.0)
+                    .clamp(360.0, 2400.0);
+                let paper_min_height = page
+                    .map_or(792.0, |page| page.height.max(1.0))
+                    .mul_add(1.2 * tab.zoom, 0.0)
+                    .clamp(480.0, 3200.0);
                 let workspace_previous = cx.entity().downgrade();
                 let workspace_next = cx.entity().downgrade();
                 let workspace_zoom_out = cx.entity().downgrade();
@@ -2787,6 +2944,12 @@ impl Workspace {
                 let text = page.map(|page| page.text.clone()).unwrap_or_default();
                 let lines = render_page_lines(&text, &tab, page_number, highlight_query.as_ref());
                 let dark = theme::is_dark();
+                let has_rendered_image =
+                    tab.page_image
+                        .as_ref()
+                        .is_some_and(|(rendered_page, rendered_dark, _)| {
+                            *rendered_page == page_number && *rendered_dark == dark
+                        });
                 let paper_content: gpui_kit::AnyElement =
                     if let Some((rendered_page, rendered_dark, image)) = tab
                         .page_image
@@ -2897,19 +3060,23 @@ impl Workspace {
                     )
                     .child(
                         div()
+                            .id(format!("page-viewer-{}", tab.document_id))
                             .flex_1()
                             .min_h(px(0.))
+                            .track_scroll(&tab.page_scroll)
                             .overflow_y_scrollbar()
                             .p_6()
                             .child(
                                 div()
                                     .mx_auto()
-                                    .w(px(720. * tab.zoom))
-                                    .min_h(px(900. * tab.zoom))
+                                    .w(px(paper_width))
+                                    .min_h(px(paper_min_height))
                                     .bg(theme::paper())
+                                    .border_1()
+                                    .border_color(theme::panel_border())
                                     .text_color(theme::paper_text())
-                                    .p_8()
-                                    .font_family("monospace")
+                                    .when(!has_rendered_image, |this| this.p_8())
+                                    .font_family(theme::UI_FONT_FAMILY)
                                     .text_sm()
                                     .child(paper_content),
                             ),
@@ -3500,6 +3667,7 @@ impl Workspace {
         if should_render {
             tab.page_image = None;
             tab.render_error = None;
+            tab.page_scroll.scroll_to_top_of_item(0);
         }
         if should_render {
             self.start_page_render(Some(tab_index), cx);
@@ -4147,13 +4315,27 @@ impl Workspace {
                                             )
                                             .child(
                                                 div()
+                                                    .id(format!("engine-detail-{}", engine.name))
+                                                    .min_w(px(0.))
+                                                    .truncate()
                                                     .text_xs()
                                                     .text_color(theme::muted_foreground())
+                                                    .tooltip({
+                                                        let detail = engine.detail.clone();
+                                                        move |_, cx| {
+                                                            cx.new(|_| {
+                                                                Tooltip::new(detail.clone())
+                                                                    .max_w(px(520.))
+                                                            })
+                                                            .into()
+                                                        }
+                                                    })
                                                     .child(engine.detail.clone()),
                                             ),
                                     )
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .text_xs()
                                             .text_color(if engine.available {
                                                 theme::success()
@@ -4286,49 +4468,57 @@ impl Render for Workspace {
                     .border_b_1()
                     .border_color(theme::panel_border())
                     .font_family(theme::UI_FONT_FAMILY)
-                    .window_control_area(WindowControlArea::Drag)
-                    .on_double_click(|_, window, _| window.zoom_window())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, _| {
-                            this.titlebar_move_armed = !window.default_prevented();
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| {
-                            this.titlebar_move_armed = false;
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(
-                        |this, event: &gpui_kit::MouseMoveEvent, window, _| {
-                            if event.pressed_button != Some(MouseButton::Left) {
-                                this.titlebar_move_armed = false;
-                                return;
-                            }
-                            if this.titlebar_move_armed {
-                                this.titlebar_move_armed = false;
-                                window.start_window_move();
-                            }
-                        },
-                    ))
                     .child(
                         div()
-                            .flex_shrink_0()
-                            .px_3()
-                            .text_sm()
-                            .font_semibold()
-                            .child(i18n::APP_TITLE),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(0.))
+                            .id("titlebar-drag-region")
+                            .h_full()
                             .flex_1()
-                            .px_2()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme::muted_foreground())
-                            .child(self.root_label()),
+                            .min_w(px(0.))
+                            .h_flex()
+                            .window_control_area(WindowControlArea::Drag)
+                            .on_double_click(|_, window, _| window.zoom_window())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, _| {
+                                    this.titlebar_move_armed = !window.default_prevented();
+                                }),
+                            )
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, _| {
+                                    this.titlebar_move_armed = false;
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(
+                                |this, event: &gpui_kit::MouseMoveEvent, window, _| {
+                                    if event.pressed_button != Some(MouseButton::Left) {
+                                        this.titlebar_move_armed = false;
+                                        return;
+                                    }
+                                    if this.titlebar_move_armed {
+                                        this.titlebar_move_armed = false;
+                                        window.start_window_move();
+                                    }
+                                },
+                            ))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px_3()
+                                    .text_sm()
+                                    .font_semibold()
+                                    .child(i18n::APP_TITLE),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(0.))
+                                    .flex_1()
+                                    .px_2()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme::muted_foreground())
+                                    .child(self.root_label()),
+                            ),
                     )
                     .child(
                         div()
@@ -4337,36 +4527,74 @@ impl Render for Workspace {
                             .h_flex()
                             .items_center()
                             .child(
-                                Button::new("window-minimize")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::WindowMinimize)
-                                    .tooltip("最小化")
-                                    .on_click(|_, window, _| window.minimize_window()),
+                                div()
+                                    .w(px(44.))
+                                    .h_full()
+                                    .h_flex()
+                                    .justify_center()
+                                    .when(cfg!(target_os = "windows"), |this| {
+                                        this.window_control_area(WindowControlArea::Min)
+                                    })
+                                    .child(
+                                        Button::new("window-minimize")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::WindowMinimize)
+                                            .tooltip("最小化")
+                                            .when(cfg!(not(target_os = "windows")), |this| {
+                                                this.on_click(|_, window, _| {
+                                                    window.minimize_window()
+                                                })
+                                            }),
+                                    ),
                             )
                             .child(
-                                Button::new("window-maximize")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(if _window.is_maximized() {
-                                        IconName::WindowRestore
-                                    } else {
-                                        IconName::WindowMaximize
+                                div()
+                                    .w(px(44.))
+                                    .h_full()
+                                    .h_flex()
+                                    .justify_center()
+                                    .when(cfg!(target_os = "windows"), |this| {
+                                        this.window_control_area(WindowControlArea::Max)
                                     })
-                                    .tooltip(if _window.is_maximized() {
-                                        "还原"
-                                    } else {
-                                        "最大化"
-                                    })
-                                    .on_click(|_, window, _| window.zoom_window()),
+                                    .child(
+                                        Button::new("window-maximize")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(if self.window_maximized {
+                                                IconName::WindowRestore
+                                            } else {
+                                                IconName::WindowMaximize
+                                            })
+                                            .tooltip(if self.window_maximized {
+                                                "还原"
+                                            } else {
+                                                "最大化"
+                                            })
+                                            .when(cfg!(not(target_os = "windows")), |this| {
+                                                this.on_click(|_, window, _| window.zoom_window())
+                                            }),
+                                    ),
                             )
                             .child(
-                                Button::new("window-close")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::WindowClose)
-                                    .tooltip("关闭")
-                                    .on_click(|_, window, _| window.remove_window()),
+                                div()
+                                    .w(px(44.))
+                                    .h_full()
+                                    .h_flex()
+                                    .justify_center()
+                                    .when(cfg!(target_os = "windows"), |this| {
+                                        this.window_control_area(WindowControlArea::Close)
+                                    })
+                                    .child(
+                                        Button::new("window-close")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::WindowClose)
+                                            .tooltip("关闭")
+                                            .when(cfg!(not(target_os = "windows")), |this| {
+                                                this.on_click(|_, window, _| window.remove_window())
+                                            }),
+                                    ),
                             ),
                     ),
             )
@@ -4609,6 +4837,47 @@ fn viewer_label(viewer: ViewerKind) -> &'static str {
     }
 }
 
+fn file_name_label(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn relative_parent_label(relative_path: &str) -> String {
+    let parent = Path::new(relative_path).parent();
+    parent
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or_else(|| ".".to_owned(), |parent| parent.display().to_string())
+}
+
+fn file_format_badge(path: &Path) -> gpui_kit::AnyElement {
+    div()
+        .w_12()
+        .h_5()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_sm()
+        .bg(theme::hover())
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_xs()
+        .text_color(theme::muted_foreground())
+        .child(file_extension_label(path))
+        .into_any_element()
+}
+
+fn file_extension_label(path: &Path) -> String {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .filter(|extension| !extension.is_empty())
+        .map_or_else(
+            || "FILE".to_owned(),
+            |extension| extension.to_ascii_uppercase(),
+        )
+}
+
 fn table_viewer_label(path: &Path) -> &'static str {
     match path
         .extension()
@@ -4631,18 +4900,6 @@ fn match_location_label(location: MatchLocation) -> String {
         }
         MatchLocation::ImageRegion { .. } => "IMG".to_owned(),
         MatchLocation::MediaRange { start_ms, .. } => format_timecode(start_ms),
-    }
-}
-
-fn hit_kind_label(kind: HitKind) -> &'static str {
-    match kind {
-        HitKind::Text => "TXT",
-        HitKind::Ocr => "OCR",
-        HitKind::Image => "IMG",
-        HitKind::Audio => "AUD",
-        HitKind::Video => "VID",
-        HitKind::Subtitle => "SUB",
-        HitKind::Hybrid => "MIX",
     }
 }
 

@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::runtime_paths::{configured_executable, pdfium_library};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineStatus {
     pub name: &'static str,
@@ -25,8 +27,8 @@ pub struct RuntimeCapabilities {
 
 impl RuntimeCapabilities {
     pub fn detect() -> Self {
-        let tesseract = configured_command("FIND_PLUS_TESSERACT", "tesseract");
-        let ffmpeg = configured_command("FIND_PLUS_FFMPEG", "ffmpeg");
+        let tesseract = configured_executable("FIND_PLUS_TESSERACT", "tesseract");
+        let ffmpeg = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
         Self {
             pdf_renderer: detect_pdfium(),
             office_converter: EngineStatus {
@@ -67,35 +69,25 @@ impl RuntimeCapabilities {
 }
 
 fn detect_pdfium() -> EngineStatus {
-    if let Some(path) = std::env::var_os("FIND_PLUS_PDFIUM_PATH") {
-        let path = PathBuf::from(path);
-        return EngineStatus {
+    match pdfium_library() {
+        Some(path) => EngineStatus {
             name: "PDFium",
-            available: path.is_file(),
+            available: true,
             version: None,
-            detail: if path.is_file() {
-                path.display().to_string()
-            } else {
-                format!("configured library does not exist: {}", path.display())
-            },
-        };
+            detail: path.display().to_string(),
+        },
+        None => EngineStatus {
+            name: "PDFium",
+            available: false,
+            version: None,
+            detail: "PDFium dynamic library was not found in the bundled runtime".to_owned(),
+        },
     }
-    let pdftoppm = configured_command("FIND_PLUS_PDFTOPPM", "pdftoppm");
-    detect_version(
-        "PDF page renderer",
-        &pdftoppm,
-        &["-v"],
-        "PDF page rasterization",
-    )
-}
-
-fn configured_command(environment: &str, default: &str) -> String {
-    std::env::var(environment).unwrap_or_else(|_| default.to_owned())
 }
 
 fn detect_version(
     name: &'static str,
-    executable: &str,
+    executable: &std::path::Path,
     args: &[&str],
     purpose: &str,
 ) -> EngineStatus {
@@ -128,7 +120,10 @@ fn detect_version(
             name,
             available: false,
             version: None,
-            detail: format!("{executable} not found ({error}); {purpose} is unavailable"),
+            detail: format!(
+                "{} not found ({error}); {purpose} is unavailable",
+                executable.display()
+            ),
         },
     }
 }

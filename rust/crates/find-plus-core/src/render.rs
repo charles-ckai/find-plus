@@ -1,13 +1,14 @@
 //! Local PDF page rasterization adapter.
 
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use betteroffice_pptx::{PngTarget, Presentation, RenderOptions};
+use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::runtime_paths::pdfium_library;
 use crate::scanner::office;
 
 #[derive(Debug, Error)]
@@ -16,14 +17,12 @@ pub enum RenderError {
     Io(#[from] std::io::Error),
     #[error("PDF rasterizer is unavailable: {0}")]
     EngineUnavailable(String),
-    #[error("PDF rasterizer failed: {0}")]
-    Command(String),
+    #[error("PDFium rendering failed: {0}")]
+    Pdfium(String),
     #[error("Office renderer is unavailable: {0}")]
     OfficeEngineUnavailable(String),
     #[error("Office rendering failed: {0}")]
     OfficeRender(String),
-    #[error("PDF rasterizer did not produce a page image")]
-    MissingOutput,
 }
 
 /// Rasterizes one PDF page into a stable cache path.
@@ -34,7 +33,6 @@ pub fn render_pdf_page(
     cache_dir: &Path,
 ) -> Result<PathBuf, RenderError> {
     std::fs::create_dir_all(cache_dir)?;
-    let executable = std::env::var("FIND_PLUS_PDFTOPPM").unwrap_or_else(|_| "pdftoppm".to_owned());
     let mut hasher = Sha256::new();
     hasher.update(pdf_path.to_string_lossy().as_bytes());
     if let Ok(metadata) = std::fs::metadata(pdf_path) {
@@ -53,45 +51,93 @@ pub fn render_pdf_page(
         .take(16)
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let prefix = cache_dir.join(format!("pdf-{key}"));
-    let output = prefix.with_extension("png");
-    if output.is_file() {
+    let output = cache_dir.join(format!("pdf-{key}.png"));
+    if output.is_file() && render_image_is_valid(&output) {
         return Ok(output);
     }
+    if output.is_file() {
+        std::fs::remove_file(&output)?;
+    }
 
-    let mut command = Command::new(&executable);
-    command
-        .arg("-f")
-        .arg(page_number.to_string())
-        .arg("-l")
-        .arg(page_number.to_string())
-        .arg("-singlefile")
-        .arg("-png")
-        .arg("-r")
-        .arg(dpi.max(36).to_string())
-        .arg(pdf_path)
-        .arg(&prefix);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    let result = command.output().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            RenderError::EngineUnavailable(format!("executable '{executable}' was not found"))
-        } else {
-            RenderError::Io(error)
-        }
+    let pdfium = open_pdfium()?;
+    let document = pdfium
+        .load_pdf_from_file(pdf_path, None)
+        .map_err(pdfium_error)?;
+    let last_page_index = document.pages().len().saturating_sub(1).max(0);
+    let requested_page_index = i32::try_from(page_number.saturating_sub(1)).unwrap_or(i32::MAX);
+    let page_index = requested_page_index.min(last_page_index);
+    let page = document.pages().get(page_index).map_err(pdfium_error)?;
+    let config = PdfRenderConfig::new()
+        .scale_page_by_factor(dpi.max(72) as f32 / 72.0)
+        .render_form_data(true)
+        .render_annotations(true);
+    let image = page
+        .render_with_config(&config)
+        .map_err(pdfium_error)?
+        .as_image()
+        .map_err(pdfium_error)?
+        .into_rgba8();
+    let mut encoded = Cursor::new(Vec::new());
+    image
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .map_err(|error| RenderError::Pdfium(error.to_string()))?;
+    write_atomic(&output, encoded.get_ref())?;
+    Ok(output)
+}
+
+pub(crate) fn pdf_page_sizes(pdf_path: &Path) -> Result<Vec<(f32, f32)>, String> {
+    let pdfium = open_pdfium().map_err(|error| error.to_string())?;
+    let document = pdfium
+        .load_pdf_from_file(pdf_path, None)
+        .map_err(|error| error.to_string())?;
+    Ok(document
+        .pages()
+        .iter()
+        .map(|page| (page.width().value.max(1.0), page.height().value.max(1.0)))
+        .collect::<Vec<_>>())
+}
+
+fn open_pdfium() -> Result<Pdfium, RenderError> {
+    let path = pdfium_library().ok_or_else(|| {
+        RenderError::EngineUnavailable(format!(
+            "PDFium library was not found; set FIND_PLUS_PDFIUM_PATH or ship {}",
+            pdfium_library_name()
+        ))
     })?;
-    if !result.status.success() {
-        return Err(RenderError::Command(
-            String::from_utf8_lossy(&result.stderr).trim().to_owned(),
-        ));
+    match Pdfium::bind_to_library(&path) {
+        Ok(bindings) => Ok(Pdfium::new(bindings)),
+        Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => Ok(Pdfium::default()),
+        Err(error) => Err(RenderError::EngineUnavailable(format!(
+            "could not load {}: {error}",
+            path.display()
+        ))),
     }
-    output
-        .is_file()
-        .then_some(output)
-        .ok_or(RenderError::MissingOutput)
+}
+
+fn pdfium_error(error: PdfiumError) -> RenderError {
+    RenderError::Pdfium(error.to_string())
+}
+
+fn pdfium_library_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "pdfium.dll"
+    } else if cfg!(target_os = "macos") {
+        "libpdfium.dylib"
+    } else {
+        "libpdfium.so"
+    }
+}
+
+fn render_image_is_valid(path: &Path) -> bool {
+    let Ok(reader) = image::ImageReader::open(path) else {
+        return false;
+    };
+    let Ok(reader) = reader.with_guessed_format() else {
+        return false;
+    };
+    reader
+        .into_dimensions()
+        .is_ok_and(|(width, height)| width > 0 && height > 0)
 }
 
 /// Renders one Word page or PowerPoint slide without a bundled Office suite.
@@ -246,10 +292,10 @@ mod tests {
     const PRESENTATION_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/slides.pptx");
 
     #[test]
-    fn poppler_renders_a_pdf_page_when_configured() {
-        let Ok(_) = std::env::var("FIND_PLUS_PDFTOPPM") else {
+    fn pdfium_renders_a_pdf_page_when_configured() {
+        if crate::runtime_paths::pdfium_library().is_none() {
             return;
-        };
+        }
         let directory = tempdir().expect("workspace");
         let pdf = directory.path().join("page.pdf");
         write_minimal_pdf(&pdf, "render me");
@@ -269,9 +315,9 @@ mod tests {
     }
 
     #[test]
-    fn word_fixture_renders_without_libreoffice_when_font_and_poppler_are_configured() {
+    fn word_fixture_renders_without_libreoffice_when_font_and_pdfium_are_configured() {
         if std::env::var_os("FIND_PLUS_OFFICE_FONT").is_none()
-            || std::env::var_os("FIND_PLUS_PDFTOPPM").is_none()
+            || crate::runtime_paths::pdfium_library().is_none()
         {
             return;
         }

@@ -1,0 +1,29 @@
+find+ third-party notices
+=========================
+
+This application includes open-source components. The release package keeps
+the upstream license and notice files under runtime/licenses/.
+
+Bundled runtime components
+--------------------------
+PDFium (BSD-3-Clause and bundled third-party licenses)
+FFmpeg shared build (LGPL; see the build's LICENSE and COPYING files)
+Tesseract OCR (Apache-2.0)
+Tesseract tessdata_fast models (Apache-2.0)
+Noto Sans CJK SC (SIL Open Font License 1.1)
+whisper.cpp (MIT)
+ONNX Runtime (MIT)
+Microsoft Visual C++ Redistributable runtime DLLs (Microsoft redistributable terms)
+
+Rust dependencies
+-----------------
+The application links to Rust crates under their respective MIT, Apache-2.0,
+BSD, ISC, Zlib, MPL-2.0, Unicode-3.0, or compatible licenses. Copyright and
+license text remain with each upstream crate. `cargo metadata` can reproduce
+the exact dependency graph for a given release tag.
+
+Optional models
+---------------
+Model weights are not included in the base package. The model list identifies
+the upstream source and the application verifies each download with SHA-256
+before installation. Follow the model card for the applicable model license.

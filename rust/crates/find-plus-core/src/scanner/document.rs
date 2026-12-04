@@ -1,10 +1,10 @@
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{DocumentId, DocumentPage, ExtractedDocument, PageSource};
+use crate::render::{pdf_page_sizes, render_pdf_page};
 
 use super::{ScanError, Scanner, ocr, office};
 
@@ -84,6 +84,7 @@ impl Scanner for DocumentScanner {
 }
 
 fn extract_pdf_pages(path: &Path, ocr_enabled: bool) -> Result<Vec<DocumentPage>, ScanError> {
+    let page_sizes = pdf_page_sizes(path).unwrap_or_default();
     let result = std::panic::catch_unwind(|| pdf_extract::extract_text_by_pages(path));
     let pages = match result {
         Ok(Ok(pages)) if !pages.is_empty() => pages,
@@ -97,7 +98,13 @@ fn extract_pdf_pages(path: &Path, ocr_enabled: bool) -> Result<Vec<DocumentPage>
             ));
         }
         _ => {
-            let page_count = pdf_page_count(path)?;
+            let page_count = page_sizes.len();
+            if page_count == 0 {
+                return Err(ScanError::extraction(
+                    path,
+                    "PDFium could not determine the PDF page count",
+                ));
+            }
             vec![String::new(); page_count]
         }
     };
@@ -107,8 +114,8 @@ fn extract_pdf_pages(path: &Path, ocr_enabled: bool) -> Result<Vec<DocumentPage>
         .enumerate()
         .map(|(index, text)| DocumentPage {
             page_number: u32::try_from(index + 1).unwrap_or(u32::MAX),
-            width: 612.0,
-            height: 792.0,
+            width: page_sizes.get(index).map_or(612.0, |(width, _)| *width),
+            height: page_sizes.get(index).map_or(792.0, |(_, height)| *height),
             text,
             source: PageSource::TextLayer,
         })
@@ -120,50 +127,19 @@ fn extract_pdf_pages(path: &Path, ocr_enabled: bool) -> Result<Vec<DocumentPage>
     })
 }
 
-fn pdf_page_count(path: &Path) -> Result<usize, ScanError> {
-    let executable = std::env::var("FIND_PLUS_PDFINFO").unwrap_or_else(|_| "pdfinfo".to_owned());
-    let mut command = Command::new(&executable);
-    command.arg(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    let output = command.output().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            ScanError::engine(
-                "Poppler pdfinfo",
-                format!("executable '{executable}' was not found"),
-            )
-        } else {
-            ScanError::io(path, error)
-        }
-    })?;
-    if !output.status.success() {
-        return Err(ScanError::engine(
-            "Poppler pdfinfo",
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("Pages:"))
-        .and_then(|count| count.trim().parse::<usize>().ok())
-        .filter(|count| *count > 0)
-        .ok_or_else(|| ScanError::extraction(path, "pdfinfo did not report a page count"))
-}
-
 fn ocr_low_text_pdf_pages(path: &Path, mut pages: Vec<DocumentPage>) -> Vec<DocumentPage> {
     let force_all =
         std::env::var("FIND_PLUS_PDF_OCR_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("all"));
     let Ok(temporary) = tempfile::tempdir() else {
         return pages;
     };
-    let pdftoppm = std::env::var("FIND_PLUS_PDFTOPPM").unwrap_or_else(|_| "pdftoppm".to_owned());
-    let dpi = std::env::var("FIND_PLUS_OCR_DPI").unwrap_or_else(|_| "200".to_owned());
+    let dpi = std::env::var("FIND_PLUS_OCR_DPI")
+        .ok()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(200);
     let tesseract = ocr::executable();
     let languages = ocr::languages();
+    let render_dir = temporary.path().join("render");
 
     for page in &mut pages {
         let text_characters = page
@@ -174,31 +150,9 @@ fn ocr_low_text_pdf_pages(path: &Path, mut pages: Vec<DocumentPage>) -> Vec<Docu
         if !force_all && text_characters >= 24 {
             continue;
         }
-        let prefix = temporary.path().join(format!("page-{}", page.page_number));
-        let mut render = Command::new(&pdftoppm);
-        render
-            .arg("-f")
-            .arg(page.page_number.to_string())
-            .arg("-l")
-            .arg(page.page_number.to_string())
-            .arg("-singlefile")
-            .arg("-png")
-            .arg("-r")
-            .arg(&dpi)
-            .arg(path)
-            .arg(&prefix);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            render.creation_flags(0x0800_0000);
-        }
-        let Ok(status) = render.output() else {
+        let Ok(image_path) = render_pdf_page(path, page.page_number, dpi, &render_dir) else {
             continue;
         };
-        if !status.status.success() {
-            continue;
-        }
-        let image_path = prefix.with_extension("png");
         let Ok(ocr_text) = ocr::recognize_image(&tesseract, &languages, &image_path) else {
             continue;
         };

@@ -1,11 +1,11 @@
 //! Cross-platform model list, resumable download, and progress reporting.
 
 use std::fs::File;
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use find_plus_core::model_data_dir;
 use sha2::{Digest, Sha256};
@@ -169,7 +169,19 @@ fn download_artifact(
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
 
-    let partial_size = partial.metadata().map_or(0, |metadata| metadata.len());
+    let mut partial_size = partial.metadata().map_or(0, |metadata| metadata.len());
+    if partial_size > artifact.size {
+        std::fs::remove_file(&partial).map_err(|error| error.to_string())?;
+        partial_size = 0;
+    }
+    if partial_size == artifact.size {
+        if sha256_file(&partial)? == artifact.sha256 {
+            install_partial(&partial, &destination)?;
+            return Ok(());
+        }
+        std::fs::remove_file(&partial).map_err(|error| error.to_string())?;
+        partial_size = 0;
+    }
     let _ = sender.send(ModelDownloadEvent {
         category,
         state: ModelDownloadState::Downloading {
@@ -177,59 +189,138 @@ fn download_artifact(
             total,
         },
     });
-    let mut child = Command::new("curl")
-        .arg("--fail")
-        .arg("--location")
-        .arg("--silent")
-        .arg("--show-error")
-        .arg("--retry")
-        .arg("3")
-        .arg("--connect-timeout")
-        .arg("20")
-        .arg("--continue-at")
-        .arg("-")
-        .arg("--output")
-        .arg(&partial)
-        .arg(artifact.url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("failed to start curl: {error}"))?;
-    loop {
-        if child
-            .try_wait()
-            .map_err(|error| error.to_string())?
-            .is_some()
-        {
+
+    let mut last_error = String::new();
+    let mut succeeded = false;
+    for url in artifact_urls(artifact.url) {
+        for attempt in 1..=2 {
+            match download_once_url(&url, &partial, completed, total, category, sender) {
+                Ok(()) => {
+                    succeeded = true;
+                    break;
+                }
+                Err(error) => {
+                    last_error = error;
+                    if attempt < 2 {
+                        std::thread::sleep(Duration::from_secs(attempt));
+                    }
+                }
+            }
+        }
+        if succeeded {
             break;
         }
-        let partial_size = partial.metadata().map_or(0, |metadata| metadata.len());
-        let _ = sender.send(ModelDownloadEvent {
-            category,
-            state: ModelDownloadState::Downloading {
-                bytes: completed.saturating_add(partial_size),
-                total,
-            },
-        });
-        std::thread::sleep(Duration::from_millis(200));
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
+    if !succeeded {
+        return Err(if last_error.is_empty() {
+            format!("download failed: {}", artifact.relative_path)
+        } else {
+            last_error
+        });
+    }
+    let actual_size = partial.metadata().map_err(|error| error.to_string())?.len();
+    if actual_size != artifact.size {
         return Err(format!(
-            "download failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            "incomplete download: expected {} bytes, received {actual_size}",
+            artifact.size
         ));
     }
     if sha256_file(&partial)? != artifact.sha256 {
         let _ = std::fs::remove_file(&partial);
         return Err(format!("checksum mismatch: {}", artifact.relative_path));
     }
-    if destination.exists() {
-        std::fs::remove_file(&destination).map_err(|error| error.to_string())?;
+    install_partial(&partial, &destination)
+}
+
+fn download_once_url(
+    url: &str,
+    partial: &Path,
+    completed: u64,
+    total: u64,
+    category: ModelCategory,
+    sender: &Sender<ModelDownloadEvent>,
+) -> Result<(), String> {
+    let partial_size = partial.metadata().map_or(0, |metadata| metadata.len());
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .user_agent("find-plus/0.1")
+        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .build();
+    let agent: ureq::Agent = config.into();
+    let mut request = agent.get(url).header("Accept-Encoding", "identity");
+    if partial_size > 0 {
+        request = request.header("Range", format!("bytes={partial_size}-"));
     }
-    std::fs::rename(&partial, &destination).map_err(|error| error.to_string())
+    let mut response = request.call().map_err(|error| error.to_string())?;
+    let status = response.status().as_u16();
+    if status == 416 && completed.saturating_add(partial_size) == total {
+        return Ok(());
+    }
+    if !(200..=299).contains(&status) {
+        return Err(format!("download failed with HTTP {status} for {url}"));
+    }
+    let resume = status == 206 && partial_size > 0;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resume)
+        .truncate(!resume)
+        .open(partial)
+        .map_err(|error| error.to_string())?;
+    let mut reader = response.body_mut().with_config().reader();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut written = if resume { partial_size } else { 0 };
+    let mut last_report = Instant::now();
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        file.write_all(&buffer[..read])
+            .map_err(|error| error.to_string())?;
+        written = written.saturating_add(read as u64);
+        if last_report.elapsed() >= Duration::from_millis(200) {
+            let _ = sender.send(ModelDownloadEvent {
+                category,
+                state: ModelDownloadState::Downloading {
+                    bytes: completed.saturating_add(written).min(total),
+                    total,
+                },
+            });
+            last_report = Instant::now();
+        }
+    }
+    file.flush().map_err(|error| error.to_string())?;
+    file.sync_all().map_err(|error| error.to_string())?;
+    let _ = sender.send(ModelDownloadEvent {
+        category,
+        state: ModelDownloadState::Downloading {
+            bytes: completed.saturating_add(written).min(total),
+            total,
+        },
+    });
+    Ok(())
+}
+
+fn artifact_urls(url: &str) -> Vec<String> {
+    const OFFICIAL_HOST: &str = "https://huggingface.co/";
+    const MIRROR_HOST: &str = "https://hf-mirror.com/";
+    if let Some(path) = url.strip_prefix(OFFICIAL_HOST) {
+        vec![format!("{MIRROR_HOST}{path}"), url.to_owned()]
+    } else {
+        vec![url.to_owned()]
+    }
+}
+
+fn install_partial(partial: &Path, destination: &Path) -> Result<(), String> {
+    if destination.exists() {
+        std::fs::remove_file(destination).map_err(|error| error.to_string())?;
+    }
+    std::fs::rename(partial, destination).map_err(|error| error.to_string())
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -363,6 +454,9 @@ fn artifacts(category: ModelCategory) -> &'static [Artifact] {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
     use super::*;
 
     #[test]
@@ -400,5 +494,62 @@ mod tests {
             0.5
         );
         assert_eq!(ModelDownloadState::Installed.progress(), 1.0);
+    }
+
+    #[test]
+    fn native_downloader_resumes_existing_partial_file() {
+        let directory = tempfile::tempdir().expect("download workspace");
+        let partial = directory.path().join("model.part");
+        std::fs::write(&partial, b"hello ").expect("write partial");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("local HTTP listener");
+        let address = listener.local_addr().expect("listener address");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept request");
+            let mut request = [0_u8; 4096];
+            let read = stream.read(&mut request).expect("read request");
+            let request = String::from_utf8_lossy(&request[..read]).to_ascii_lowercase();
+            assert!(request.contains("range: bytes=6-"));
+            stream
+                .write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nContent-Range: bytes 6-10/11\r\nConnection: close\r\n\r\nworld",
+                )
+                .expect("write response");
+        });
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        download_once_url(
+            &format!("http://{address}/model.bin"),
+            &partial,
+            0,
+            11,
+            ModelCategory::Speech,
+            &sender,
+        )
+        .expect("resume download");
+        server.join().expect("server thread");
+
+        assert_eq!(
+            std::fs::read(&partial).expect("download bytes"),
+            b"hello world"
+        );
+        assert!(receiver.try_iter().any(|event| {
+            matches!(
+                event.state,
+                ModelDownloadState::Downloading { bytes, total: 11 } if bytes <= 11
+            )
+        }));
+    }
+
+    #[test]
+    fn hugging_face_urls_prefer_the_mirror_and_keep_the_official_fallback() {
+        let urls = artifact_urls("https://huggingface.co/org/model/resolve/main/model.onnx");
+        assert_eq!(
+            urls,
+            vec![
+                "https://hf-mirror.com/org/model/resolve/main/model.onnx".to_owned(),
+                "https://huggingface.co/org/model/resolve/main/model.onnx".to_owned()
+            ]
+        );
     }
 }

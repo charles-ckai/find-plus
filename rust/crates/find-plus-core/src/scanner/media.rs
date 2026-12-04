@@ -10,6 +10,7 @@ use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{
     DocumentId, DocumentPage, ExtractedDocument, HitKind, MediaSegment, PageSource, ViewerKind,
 };
+use crate::runtime_paths::configured_executable;
 
 use super::{ScanError, Scanner, ocr};
 
@@ -194,9 +195,8 @@ fn transcribe_media(
     if !model.is_file() {
         return Vec::new();
     }
-    let whisper =
-        std::env::var("FIND_PLUS_WHISPER_CLI").unwrap_or_else(|_| "whisper-cli".to_owned());
-    let ffmpeg = std::env::var("FIND_PLUS_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_owned());
+    let whisper = configured_executable("FIND_PLUS_WHISPER_CLI", "whisper-cli");
+    let ffmpeg = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
     let Ok(temporary) = tempfile::tempdir() else {
         return Vec::new();
     };
@@ -272,7 +272,7 @@ fn transcribe_media(
 }
 
 fn embedded_subtitles(path: &Path) -> Option<String> {
-    let executable = std::env::var("FIND_PLUS_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_owned());
+    let executable = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
     let mut command = Command::new(executable);
     command
         .arg("-v")
@@ -314,7 +314,7 @@ fn video_frame_ocr(
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(10)
         .clamp(1, 3_600);
-    let ffmpeg = std::env::var("FIND_PLUS_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_owned());
+    let ffmpeg = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
     let output_pattern = temporary.path().join("frame-%06d.jpg");
     let mut command = Command::new(ffmpeg);
     command

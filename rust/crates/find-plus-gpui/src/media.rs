@@ -8,7 +8,7 @@ use std::time::Instant;
 #[cfg(test)]
 use std::time::Duration;
 
-use find_plus_core::DocumentId;
+use find_plus_core::{DocumentId, configured_executable};
 use gpui_kit::RenderImage;
 
 pub(crate) const VIDEO_FRAME_WIDTH: u32 = 960;
@@ -105,23 +105,7 @@ impl MediaPlayback {
             None
         };
 
-        let audio = Command::new(&executable)
-            .arg("-v")
-            .arg("error")
-            .arg("-ss")
-            .arg(&position)
-            .arg("-i")
-            .arg(path)
-            .arg("-vn")
-            .arg("-f")
-            .arg("pulse")
-            .arg("-device")
-            .arg("default")
-            .arg("default")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let audio = start_audio_playback(path, &position);
         if let Ok(child) = audio {
             processes.push(child);
         }
@@ -211,8 +195,50 @@ fn stop_processes(processes: &mut Vec<Child>) {
     }
 }
 
-fn ffmpeg_executable() -> String {
-    std::env::var("FIND_PLUS_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_owned())
+fn ffmpeg_executable() -> std::path::PathBuf {
+    configured_executable("FIND_PLUS_FFMPEG", "ffmpeg")
+}
+
+fn ffplay_executable() -> std::path::PathBuf {
+    configured_executable("FIND_PLUS_FFPLAY", "ffplay")
+}
+
+fn start_audio_playback(path: &Path, position: &str) -> std::io::Result<Child> {
+    let playback = Command::new(ffplay_executable())
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-nodisp")
+        .arg("-autoexit")
+        .arg("-vn")
+        .arg("-ss")
+        .arg(position)
+        .arg("-i")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if playback.is_ok() || !cfg!(target_os = "linux") {
+        return playback;
+    }
+
+    Command::new(ffmpeg_executable())
+        .arg("-v")
+        .arg("error")
+        .arg("-ss")
+        .arg(position)
+        .arg("-i")
+        .arg(path)
+        .arg("-vn")
+        .arg("-f")
+        .arg("pulse")
+        .arg("-device")
+        .arg("default")
+        .arg("default")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
 }
 
 fn parse_duration(value: &str) -> Option<u64> {

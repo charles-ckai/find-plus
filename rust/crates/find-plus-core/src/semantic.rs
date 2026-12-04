@@ -39,7 +39,11 @@ pub struct SemanticModels {
 impl SemanticModels {
     /// Loads sessions from the `FIND_PLUS_*` runtime environment.
     pub fn from_environment() -> Result<Self, SemanticError> {
-        let runtime = required_path("FIND_PLUS_ONNX_RUNTIME")?;
+        let runtime = std::env::var_os("FIND_PLUS_ONNX_RUNTIME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+            .or_else(crate::runtime_paths::onnxruntime_library)
+            .ok_or(SemanticError::NotConfigured("FIND_PLUS_ONNX_RUNTIME"))?;
         let vision =
             required_model_path("FIND_PLUS_VISUAL_MODEL", "siglip2/vision_model_int8.onnx")?;
         let text = required_model_path(
@@ -123,16 +127,6 @@ impl SemanticModels {
     }
 }
 
-fn required_path(environment: &'static str) -> Result<PathBuf, SemanticError> {
-    let path = std::env::var_os(environment)
-        .map(PathBuf::from)
-        .ok_or(SemanticError::NotConfigured(environment))?;
-    if !path.is_file() {
-        return Err(SemanticError::NotConfigured(environment));
-    }
-    Ok(path)
-}
-
 fn required_model_path(
     environment: &'static str,
     relative_path: &str,
@@ -208,7 +202,7 @@ mod tests {
 
     #[test]
     fn siglip_sessions_load_from_the_configured_runtime() {
-        if std::env::var_os("FIND_PLUS_ONNX_RUNTIME").is_none() {
+        if crate::runtime_paths::onnxruntime_library().is_none() {
             return;
         }
         let mut models = SemanticModels::from_environment().expect("load semantic models");

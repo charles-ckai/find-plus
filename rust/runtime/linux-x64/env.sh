@@ -16,6 +16,9 @@ export FIND_PLUS_PDFIUM_PATH="$_find_plus_runtime_dir/lib/libpdfium.so"
 export FIND_PLUS_OFFICE_FONT="$_find_plus_runtime_dir/fonts/NotoSansSC-Regular.otf"
 export FIND_PLUS_FFMPEG="$_find_plus_runtime_dir/bin/ffmpeg"
 export FIND_PLUS_FFPROBE="$_find_plus_runtime_dir/bin/ffprobe"
+if [[ -x "$_find_plus_runtime_dir/bin/ffplay" ]]; then
+    export FIND_PLUS_FFPLAY="$_find_plus_runtime_dir/bin/ffplay"
+fi
 export FIND_PLUS_WHISPER_CLI="$_find_plus_runtime_dir/bin/whisper-cli"
 export GGML_BACKEND_PATH="$_find_plus_runtime_dir/lib/libggml-cpu-x64.so"
 

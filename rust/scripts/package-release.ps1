@@ -20,6 +20,7 @@ $Binary = if ($env:FIND_PLUS_BINARY) {
 $DistDir = Join-Path $RustRoot "dist\release"
 $AssetStem = "find-plus-$Version-$Platform-$Arch"
 $StageDir = Join-Path $DistDir $AssetStem
+$RuntimeDir = Join-Path $RustRoot "runtime\windows-x64"
 
 if (-not (Test-Path $Binary)) {
     throw "release binary not found: $Binary"
@@ -36,23 +37,39 @@ if (Test-Path $StageDir) {
 }
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
+$requiredRuntimeFiles = @(
+    "bin\ffmpeg.exe",
+    "bin\ffplay.exe",
+    "bin\ffprobe.exe",
+    "bin\tesseract.exe",
+    "bin\whisper-cli.exe",
+    "lib\pdfium.dll",
+    "lib\onnxruntime.dll",
+    "share\tessdata\chi_sim.traineddata",
+    "share\tessdata\eng.traineddata",
+    "fonts\NotoSansCJKsc-Regular.otf",
+    "bin\vcruntime140.dll"
+)
+foreach ($relative in $requiredRuntimeFiles) {
+    $candidate = Join-Path $RuntimeDir $relative
+    if (-not (Test-Path $candidate)) {
+        throw "Windows runtime file is missing: $candidate. Run rust/runtime/windows-x64/download-runtime.ps1 first."
+    }
+}
+
 Copy-Item $Binary (Join-Path $StageDir "find-plus.exe")
-Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $StageDir "README.md")
-Copy-Item (Join-Path $RepoRoot "docs") (Join-Path $StageDir "docs") -Recurse
-Copy-Item (Join-Path $RustRoot "runtime\linux-x64\manifest.json") (Join-Path $StageDir "runtime-manifest.json")
-
-$ReleaseText = @"
-find+ $Version
-Target: $TargetTriple
-Commit: $env:GITHUB_SHA
-Workflow run: $env:GITHUB_RUN_ID
-
-Word, PowerPoint, Excel, Access, and Project parsing is built into the application.
-OCR, PDF rasterization, media playback, and speech analysis require platform-native helper tools.
-Open Settings > Document engines to download optional models and inspect engine status.
-This Windows package is unsigned unless a separate signing step is added.
-"@
-Set-Content -Path (Join-Path $StageDir "RELEASE.txt") -Value $ReleaseText -Encoding UTF8
+$stagedRuntime = Join-Path $StageDir "runtime"
+New-Item -ItemType Directory -Force -Path $stagedRuntime | Out-Null
+foreach ($item in @("bin", "lib", "fonts", "share", "licenses", "runtime-manifest.json")) {
+    $source = Join-Path $RuntimeDir $item
+    if (Test-Path $source) {
+        Copy-Item $source (Join-Path $stagedRuntime $item) -Recurse -Force
+    }
+}
+Get-ChildItem (Join-Path $RuntimeDir "bin") -File |
+    Where-Object { $_.Name -match "^(vcruntime|msvcp|concrt).*\.dll$" } |
+    ForEach-Object { Copy-Item $_.FullName (Join-Path $StageDir $_.Name) -Force }
+Copy-Item (Join-Path $RepoRoot "THIRD_PARTY_NOTICES.txt") (Join-Path $StageDir "THIRD_PARTY_NOTICES.txt")
 
 $Archive = Join-Path $DistDir "$AssetStem.zip"
 if (Test-Path $Archive) {

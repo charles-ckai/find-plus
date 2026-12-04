@@ -8,6 +8,7 @@ mod privacy;
 mod query;
 mod render;
 mod runtime;
+mod runtime_paths;
 mod scanner;
 mod search;
 mod semantic;
@@ -33,6 +34,10 @@ pub use privacy::SensitiveFilePolicy;
 pub use query::CompiledQuery;
 pub use render::{RenderError, render_office_page, render_pdf_page};
 pub use runtime::{EngineStatus, RuntimeCapabilities};
+pub use runtime_paths::{
+    RUNTIME_DIR_ENV, bundled_executable, configured_executable, font_dir, onnxruntime_library,
+    pdfium_library, runtime_dir, tessdata_dir,
+};
 pub use scanner::{
     DocumentScanner, ImageScanner, MediaScanner, ScanError, Scanner, ScannerRegistry, SubtitleCue,
     TextScanner, parse_subtitle,
