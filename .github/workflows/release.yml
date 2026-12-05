@@ -81,17 +81,14 @@ jobs:
             pkg-config
 
       - name: Install Rust target
-        working-directory: rust
         run: rustup target add ${{ matrix.target }}
 
       - name: Build release
-        working-directory: rust
         run: cargo build --release --locked -p find-plus-gpui --target ${{ matrix.target }}
 
       - name: Prepare Windows runtime
         if: matrix.platform == 'windows'
         shell: pwsh
-        working-directory: rust
         run: ./runtime/windows-x64/download-runtime.ps1
 
       - name: Import macOS signing certificate
@@ -99,7 +96,7 @@ jobs:
         env:
           MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-        run: bash rust/scripts/import-macos-certificate.sh
+        run: bash scripts/import-macos-certificate.sh
 
       - name: Package Linux or macOS
         if: matrix.platform != 'windows'
@@ -110,7 +107,7 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          bash rust/scripts/package-release.sh \
+          bash scripts/package-release.sh \
             "${{ matrix.target }}" \
             "${{ matrix.platform }}" \
             "${{ matrix.arch }}" \
@@ -122,7 +119,7 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ github.event.release.tag_name || github.event.inputs.release_tag || github.sha }}
         run: |
-          ./rust/scripts/package-release.ps1 `
+          ./scripts/package-release.ps1 `
             -TargetTriple "${{ matrix.target }}" `
             -Platform "${{ matrix.platform }}" `
             -Arch "${{ matrix.arch }}" `
@@ -133,10 +130,10 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: |
-            rust/dist/release/*.tar.gz
-            rust/dist/release/*.tar.gz.sha256
-            rust/dist/release/*.zip
-            rust/dist/release/*.zip.sha256
+            dist/release/*.tar.gz
+            dist/release/*.tar.gz.sha256
+            dist/release/*.zip
+            dist/release/*.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
