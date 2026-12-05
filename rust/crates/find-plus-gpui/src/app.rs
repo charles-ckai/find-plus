@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use find_plus_core::{
     AppConfig, CompiledQuery, DiscoveredFile, DocumentId, DocumentPage, ExtractedDocument,
-    FileMatch, HighlightSpan, IndexStats, Match, MatchLocation, MatchMode, ModelDownloadRegion,
-    PageSource, PersistentVectorIndex, QueryId, QueryMedia, RuntimeCapabilities, ScannerRegistry,
-    SearchConfig, SearchEvent, SearchKind, SearchQuery, SearchSession, SearchStats,
-    SensitiveFilePolicy, SyncReport, ViewerKind, WorkspaceIndex, app_data_dir, config_path,
-    discover_supported_files, render_office_page, render_pdf_page, search_semantic_visual,
-    search_similar_audio, search_similar_images, workspace_index_path,
+    FileMatch, HighlightSpan, IndexStats, Match, MatchLocation, MatchMode, PageSource,
+    PersistentVectorIndex, QueryId, QueryMedia, RuntimeCapabilities, ScannerRegistry, SearchConfig,
+    SearchEvent, SearchKind, SearchQuery, SearchSession, SearchStats, SensitiveFilePolicy,
+    SyncReport, ViewerKind, WorkspaceIndex, app_data_dir, config_path, discover_supported_files,
+    render_office_page, render_pdf_page, search_semantic_visual, search_similar_audio,
+    search_similar_images, workspace_index_path,
 };
 use gpui_kit::base::{ElementExt as _, InteractiveElementExt as _, StyledExt as _};
 use gpui_kit::{
@@ -357,11 +357,6 @@ impl Workspace {
     ) {
         self.apply_theme_preference(preference, cx);
         cx.notify();
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn model_download_region_for_test(&self) -> ModelDownloadRegion {
-        self.config.model_download_region
     }
 
     fn scanner_registry(&self) -> ScannerRegistry {
@@ -1477,7 +1472,6 @@ impl Workspace {
             return;
         }
         let root = model_root();
-        let region = self.config.model_download_region;
         let (sender, receiver) = std::sync::mpsc::channel();
         self.model_download_receiver = Some(receiver);
         self.model_download_category = Some(category);
@@ -1490,7 +1484,7 @@ impl Workspace {
         );
         let spawn_result = std::thread::Builder::new()
             .name(format!("find-plus-model-{}", category.id()))
-            .spawn(move || download_model(&root, category, region, sender));
+            .spawn(move || download_model(&root, category, sender));
         if let Err(error) = spawn_result {
             self.model_download_receiver = None;
             self.model_download_category = None;
@@ -1498,16 +1492,6 @@ impl Workspace {
         } else {
             self.spawn_model_download_poll(cx);
         }
-        cx.notify();
-    }
-
-    fn set_model_download_region(&mut self, region: ModelDownloadRegion, cx: &mut Context<Self>) {
-        if self.model_download_receiver.is_some() {
-            return;
-        }
-        self.config.model_download_region = region;
-        #[cfg(not(feature = "test-support"))]
-        self.save_config();
         cx.notify();
     }
 
@@ -3895,25 +3879,6 @@ impl Workspace {
 
     fn render_model_downloads(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let active_download = self.model_download_receiver.is_some();
-        let region_buttons = ModelDownloadRegion::ALL
-            .into_iter()
-            .map(|region| {
-                let workspace = cx.entity().downgrade();
-                let selected = self.config.model_download_region == region;
-                Button::new(format!("model-region-{}", model_download_region_id(region)))
-                    .xsmall()
-                    .label(model_download_region_label(region))
-                    .selected(selected)
-                    .toggled(selected)
-                    .disabled(active_download)
-                    .on_click(move |_, _, cx| {
-                        let _ = workspace.update(cx, |this, cx| {
-                            this.set_model_download_region(region, cx);
-                        });
-                    })
-                    .into_any_element()
-            })
-            .collect::<Vec<_>>();
         let rows = self
             .model_downloads
             .iter()
@@ -4019,26 +3984,8 @@ impl Workspace {
             .collect::<Vec<_>>();
         settings_card(
             "本地模型",
-            "按需要下载；支持断点续传、SHA-256 校验和跨区域线路回退。",
-            div()
-                .v_flex()
-                .gap_4()
-                .child(
-                    div()
-                        .v_flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(theme::foreground())
-                                .child("下载区域"),
-                        )
-                        .child(div().h_flex().gap_2().children(region_buttons))
-                        .child(div().text_xs().text_color(theme::muted_foreground()).child(
-                            model_download_region_description(self.config.model_download_region),
-                        )),
-                )
-                .child(div().v_flex().gap_2().children(rows)),
+            "按需要下载；自动选择可用下载线路，支持断点续传和 SHA-256 校验。",
+            div().v_flex().gap_2().children(rows),
         )
     }
 
@@ -4909,44 +4856,6 @@ fn viewer_label(viewer: ViewerKind) -> &'static str {
         ViewerKind::Audio => "音频",
         ViewerKind::Video => "视频",
         ViewerKind::Unsupported => "不支持",
-    }
-}
-
-fn model_download_region_id(region: ModelDownloadRegion) -> &'static str {
-    match region {
-        ModelDownloadRegion::Auto => "auto",
-        ModelDownloadRegion::China => "china",
-        ModelDownloadRegion::UnitedStates => "united-states",
-        ModelDownloadRegion::Japan => "japan",
-        ModelDownloadRegion::Europe => "europe",
-    }
-}
-
-fn model_download_region_label(region: ModelDownloadRegion) -> &'static str {
-    match region {
-        ModelDownloadRegion::Auto => "自动",
-        ModelDownloadRegion::China => "中国大陆",
-        ModelDownloadRegion::UnitedStates => "美国",
-        ModelDownloadRegion::Japan => "日本",
-        ModelDownloadRegion::Europe => "欧洲",
-    }
-}
-
-fn model_download_region_description(region: ModelDownloadRegion) -> &'static str {
-    match region {
-        ModelDownloadRegion::Auto => {
-            "优先中国大陆镜像，并依次尝试全球 Anycast 与 Hugging Face 官方源。"
-        }
-        ModelDownloadRegion::China => "优先中国大陆镜像；失败时自动切换全球 Anycast 与官方源。",
-        ModelDownloadRegion::UnitedStates => {
-            "优先美国就近的全球 Anycast；失败时切换 Hugging Face 官方源与中国大陆镜像。"
-        }
-        ModelDownloadRegion::Japan => {
-            "优先日本及亚太就近的全球 Anycast；失败时切换中国大陆镜像与官方源。"
-        }
-        ModelDownloadRegion::Europe => {
-            "优先欧洲就近的全球 Anycast；失败时切换官方源与中国大陆镜像。"
-        }
     }
 }
 

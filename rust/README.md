@@ -99,17 +99,15 @@ Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 
 
 未安装的外部引擎会在设置页显示不可用状态。Word/PowerPoint 预览失败时回退到提取文字，Excel/Access/Project 使用表格页；图片仍可打开；OCR 或媒体分析失败会作为文件级警告处理，不终止整个搜索。
 
-模型下载器使用 Rust `ureq` 和 rustls，不依赖系统 `curl`。设置页可选择
-自动、中国大陆、美国、日本或欧洲线路。每条线路都包含
-`hf-mirror.com`、`hf-mirror.net` 和 `huggingface.co` 三个地址，当前地址
-失败后立即切换到下一地址，所有地址复用同一个 `.part` 文件并执行 SHA-256
-校验。自动和中国大陆优先中国大陆镜像；美国、日本和欧洲优先全球 Anycast
-就近路由。
+模型下载器使用 Rust `ureq` 和 rustls，不依赖系统 `curl`。下载开始时并行
+探测 `hf-mirror.com`、`hf-mirror.net` 和 `huggingface.co` 的可用性与延迟，
+按结果自动排序，设置页不显示线路选项。当前地址失败后立即切换到下一地址，
+所有地址复用同一个 `.part` 文件并执行 SHA-256 校验。
 
 2026-12-05 从当前开发环境对 SigLIP 2 视觉模型执行 1 KiB Range 请求：
 `hf-mirror.com` 和 `hf-mirror.net` 都返回 `206`，`huggingface.co` 在当前
-网络超时。官方源仍保留为美国和欧洲线路的回退地址，不在不可达地址上连续
-重试后才切换。
+网络超时。自动探测会把不可达官方源排到可用镜像之后，不在它上面连续重试后
+才切换。
 
 ## 当前检索实现
 

@@ -15,28 +15,6 @@ pub enum ThemePreference {
     Dark,
 }
 
-/// Preferred route used when downloading optional model weights.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelDownloadRegion {
-    #[default]
-    Auto,
-    China,
-    UnitedStates,
-    Japan,
-    Europe,
-}
-
-impl ModelDownloadRegion {
-    pub const ALL: [Self; 5] = [
-        Self::Auto,
-        Self::China,
-        Self::UnitedStates,
-        Self::Japan,
-        Self::Europe,
-    ];
-}
-
 /// OCR controls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -115,7 +93,6 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub follow_document_theme: bool,
     pub language: String,
-    pub model_download_region: ModelDownloadRegion,
     pub max_results: usize,
     pub max_file_bytes: u64,
     pub index_quota_bytes: u64,
@@ -131,7 +108,6 @@ impl Default for AppConfig {
             theme: ThemePreference::System,
             follow_document_theme: true,
             language: "zh-CN".to_owned(),
-            model_download_region: ModelDownloadRegion::Auto,
             max_results: 50_000,
             max_file_bytes: 16 * 1024 * 1024,
             index_quota_bytes: 5 * 1024 * 1024 * 1024,
@@ -236,7 +212,6 @@ mod tests {
         let path = directory.path().join("nested/config.json");
         let mut config = AppConfig {
             theme: ThemePreference::Light,
-            model_download_region: ModelDownloadRegion::Europe,
             ..AppConfig::default()
         };
         config.search.whole_word = true;
@@ -259,6 +234,5 @@ mod tests {
         assert!(config.follow_document_theme);
         assert_eq!(config.ocr, OcrConfig::default());
         assert_eq!(config.max_results, 50_000);
-        assert_eq!(config.model_download_region, ModelDownloadRegion::Auto);
     }
 }

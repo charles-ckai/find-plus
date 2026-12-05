@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use find_plus_core::{ModelDownloadRegion, model_data_dir};
+use find_plus_core::model_data_dir;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +83,25 @@ struct Artifact {
     size: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelRoute {
+    ChinaMirror,
+    AnycastMirror,
+    Official,
+}
+
+impl ModelRoute {
+    const ALL: [Self; 3] = [Self::ChinaMirror, Self::AnycastMirror, Self::Official];
+
+    const fn base_url(self) -> &'static str {
+        match self {
+            Self::ChinaMirror => "https://hf-mirror.com/",
+            Self::AnycastMirror => "https://hf-mirror.net/",
+            Self::Official => "https://huggingface.co/",
+        }
+    }
+}
+
 pub fn model_root() -> PathBuf {
     model_data_dir()
 }
@@ -115,19 +134,21 @@ pub fn installed_state(root: &Path, category: ModelCategory) -> ModelDownloadSta
     }
 }
 
-pub fn download_model(
-    root: &Path,
-    category: ModelCategory,
-    region: ModelDownloadRegion,
-    sender: Sender<ModelDownloadEvent>,
-) {
+pub fn download_model(root: &Path, category: ModelCategory, sender: Sender<ModelDownloadEvent>) {
     let artifacts = artifacts(category);
     let total = artifacts.iter().map(|artifact| artifact.size).sum::<u64>();
+    let route_order = automatic_route_order(artifacts[0].url);
     let mut completed = 0_u64;
     for &artifact in artifacts {
-        if let Err(error) =
-            download_artifact(root, artifact, completed, total, category, region, &sender)
-        {
+        if let Err(error) = download_artifact(
+            root,
+            artifact,
+            completed,
+            total,
+            category,
+            &route_order,
+            &sender,
+        ) {
             let _ = sender.send(ModelDownloadEvent {
                 category,
                 state: ModelDownloadState::Failed(error),
@@ -155,7 +176,7 @@ fn download_artifact(
     completed: u64,
     total: u64,
     category: ModelCategory,
-    region: ModelDownloadRegion,
+    route_order: &[ModelRoute],
     sender: &Sender<ModelDownloadEvent>,
 ) -> Result<(), String> {
     let destination = root.join(artifact.relative_path);
@@ -198,7 +219,7 @@ fn download_artifact(
         },
     });
 
-    let urls = artifact_urls(artifact.url, region);
+    let urls = artifact_urls(artifact.url, route_order);
     download_from_urls(&urls, &partial, completed, total, category, sender)?;
     let actual_size = partial.metadata().map_err(|error| error.to_string())?.len();
     if actual_size != artifact.size {
@@ -324,25 +345,75 @@ fn download_once_url(
     Ok(())
 }
 
-fn artifact_urls(url: &str, region: ModelDownloadRegion) -> Vec<String> {
+fn automatic_route_order(url: &str) -> Vec<ModelRoute> {
     const OFFICIAL_HOST: &str = "https://huggingface.co/";
-    const CHINA_MIRROR_HOST: &str = "https://hf-mirror.com/";
-    const ANYCAST_MIRROR_HOST: &str = "https://hf-mirror.net/";
+
+    let Some(path) = url.strip_prefix(OFFICIAL_HOST) else {
+        return ModelRoute::ALL.to_vec();
+    };
+    let probes = std::thread::scope(|scope| {
+        let probes = ModelRoute::ALL
+            .into_iter()
+            .map(|route| {
+                let url = format!("{}{path}", route.base_url());
+                (route, scope.spawn(move || probe_endpoint(&url)))
+            })
+            .collect::<Vec<_>>();
+        probes
+            .into_iter()
+            .map(|(route, handle)| (route, handle.join().ok().flatten()))
+            .collect::<Vec<_>>()
+    });
+    rank_route_probes(probes)
+}
+
+fn probe_endpoint(url: &str) -> Option<Duration> {
+    let started = Instant::now();
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .user_agent("find-plus/0.1")
+        .timeout_connect(Some(Duration::from_secs(4)))
+        .timeout_recv_response(Some(Duration::from_secs(4)))
+        .timeout_per_read(Some(Duration::from_secs(4)))
+        .build();
+    let agent: ureq::Agent = config.into();
+    let response = agent
+        .get(url)
+        .header("Accept-Encoding", "identity")
+        .header("Range", "bytes=0-0")
+        .call()
+        .ok()?;
+    (200..=299)
+        .contains(&response.status().as_u16())
+        .then(|| started.elapsed())
+}
+
+fn rank_route_probes(probes: Vec<(ModelRoute, Option<Duration>)>) -> Vec<ModelRoute> {
+    let mut reachable = probes
+        .iter()
+        .filter_map(|(route, latency)| latency.map(|latency| (*route, latency)))
+        .collect::<Vec<_>>();
+    reachable.sort_by_key(|(_, latency)| *latency);
+    let unreachable = probes
+        .iter()
+        .filter_map(|(route, latency)| latency.is_none().then_some(*route));
+    reachable
+        .into_iter()
+        .map(|(route, _)| route)
+        .chain(unreachable)
+        .collect()
+}
+
+fn artifact_urls(url: &str, route_order: &[ModelRoute]) -> Vec<String> {
+    const OFFICIAL_HOST: &str = "https://huggingface.co/";
 
     let Some(path) = url.strip_prefix(OFFICIAL_HOST) else {
         return vec![url.to_owned()];
     };
-    let hosts: &[&str] = match region {
-        ModelDownloadRegion::Auto | ModelDownloadRegion::China => {
-            &[CHINA_MIRROR_HOST, ANYCAST_MIRROR_HOST, OFFICIAL_HOST]
-        }
-        ModelDownloadRegion::UnitedStates => {
-            &[ANYCAST_MIRROR_HOST, OFFICIAL_HOST, CHINA_MIRROR_HOST]
-        }
-        ModelDownloadRegion::Japan => &[ANYCAST_MIRROR_HOST, CHINA_MIRROR_HOST, OFFICIAL_HOST],
-        ModelDownloadRegion::Europe => &[ANYCAST_MIRROR_HOST, OFFICIAL_HOST, CHINA_MIRROR_HOST],
-    };
-    hosts.iter().map(|host| format!("{host}{path}")).collect()
+    route_order
+        .iter()
+        .map(|route| format!("{}{path}", route.base_url()))
+        .collect()
 }
 
 fn install_partial(partial: &Path, destination: &Path) -> Result<(), String> {
@@ -624,7 +695,7 @@ mod tests {
     fn automatic_model_urls_try_all_supported_routes() {
         let urls = artifact_urls(
             "https://huggingface.co/org/model/resolve/main/model.onnx",
-            ModelDownloadRegion::Auto,
+            &ModelRoute::ALL,
         );
         assert_eq!(
             urls,
@@ -637,30 +708,19 @@ mod tests {
     }
 
     #[test]
-    fn regional_model_urls_prioritize_the_selected_area() {
-        let source = "https://huggingface.co/org/model/resolve/main/model.onnx";
-        let cases = [
-            (
-                ModelDownloadRegion::China,
-                "https://hf-mirror.com/org/model/resolve/main/model.onnx",
-            ),
-            (
-                ModelDownloadRegion::UnitedStates,
-                "https://hf-mirror.net/org/model/resolve/main/model.onnx",
-            ),
-            (
-                ModelDownloadRegion::Japan,
-                "https://hf-mirror.net/org/model/resolve/main/model.onnx",
-            ),
-            (
-                ModelDownloadRegion::Europe,
-                "https://hf-mirror.net/org/model/resolve/main/model.onnx",
-            ),
-        ];
-        for (region, expected_primary) in cases {
-            let urls = artifact_urls(source, region);
-            assert_eq!(urls.first().map(String::as_str), Some(expected_primary));
-            assert_eq!(urls.len(), 3, "{region:?} must retain every fallback");
-        }
+    fn route_probes_prefer_the_fastest_reachable_endpoint() {
+        let routes = rank_route_probes(vec![
+            (ModelRoute::ChinaMirror, Some(Duration::from_millis(80))),
+            (ModelRoute::AnycastMirror, None),
+            (ModelRoute::Official, Some(Duration::from_millis(20))),
+        ]);
+        assert_eq!(
+            routes,
+            vec![
+                ModelRoute::Official,
+                ModelRoute::ChinaMirror,
+                ModelRoute::AnycastMirror
+            ]
+        );
     }
 }

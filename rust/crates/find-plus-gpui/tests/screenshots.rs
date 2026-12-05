@@ -1409,10 +1409,6 @@ fn model_download_list_shows_each_progress_and_resume_controls() {
         window.render_frame(cx);
         window.click("settings-section-Engines", cx);
         window.render_frame(cx);
-        window.click("model-region-europe", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("model-region-europe").checked(), Some(true));
-        assert_eq!(window.find("model-region-auto").checked(), Some(false));
         assert_eq!(window.find("model-download-image").label(), Some("下载中"));
         assert_eq!(window.find("model-download-audio").label(), Some("已安装"));
         assert_eq!(window.find("model-download-speech").label(), Some("下载"));
@@ -1422,12 +1418,6 @@ fn model_download_list_shows_each_progress_and_resume_controls() {
         );
     })
     .expect("inspect model download list");
-    cx.update(|cx| {
-        assert_eq!(
-            workspace.read(cx).model_download_region_for_test(),
-            find_plus_core::ModelDownloadRegion::Europe
-        );
-    });
     capture(&mut cx, handle, "60-model-download-list.png");
 }
 
