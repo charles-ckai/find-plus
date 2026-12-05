@@ -122,17 +122,28 @@ $visualStudio = & $vswhere -latest -products * -requires Microsoft.VisualStudio.
 if (-not $visualStudio) {
     throw "Visual C++ build tools were not found"
 }
-$redistVersion = Get-ChildItem (Join-Path $visualStudio "VC\Redist\MSVC") -Directory |
-    Sort-Object Name -Descending |
-    Select-Object -First 1
-if (-not $redistVersion) {
-    throw "Visual C++ redistributable files were not found"
+$redistRoot = Join-Path $visualStudio "VC\Redist\MSVC"
+$crtDirectory = if (Test-Path $redistRoot) {
+    Get-ChildItem $redistRoot -Recurse -Directory |
+        Where-Object {
+            $_.Name -match "^Microsoft\.VC.*\.CRT$" -and
+            $_.Parent.Name -eq "x64"
+        } |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1
 }
-$crtDirectory = Get-ChildItem (Join-Path $redistVersion.FullName "x64") -Directory |
-    Where-Object { $_.Name -match "^Microsoft\.VC.*\.CRT$" } |
-    Select-Object -First 1
 if (-not $crtDirectory) {
-    throw "Visual C++ x64 CRT directory was not found"
+    $toolsRoot = Join-Path $visualStudio "VC\Tools\MSVC"
+    $toolsetCrt = Get-ChildItem $toolsRoot -Recurse -File -Filter "vcruntime140.dll" |
+        Where-Object { $_.Directory.Name -eq "x64" } |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1
+    if ($toolsetCrt) {
+        $crtDirectory = $toolsetCrt.Directory
+    }
+}
+if (-not $crtDirectory) {
+    throw "Visual C++ x64 CRT directory was not found under $redistRoot or $toolsRoot"
 }
 Copy-Item -Path (Join-Path $crtDirectory.FullName "*.dll") -Destination $BinDir -Force
 

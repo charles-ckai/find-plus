@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use find_plus_core::model_data_dir;
+use find_plus_core::{ModelDownloadRegion, model_data_dir};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,12 +115,19 @@ pub fn installed_state(root: &Path, category: ModelCategory) -> ModelDownloadSta
     }
 }
 
-pub fn download_model(root: &Path, category: ModelCategory, sender: Sender<ModelDownloadEvent>) {
+pub fn download_model(
+    root: &Path,
+    category: ModelCategory,
+    region: ModelDownloadRegion,
+    sender: Sender<ModelDownloadEvent>,
+) {
     let artifacts = artifacts(category);
     let total = artifacts.iter().map(|artifact| artifact.size).sum::<u64>();
     let mut completed = 0_u64;
     for &artifact in artifacts {
-        if let Err(error) = download_artifact(root, artifact, completed, total, category, &sender) {
+        if let Err(error) =
+            download_artifact(root, artifact, completed, total, category, region, &sender)
+        {
             let _ = sender.send(ModelDownloadEvent {
                 category,
                 state: ModelDownloadState::Failed(error),
@@ -148,6 +155,7 @@ fn download_artifact(
     completed: u64,
     total: u64,
     category: ModelCategory,
+    region: ModelDownloadRegion,
     sender: &Sender<ModelDownloadEvent>,
 ) -> Result<(), String> {
     let destination = root.join(artifact.relative_path);
@@ -190,34 +198,8 @@ fn download_artifact(
         },
     });
 
-    let mut last_error = String::new();
-    let mut succeeded = false;
-    for url in artifact_urls(artifact.url) {
-        for attempt in 1..=2 {
-            match download_once_url(&url, &partial, completed, total, category, sender) {
-                Ok(()) => {
-                    succeeded = true;
-                    break;
-                }
-                Err(error) => {
-                    last_error = error;
-                    if attempt < 2 {
-                        std::thread::sleep(Duration::from_secs(attempt));
-                    }
-                }
-            }
-        }
-        if succeeded {
-            break;
-        }
-    }
-    if !succeeded {
-        return Err(if last_error.is_empty() {
-            format!("download failed: {}", artifact.relative_path)
-        } else {
-            last_error
-        });
-    }
+    let urls = artifact_urls(artifact.url, region);
+    download_from_urls(&urls, &partial, completed, total, category, sender)?;
     let actual_size = partial.metadata().map_err(|error| error.to_string())?.len();
     if actual_size != artifact.size {
         return Err(format!(
@@ -232,6 +214,42 @@ fn download_artifact(
     install_partial(&partial, &destination)
 }
 
+fn download_from_urls(
+    urls: &[String],
+    partial: &Path,
+    completed: u64,
+    total: u64,
+    category: ModelCategory,
+    sender: &Sender<ModelDownloadEvent>,
+) -> Result<(), String> {
+    let mut last_error = String::new();
+    let mut succeeded = false;
+    'rounds: for round in 0..2 {
+        for url in urls {
+            match download_once_url(url, partial, completed, total, category, sender) {
+                Ok(()) => {
+                    succeeded = true;
+                    break 'rounds;
+                }
+                Err(error) => {
+                    last_error = error;
+                }
+            }
+        }
+        if round == 0 {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    if !succeeded {
+        return Err(if last_error.is_empty() {
+            format!("download failed: {}", partial.display())
+        } else {
+            last_error
+        });
+    }
+    Ok(())
+}
+
 fn download_once_url(
     url: &str,
     partial: &Path,
@@ -244,7 +262,7 @@ fn download_once_url(
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .user_agent("find-plus/0.1")
-        .timeout_connect(Some(Duration::from_secs(20)))
+        .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_per_read(Some(Duration::from_secs(30)))
         .build();
@@ -306,14 +324,25 @@ fn download_once_url(
     Ok(())
 }
 
-fn artifact_urls(url: &str) -> Vec<String> {
+fn artifact_urls(url: &str, region: ModelDownloadRegion) -> Vec<String> {
     const OFFICIAL_HOST: &str = "https://huggingface.co/";
-    const MIRROR_HOST: &str = "https://hf-mirror.com/";
-    if let Some(path) = url.strip_prefix(OFFICIAL_HOST) {
-        vec![format!("{MIRROR_HOST}{path}"), url.to_owned()]
-    } else {
-        vec![url.to_owned()]
-    }
+    const CHINA_MIRROR_HOST: &str = "https://hf-mirror.com/";
+    const ANYCAST_MIRROR_HOST: &str = "https://hf-mirror.net/";
+
+    let Some(path) = url.strip_prefix(OFFICIAL_HOST) else {
+        return vec![url.to_owned()];
+    };
+    let hosts: &[&str] = match region {
+        ModelDownloadRegion::Auto | ModelDownloadRegion::China => {
+            &[CHINA_MIRROR_HOST, ANYCAST_MIRROR_HOST, OFFICIAL_HOST]
+        }
+        ModelDownloadRegion::UnitedStates => {
+            &[ANYCAST_MIRROR_HOST, OFFICIAL_HOST, CHINA_MIRROR_HOST]
+        }
+        ModelDownloadRegion::Japan => &[ANYCAST_MIRROR_HOST, CHINA_MIRROR_HOST, OFFICIAL_HOST],
+        ModelDownloadRegion::Europe => &[ANYCAST_MIRROR_HOST, OFFICIAL_HOST, CHINA_MIRROR_HOST],
+    };
+    hosts.iter().map(|host| format!("{host}{path}")).collect()
 }
 
 fn install_partial(partial: &Path, destination: &Path) -> Result<(), String> {
@@ -542,14 +571,96 @@ mod tests {
     }
 
     #[test]
-    fn hugging_face_urls_prefer_the_mirror_and_keep_the_official_fallback() {
-        let urls = artifact_urls("https://huggingface.co/org/model/resolve/main/model.onnx");
+    fn downloader_switches_to_the_next_route_after_an_http_failure() {
+        let directory = tempfile::tempdir().expect("download workspace");
+        let partial = directory.path().join("model.part");
+
+        let failed_listener = TcpListener::bind("127.0.0.1:0").expect("failed route listener");
+        let failed_address = failed_listener.local_addr().expect("failed route address");
+        let failed_server = std::thread::spawn(move || {
+            let (mut stream, _) = failed_listener.accept().expect("accept failed route");
+            let mut request = [0_u8; 4096];
+            let _read = stream.read(&mut request).expect("read failed request");
+            stream
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .expect("write failed response");
+        });
+
+        let healthy_listener = TcpListener::bind("127.0.0.1:0").expect("healthy route listener");
+        let healthy_address = healthy_listener
+            .local_addr()
+            .expect("healthy route address");
+        let healthy_server = std::thread::spawn(move || {
+            let (mut stream, _) = healthy_listener.accept().expect("accept healthy route");
+            let mut request = [0_u8; 4096];
+            let _read = stream.read(&mut request).expect("read healthy request");
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmodel",
+                )
+                .expect("write healthy response");
+        });
+
+        let (sender, _receiver) = std::sync::mpsc::channel();
+        download_from_urls(
+            &[
+                format!("http://{failed_address}/model.bin"),
+                format!("http://{healthy_address}/model.bin"),
+            ],
+            &partial,
+            0,
+            5,
+            ModelCategory::Speech,
+            &sender,
+        )
+        .expect("fallback route downloads the file");
+        failed_server.join().expect("failed route thread");
+        healthy_server.join().expect("healthy route thread");
+
+        assert_eq!(std::fs::read(&partial).expect("downloaded bytes"), b"model");
+    }
+
+    #[test]
+    fn automatic_model_urls_try_all_supported_routes() {
+        let urls = artifact_urls(
+            "https://huggingface.co/org/model/resolve/main/model.onnx",
+            ModelDownloadRegion::Auto,
+        );
         assert_eq!(
             urls,
             vec![
                 "https://hf-mirror.com/org/model/resolve/main/model.onnx".to_owned(),
+                "https://hf-mirror.net/org/model/resolve/main/model.onnx".to_owned(),
                 "https://huggingface.co/org/model/resolve/main/model.onnx".to_owned()
             ]
         );
+    }
+
+    #[test]
+    fn regional_model_urls_prioritize_the_selected_area() {
+        let source = "https://huggingface.co/org/model/resolve/main/model.onnx";
+        let cases = [
+            (
+                ModelDownloadRegion::China,
+                "https://hf-mirror.com/org/model/resolve/main/model.onnx",
+            ),
+            (
+                ModelDownloadRegion::UnitedStates,
+                "https://hf-mirror.net/org/model/resolve/main/model.onnx",
+            ),
+            (
+                ModelDownloadRegion::Japan,
+                "https://hf-mirror.net/org/model/resolve/main/model.onnx",
+            ),
+            (
+                ModelDownloadRegion::Europe,
+                "https://hf-mirror.net/org/model/resolve/main/model.onnx",
+            ),
+        ];
+        for (region, expected_primary) in cases {
+            let urls = artifact_urls(source, region);
+            assert_eq!(urls.first().map(String::as_str), Some(expected_primary));
+            assert_eq!(urls.len(), 3, "{region:?} must retain every fallback");
+        }
     }
 }

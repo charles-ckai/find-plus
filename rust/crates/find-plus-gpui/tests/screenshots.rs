@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use find_plus_core::QueryMedia;
+use find_plus_core::{QueryMedia, ThemePreference};
 use find_plus_gpui::{Workspace, actions::register_keybindings};
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
@@ -33,7 +33,7 @@ fn screenshot_context() -> HeadlessAppContext {
 }
 
 fn open_workspace(cx: &mut HeadlessAppContext) -> (gpui_kit::AnyWindowHandle, Entity<Workspace>) {
-    cx.update(|cx| {
+    let (handle, workspace) = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(
@@ -48,7 +48,13 @@ fn open_workspace(cx: &mut HeadlessAppContext) -> (gpui_kit::AnyWindowHandle, En
             |window, cx| cx.new(|cx| Workspace::new(window, cx)),
         )
         .expect("open headless workspace")
-    })
+    });
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_theme_preference_for_test(ThemePreference::Dark, cx);
+        });
+    });
+    (handle, workspace)
 }
 
 fn screenshot_directory() -> PathBuf {
@@ -1403,6 +1409,10 @@ fn model_download_list_shows_each_progress_and_resume_controls() {
         window.render_frame(cx);
         window.click("settings-section-Engines", cx);
         window.render_frame(cx);
+        window.click("model-region-europe", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("model-region-europe").checked(), Some(true));
+        assert_eq!(window.find("model-region-auto").checked(), Some(false));
         assert_eq!(window.find("model-download-image").label(), Some("下载中"));
         assert_eq!(window.find("model-download-audio").label(), Some("已安装"));
         assert_eq!(window.find("model-download-speech").label(), Some("下载"));
@@ -1412,6 +1422,12 @@ fn model_download_list_shows_each_progress_and_resume_controls() {
         );
     })
     .expect("inspect model download list");
+    cx.update(|cx| {
+        assert_eq!(
+            workspace.read(cx).model_download_region_for_test(),
+            find_plus_core::ModelDownloadRegion::Europe
+        );
+    });
     capture(&mut cx, handle, "60-model-download-list.png");
 }
 

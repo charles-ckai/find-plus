@@ -18,8 +18,8 @@ mod similar_images;
 mod vector_index;
 
 pub use config::{
-    AppConfig, ConfigError, MediaConfig, OcrConfig, PrivacyConfig, SearchDefaults, ThemePreference,
-    app_data_dir, config_path, model_data_dir,
+    AppConfig, ConfigError, MediaConfig, ModelDownloadRegion, OcrConfig, PrivacyConfig,
+    SearchDefaults, ThemePreference, app_data_dir, config_path, model_data_dir,
 };
 pub use discovery::{DiscoveredFile, DiscoveryError, discover_supported_files};
 pub use event::{SearchError, SearchEvent, SearchSession, SearchStats};
