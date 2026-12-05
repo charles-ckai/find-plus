@@ -7,6 +7,46 @@ use gpui_kit::{AppContext as _, Bounds, TestAppContext, WindowBounds, WindowOpti
 use tempfile::tempdir;
 
 #[gpui_kit::test]
+fn opening_folder_from_shell_switches_to_search_and_populates_tree(cx: &mut TestAppContext) {
+    let workspace_directory = tempdir().expect("workspace");
+    std::fs::write(workspace_directory.path().join("notes.txt"), "needle\n").expect("write source");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        register_keybindings(cx);
+    });
+    let (handle, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+        )
+        .expect("open window")
+    });
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
+        });
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("sidebar-panel").visible());
+        assert!(window.find("query-input").visible());
+        window.click("activity-explorer", cx);
+        window.render_frame(cx);
+        assert!(window.find("explorer-notes.txt").visible());
+    })
+    .expect("open shell workspace");
+}
+
+#[gpui_kit::test]
 async fn search_result_opens_the_selected_text_line(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let workspace_directory = tempdir().expect("workspace");

@@ -6,6 +6,7 @@ mod document_theme;
 pub mod i18n;
 mod media;
 mod model_download;
+pub mod shell_integration;
 mod syntax;
 pub mod theme;
 

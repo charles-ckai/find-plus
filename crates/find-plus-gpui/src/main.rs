@@ -13,9 +13,10 @@ use gpui_kit::{
 };
 
 use find_plus_gpui::actions::register_keybindings;
-use find_plus_gpui::{Workspace, i18n, theme};
+use find_plus_gpui::{Workspace, i18n, shell_integration, theme};
 
 fn main() {
+    shell_integration::install_in_background();
     let initial_root = std::env::args_os().nth(1).map(PathBuf::from);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)

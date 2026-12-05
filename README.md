@@ -58,6 +58,16 @@ Windows x64 运行时由 [`runtime/windows-x64/download-runtime.ps1`](runtime/wi
 按 [`manifest.json`](runtime/windows-x64/manifest.json) 下载并校验。Release
 工作流会在 Windows 打包前自动执行该脚本。
 
+## 文件浏览器集成
+
+首次启动会在当前用户范围注册“使用 find+ 打开”：
+
+- Windows Explorer：目录、磁盘和目录空白处菜单。Windows 11 在“显示更多选项”中显示。
+- macOS Finder：注册接收文件夹的 Quick Action。
+- Linux：安装 Nautilus 脚本、Nemo Action 和 Dolphin Service Menu。
+
+激活入口后会启动 `find-plus <folder>`，将目录设为搜索根目录、加载文件树并切换到搜索页。
+
 ## 已验证命令
 
 ```bash
