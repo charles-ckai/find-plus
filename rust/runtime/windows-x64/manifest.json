@@ -12,8 +12,8 @@
     },
     {
       "name": "FFmpeg shared LGPL",
-      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip",
-      "sha256": "50f54cb70de449ea16c1feb38667d5936481902a54d0cad509a127ec60e80caf"
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-04-12-45/ffmpeg-n9.1-10-g918444b930-win64-lgpl-shared-9.1.zip",
+      "sha256": "a10520afb9358a049ced472f598f4bbefbdf57ae38e0c49e6474518375e264cd"
     },
     {
       "name": "whisper.cpp CPU",
@@ -42,12 +42,12 @@
     },
     {
       "name": "Tesseract English fast data",
-      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/eng.traineddata",
+      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
       "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
     },
     {
       "name": "Tesseract Simplified Chinese fast data",
-      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@main/chi_sim.traineddata",
+      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/chi_sim.traineddata",
       "sha256": "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730"
     }
   ]
