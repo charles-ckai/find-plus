@@ -35,7 +35,8 @@ impl RuntimeCapabilities {
                 name: "Built-in Office parser",
                 available: true,
                 version: None,
-                detail: "Word, PowerPoint, Excel, Access, and Project read-only parsing".to_owned(),
+                detail: "Word, PowerPoint, Excel, and Access are built in; Project uses a separate helper"
+                    .to_owned(),
             },
             ocr: detect_version(
                 "Tesseract OCR",

@@ -1,13 +1,13 @@
 find+ third-party notices
 =========================
 
-This application includes open-source components. The release package keeps
-the upstream license and notice files under runtime/licenses/.
+This application includes open-source components. Release packages keep upstream
+license and notice files under runtime/licenses/ and licenses/.
 
 Bundled runtime components
 --------------------------
 PDFium (BSD-3-Clause and bundled third-party licenses)
-FFmpeg shared build (LGPL; see the build's LICENSE and COPYING files)
+FFmpeg LGPL build (LGPL-2.1-or-later; exact source and build details are in licenses/FFMPEG-SOURCE-OFFER.txt)
 Tesseract OCR (Apache-2.0)
 Tesseract tessdata_fast models (Apache-2.0)
 Noto Sans CJK SC (SIL Open Font License 1.1)
@@ -15,12 +15,25 @@ whisper.cpp (MIT)
 ONNX Runtime (MIT)
 Microsoft Visual C++ Redistributable runtime DLLs (Microsoft redistributable terms)
 
-Rust dependencies
------------------
-The application links to Rust crates under their respective MIT, Apache-2.0,
-BSD, ISC, Zlib, MPL-2.0, Unicode-3.0, or compatible licenses. Copyright and
-license text remain with each upstream crate. `cargo metadata` can reproduce
-the exact dependency graph for a given release tag.
+Rust dependency boundary
+------------------------
+The proprietary main application links only permissive Rust dependencies and
+MPL-2.0 dependencies. MPL-covered source remains available under MPL-2.0, while
+the larger application remains under its own terms.
+
+`mpxj-rs` is not linked into the main application. It is isolated in the
+separate `find-plus-project-helper` executable. The helper and `mpxj-rs` are
+distributed under LGPL-2.1-or-later. Source is included in:
+
+licenses/find-plus-project-helper-source.tar.gz
+
+Poppler and GPL FFmpeg builds are not part of the commercial package.
+
+Generated Rust dependency audit
+------------------------------
+The detailed package list and deduplicated upstream license texts follow this
+notice. Release generation refuses a main dependency closure that contains
+LGPL, GPL, or AGPL code.
 
 Optional models
 ---------------

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-03",
+  "generatedAt": "2026-12-06",
   "target": {
     "os": "linux",
     "arch": "x86_64",
@@ -24,23 +24,6 @@
         "share/tesseract-ocr/5/tessdata/chi_sim.traineddata": "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730",
         "share/tesseract-ocr/5/tessdata/eng.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
         "share/tesseract-ocr/5/tessdata/osd.traineddata": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
-      }
-    },
-    {
-      "id": "poppler",
-      "name": "Poppler",
-      "version": "26.01.0",
-      "role": "PDF page rasterization, page count, and PDF inspection",
-      "source": "Ubuntu 26.04 packages: poppler-utils, libpoppler156",
-      "license": "GPL-2.0 or GPL-3.0",
-      "licenseFiles": [
-        "share/doc/poppler-utils/copyright",
-        "share/doc/libpoppler156/copyright"
-      ],
-      "files": {
-        "bin/pdftoppm": "925ad4988c1fc776a829424094900473cd68d189fe8e84c15c1221ad01a0dbb7",
-        "bin/pdfinfo": "99872aade773bd91325279ba6ec2f897ef5065b2453a95631362e8f610767c5d",
-        "lib/libpoppler.so.156.0.0": "947213c32960198a957552383a924c5b6cbd513ab8ea95d9a414f0a0c54581cd"
       }
     },
     {
@@ -76,17 +59,19 @@
     {
       "id": "ffmpeg",
       "name": "FFmpeg",
-      "version": "N-129461-ga2c031c450-20261202",
+      "version": "N-129547-gf9808ae2ce-20261205",
       "role": "Media probe, decode, subtitles, audio extraction, and video keyframes",
-      "source": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz",
-      "license": "GPL-3.0",
+      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl.tar.xz",
+      "license": "LGPL-2.1-or-later",
       "licenseFiles": [
-        "licenses/ffmpeg/LICENSE.txt"
+        "licenses/ffmpeg/LICENSE.txt",
+        "FFMPEG-SOURCE-OFFER.txt"
       ],
       "files": {
-        "bin/ffmpeg": "eecd6554444f4dfe0f1e74a1c4ead16a4e36b6b666d546e7ba99479f3151fd63",
-        "bin/ffprobe": "92315f90ed01eb97bf5af577a5436e43cb655d7b5cddbae3326adef267f88415",
-        "downloads/ffmpeg-master-latest-linux64-gpl.tar.xz": "abb2950f134a03719b56f9372badd3b9550d6d3cf2de2d1c2648d479999d3b2e"
+        "bin/ffmpeg": "e173334a30671eba3841cae2da2e1ebe1ba6dccd988694764db3ba81cf246deb",
+        "bin/ffplay": "6bb110c1b578f7e8b1724718a8c43c9d8362b475335ae0f70c62c3105dad55ad",
+        "bin/ffprobe": "aec5f37730fdaf48e254559d6700742ba908c747687e20a63d9e4979f00aa042",
+        "downloads/ffmpeg-master-latest-linux64-lgpl.tar.xz": "8eefbb4c4f7fc1f5c3ea8e71a92b0d6df6c3bb2d0e692b6a4eca3b6e216c4f96"
       }
     },
     {
@@ -173,9 +158,9 @@
       "sha256": "e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf"
     },
     {
-      "path": "downloads/ffmpeg-master-latest-linux64-gpl.tar.xz",
-      "size": 64910768,
-      "sha256": "abb2950f134a03719b56f9372badd3b9550d6d3cf2de2d1c2648d479999d3b2e"
+      "path": "downloads/ffmpeg-master-latest-linux64-lgpl.tar.xz",
+      "size": 59015548,
+      "sha256": "8eefbb4c4f7fc1f5c3ea8e71a92b0d6df6c3bb2d0e692b6a4eca3b6e216c4f96"
     },
     {
       "path": "downloads/microsoft.ml.onnxruntime.1.32.0.nupkg",
@@ -231,9 +216,6 @@
       "englishHtmlToPdf": true,
       "chineseHtmlToPdf": true,
       "notoSansScEmbedded": true
-    },
-    "poppler": {
-      "pageRendered": true
     },
     "pdfium": {
       "libraryInitialized": true

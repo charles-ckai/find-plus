@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 /// Environment variable that overrides automatic runtime discovery.
 pub const RUNTIME_DIR_ENV: &str = "FIND_PLUS_RUNTIME_DIR";
 
+/// Environment variable that overrides the isolated Project parser.
+pub const PROJECT_HELPER_ENV: &str = "FIND_PLUS_PROJECT_HELPER";
+
 /// Returns the first runtime directory that exists for this executable.
 pub fn runtime_dir() -> Option<PathBuf> {
     runtime_candidates()
@@ -38,6 +41,30 @@ pub fn configured_executable(environment: &str, default_name: &str) -> PathBuf {
         .map(PathBuf::from)
         .filter(|path| path.is_file())
         .unwrap_or_else(|| bundled_executable(default_name))
+}
+
+/// Resolves the LGPL-isolated Microsoft Project helper.
+///
+/// The helper is normally installed beside the main executable so the Project
+/// parser remains a separate process in commercial distributions.
+pub fn project_helper_executable() -> PathBuf {
+    if let Some(path) = std::env::var_os(PROJECT_HELPER_ENV)
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+    {
+        return path;
+    }
+
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(parent) = executable.parent()
+    {
+        let sibling = parent.join(executable_name("find-plus-project-helper"));
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+
+    bundled_executable("find-plus-project-helper")
 }
 
 /// Returns the PDFium dynamic library bundled with the application.

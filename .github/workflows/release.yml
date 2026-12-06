@@ -23,6 +23,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   MACOSX_DEPLOYMENT_TARGET: "12.0"
+  PYTHONUNBUFFERED: "1"
   RUST_BACKTRACE: "1"
 
 jobs:
@@ -83,8 +84,23 @@ jobs:
       - name: Install Rust target
         run: rustup target add ${{ matrix.target }}
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
       - name: Build release
-        run: cargo build --release --locked -p find-plus-gpui --target ${{ matrix.target }}
+        run: cargo build --release --locked -p find-plus-gpui -p find-plus-project-helper --target ${{ matrix.target }}
+
+      - name: Generate license and source notices
+        shell: bash
+        run: |
+          python scripts/generate-third-party-notices.py \
+            --target "${{ matrix.target }}" \
+            --output dist/legal/THIRD_PARTY_NOTICES.txt
+          python scripts/package-lgpl-source.py \
+            --target "${{ matrix.target }}" \
+            --output dist/legal/find-plus-project-helper-source.tar.gz
 
       - name: Prepare Windows runtime
         if: matrix.platform == 'windows'

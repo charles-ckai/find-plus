@@ -2477,7 +2477,6 @@ dependencies = [
  "image",
  "jetdb",
  "lofty",
- "mpxj-rs",
  "ort",
  "pdf-extract",
  "pdfium-render",
@@ -2507,6 +2506,15 @@ dependencies = [
  "tempfile",
  "ureq",
  "winres",
+]
+
+[[package]]
+name = "find-plus-project-helper"
+version = "0.1.0"
+dependencies = [
+ "mpxj-rs",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

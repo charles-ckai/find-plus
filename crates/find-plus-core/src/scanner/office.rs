@@ -1,21 +1,20 @@
-//! Pure Rust extraction for Word, PowerPoint, Excel, Access, and Project files.
+//! Pure Rust extraction for Word, PowerPoint, Excel, and Access files.
 
-use std::io::Cursor;
 use std::path::Path;
+use std::process::Command;
 
 use calamine::{Data, Reader, open_workbook_auto};
 use jetdb::{
     ObjectType, PageReader, Value as AccessValue, query_to_sql, read_catalog, read_queries,
     read_table_def, read_table_rows,
 };
-use mpxj::mpp::mpp_reader::MPPReader;
 use rust_pptx::{SlideNode, TableCell, TextParagraph, parse_presentation};
 use rwml::Block;
 
 use super::ScanError;
 use crate::formats::FormatFamily;
 use crate::model::{DocumentPage, PageSource};
-use crate::runtime_paths::font_dir;
+use crate::runtime_paths::{font_dir, project_helper_executable};
 
 pub(super) fn extract(path: &Path, family: FormatFamily) -> Result<Vec<DocumentPage>, ScanError> {
     match family {
@@ -322,54 +321,34 @@ fn access_value(value: &AccessValue) -> String {
 }
 
 fn extract_project_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
-    let bytes = std::fs::read(path).map_err(|error| ScanError::io(path, error))?;
-    let mut cursor = Cursor::new(bytes);
-    let project = MPPReader::new()
-        .read_stream(&mut cursor)
-        .map_err(|error| ScanError::archive(path, error.to_string()))?;
-    let project = project
-        .try_borrow()
-        .map_err(|error| ScanError::extraction(path, error.to_string()))?;
-    let mut text = String::from("ID\tOutline\tName\tStart\tFinish\tComplete\tWBS\n");
-    for task in project.get_tasks().iter() {
-        let task = task
-            .try_borrow()
-            .map_err(|error| ScanError::extraction(path, error.to_string()))?;
-        text.push_str(
-            &task
-                .get_id()
-                .map_or_else(String::new, |value| value.to_string()),
-        );
-        text.push('\t');
-        text.push_str(
-            &task
-                .get_outline_level()
-                .map_or_else(String::new, |value| value.to_string()),
-        );
-        text.push('\t');
-        text.push_str(task.get_name().as_deref().unwrap_or_default());
-        text.push('\t');
-        text.push_str(
-            &task
-                .get_start()
-                .map_or_else(String::new, |value| value.to_string()),
-        );
-        text.push('\t');
-        text.push_str(
-            &task
-                .get_finish()
-                .map_or_else(String::new, |value| value.to_string()),
-        );
-        text.push('\t');
-        text.push_str(
-            &task
-                .get_percentage_complete()
-                .map_or_else(String::new, |value| value.to_string()),
-        );
-        text.push('\t');
-        text.push_str(task.get_wbs().as_deref().unwrap_or_default());
-        text.push('\n');
+    let helper = project_helper_executable();
+    extract_project_pages_with_helper(path, &helper)
+}
+
+fn extract_project_pages_with_helper(
+    path: &Path,
+    helper: &Path,
+) -> Result<Vec<DocumentPage>, ScanError> {
+    let output = Command::new(helper).arg(path).output().map_err(|error| {
+        ScanError::engine(
+            "Project helper",
+            format!("could not start {}: {error}", helper.display()),
+        )
+    })?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        let message = message.trim();
+        return Err(ScanError::extraction(
+            path,
+            if message.is_empty() {
+                format!("Project helper exited with {}", output.status)
+            } else {
+                message.to_owned()
+            },
+        ));
     }
+    let text = String::from_utf8(output.stdout)
+        .map_err(|error| ScanError::extraction(path, error.to_string()))?;
     if text.lines().count() <= 1 {
         return Err(ScanError::extraction(
             path,
@@ -551,8 +530,14 @@ mod tests {
         else {
             return;
         };
+        let Some(helper) =
+            std::env::var_os("FIND_PLUS_PROJECT_HELPER").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
 
-        let pages = extract_project_pages(&path).expect("extract Project fixture");
+        let pages =
+            extract_project_pages_with_helper(&path, &helper).expect("extract Project fixture");
 
         assert_eq!(pages.len(), 1);
         assert!(pages[0].text.lines().count() > 1);
@@ -560,5 +545,53 @@ mod tests {
             "{}",
             pages[0].text.lines().take(4).collect::<Vec<_>>().join("\n")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_helper_output_becomes_a_table_page() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().expect("project workspace");
+        let helper = directory.path().join("project-helper");
+        std::fs::write(
+            &helper,
+            b"#!/bin/sh\nprintf 'ID\\tOutline\\tName\\tStart\\tFinish\\tComplete\\tWBS\\n1\\t1\\tLaunch\\t2026-12-01\\t2026-12-02\\t50\\t1.1\\n'\n",
+        )
+        .expect("write helper");
+        let mut permissions = std::fs::metadata(&helper)
+            .expect("helper metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&helper, permissions).expect("set helper permissions");
+        let project = directory.path().join("project.mpp");
+        std::fs::write(&project, b"fixture").expect("write project");
+
+        let pages =
+            extract_project_pages_with_helper(&project, &helper).expect("extract helper output");
+
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].page_number, 1);
+        assert!(pages[0].text.contains("Launch"));
+        assert!(pages[0].text.contains("1.1"));
+    }
+
+    #[test]
+    fn missing_project_helper_reports_an_engine_error() {
+        let directory = tempfile::tempdir().expect("project workspace");
+        let project = directory.path().join("project.mpp");
+        std::fs::write(&project, b"fixture").expect("write project");
+        let helper = directory.path().join("missing-helper");
+
+        let error = extract_project_pages_with_helper(&project, &helper)
+            .expect_err("missing helper must fail");
+
+        assert!(matches!(
+            error,
+            ScanError::Engine {
+                engine: "Project helper",
+                ..
+            }
+        ));
     }
 }

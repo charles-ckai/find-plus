@@ -1,6 +1,6 @@
 # Linux x64 本地运行时
 
-本目录保存 find+ 的 Linux x64 离线引擎、模型和字体。`env.sh` 把 PDF、OCR、媒体、语音、视觉模型和中文字体路径固定到本目录，`run.sh` 在设置这些路径后启动 Rust/GPUI 客户端。Word、PowerPoint、Excel、Access 和 Project 解析器编译进应用，不需要 LibreOffice。二进制和模型体积较大，已从 Git 排除；脚本、说明和校验清单可以提交。
+本目录保存 find+ 的 Linux x64 离线引擎、模型和字体。`env.sh` 把 PDF、OCR、媒体、语音、视觉模型和中文字体路径固定到本目录，`run.sh` 在设置这些路径后启动 Rust/GPUI 客户端。Word、PowerPoint、Excel 和 Access 解析器编译进主程序；Project 由独立 `find-plus-project-helper` 解析。应用不需要 LibreOffice。二进制和模型体积较大，已从 Git 排除；脚本、说明和校验清单可以提交。
 
 ## 快速启动
 
@@ -14,14 +14,24 @@
 
 ```bash
 source runtime/linux-x64/env.sh
+cargo build -p find-plus-project-helper
 cargo run -p find-plus-gpui
 ```
 
 `env.sh` 会把 `runtime/linux-x64/bin` 加入 `PATH`，设置 `LD_LIBRARY_PATH`、`TESSDATA_PREFIX`、`GGML_BACKEND_PATH`、`ORT_DYLIB_PATH` 以及应用读取的 `FIND_PLUS_*` 路径。
 
+安装或刷新固定的 LGPL FFmpeg 构建：
+
+```bash
+./runtime/linux-x64/install-ffmpeg-lgpl.sh
+```
+
+脚本校验归档 SHA-256，替换 `ffmpeg` 和 `ffprobe`，复制许可证，并删除旧 GPL
+归档和 Poppler 文件。
+
 ## 体积方案
 
-完整开发目录为 2.4 GB，其中约 747 MB 的 `libreoffice/` 是旧版夹具生成遗留，不参与应用运行，也不进入发布包。最小包为 277 MB，压缩归档为 114 MB，保留文字搜索、PDF、OCR、字幕、FFmpeg 和模型推理运行库，不包含模型权重。最小包合并模型后为 1009 MB，压缩归档为 630 MB。可选模型包为 785 MB，压缩归档为 536 MB。
+完整开发目录为 2.3 GB，其中约 747 MB 的 `libreoffice/` 是旧版夹具生成遗留，不参与应用运行，也不进入发布包。当前 Linux release 目录为 508 MB，`tar.gz` 归档为 205 MB；其中运行目录为 381 MB，保留文字搜索、PDF、OCR、字幕、LGPL FFmpeg 和模型推理运行库，不包含模型权重。最小包合并模型后约 1.1 GB。可选模型包为 785 MB，压缩归档为 536 MB。
 
 最小包排除以下内容：
 
@@ -38,7 +48,7 @@ cargo run -p find-plus-gpui
 ./runtime/linux-x64/make-model-pack.sh /path/to/models-linux-x64
 ```
 
-脚本拒绝覆盖已经存在的输出目录。需要重新生成时，先确认旧目录已经移走或不再需要。`make-lite-pack.sh` 生成最小运行时加模型权重的 1009 MB 目录；`make-model-pack.sh` 单独生成模型包，供设置页下载和离线拷贝复用。
+脚本拒绝覆盖已经存在的输出目录。需要重新生成时，先确认旧目录已经移走或不再需要。`make-lite-pack.sh` 生成约 1.1 GB 的最小运行时加模型权重目录；`make-model-pack.sh` 单独生成模型包，供设置页下载和离线拷贝复用。
 
 可以进一步生成 gzip 归档：
 
@@ -76,13 +86,13 @@ tar -C /path/to/models-parent -czf models-linux-x64.tar.gz models-linux-x64
 | 组件 | 版本 | 入口 | 用途 |
 |---|---|---|---|
 | Tesseract OCR | 5.5.0 | `bin/tesseract` | 图片、扫描 PDF 和视频关键帧文字识别，包含 `chi_sim`、`eng`、`osd` |
-| Poppler | 26.01.0 | `bin/pdftoppm`、`bin/pdfinfo` | PDF 页面栅格化、页数读取和 OCR 输入 |
 | PDFium | 160.0.8193 | `lib/libpdfium.so` | PDF 页面和文字层访问 |
 | Noto Sans SC | Regular | `fonts/NotoSansSC-Regular.otf` | 中文富文本和 PDF 版面中的中文字形 |
-| FFmpeg | `N-129461-ga2c031c450-20261202` | `bin/ffmpeg`、`bin/ffprobe` | 媒体探测、字幕提取、音轨读取和视频关键帧 |
+| FFmpeg | `N-129547-gf9808ae2ce-20261205`，LGPL | `bin/ffmpeg`、`bin/ffplay`、`bin/ffprobe` | 媒体探测、字幕提取、音轨读取和视频关键帧 |
 | whisper.cpp | 1.9.6 | `bin/whisper-cli` | 本地语音识别 |
 | Whisper base | `ggml-base.bin` | `models/ggml-base.bin` | Whisper 语音识别权重 |
 | ONNX Runtime | 1.32.0 | `lib/libonnxruntime.so` | SigLIP 2 和 CLAP 本地推理 |
+| Project helper | 0.1.0 | `find-plus-project-helper` | 独立进程读取 `.mpp` 任务、WBS、开始、完成和完成比例 |
 | SigLIP 2 | revision `ba1f3b0` | `models/siglip2/` | 图片与文本的双编码器 |
 | CLAP | revision `d78c399` | `models/clap/` | 音频与文本的双编码器 |
 
@@ -90,7 +100,7 @@ tar -C /path/to/models-parent -czf models-linux-x64.tar.gz models-linux-x64
 
 ## 模型接入范围
 
-Rust 客户端已经能通过 `env.sh` 识别全部本地引擎和模型路径。PDF、Word、PowerPoint、Excel、Access、Project、OCR、字幕、媒体标签、视频关键帧 OCR，以及现有颜色/布局和能量包络相似度检索可直接离线运行。
+Rust 客户端已经能通过 `env.sh` 识别全部本地引擎和模型路径。PDF、Word、PowerPoint、Excel、Access、Project helper、OCR、字幕、媒体标签、视频关键帧 OCR，以及现有颜色/布局和能量包络相似度检索可直接离线运行。
 
 SigLIP 2 已接入文字到图片和视频帧搜索，中文查询“狗”可以命中狗图片和狗视频帧。Whisper 已接入无字幕音频和视频音轨的自动转写，搜索实际说出的词语会返回时间码。CLAP 权重和运行时会话可用，但声音事件搜索仍使用基础音频指纹，CLAP 的声音标签和文本相似排序尚未接入默认查询。
 
@@ -101,13 +111,11 @@ SigLIP 2 已接入文字到图片和视频帧搜索，中文查询“狗”可�
 ```bash
 source runtime/linux-x64/env.sh
 tesseract --version
-pdftoppm -v
-pdfinfo -v
 ffmpeg -version
 whisper-cli --version
 ```
 
-本机已验证 Tesseract 的 `chi_sim`、`eng`、`osd` 数据；Poppler 页面渲染；`rwml` Word 页面预览；`betteroffice-pptx` 幻灯片渲染；`calamine` Excel 工作表；`jetdb` Access 表和查询；`mpxj-rs` Project 任务；Tesseract 对渲染页的中英文 OCR；FFmpeg 对 MP4 的探测和关键帧提取；Whisper 对本地语音的自动转写；SigLIP 2 对中文“狗”查询的图片和视频帧匹配。
+本机已验证 Tesseract 的 `chi_sim`、`eng`、`osd` 数据；`rwml` Word 页面预览；`betteroffice-pptx` 幻灯片渲染；`calamine` Excel 工作表；`jetdb` Access 表和查询；Project helper 对 `mpxj-rs` 任务表的输出；Tesseract 对渲染页的中英文 OCR；LGPL FFmpeg 对 MP4 的探测和关键帧提取；Whisper 对本地语音的自动转写；SigLIP 2 对中文“狗”查询的图片和视频帧匹配。
 
 完整哈希、文件大小和来源记录在 [`manifest.json`](manifest.json)。下载源压缩包保留在 `downloads/`，便于重新展开和校验。
 
@@ -119,12 +127,15 @@ GPUI 客户端运行需要 X11 或 Wayland 会话及对应系统运行库。重�
 
 ## 许可证
 
-FFmpeg 构建启用了 `--enable-gpl --enable-version3`，按 GPL-3.0 分发。PDFium、ONNX Runtime、whisper.cpp、Noto Sans SC 和模型许可证随对应目录保存或列在 `manifest.json` 中。Rust 解析库的许可证记录在 Cargo 元数据和发布通知中。
+商业包只接受关闭 `--enable-gpl` 的 FFmpeg LGPL 构建。发布脚本执行
+`ffmpeg -version`，发现 `--enable-gpl` 时拒绝打包。Poppler 不进入运行时或
+发布包。PDFium、ONNX Runtime、whisper.cpp、Noto Sans SC 和模型许可证随
+对应目录保存或列在 `manifest.json` 中。Rust 解析库的完整许可证由发行脚本
+生成到 `THIRD_PARTY_NOTICES.txt`。
 
 | 组件 | 许可证信息 |
 |---|---|
 | Tesseract | [`share/doc/tesseract-ocr/copyright`](share/doc/tesseract-ocr/copyright) |
-| Poppler | [`share/doc/poppler-utils/copyright`](share/doc/poppler-utils/copyright) |
 | PDFium | [`licenses/pdfium/`](licenses/pdfium/) |
 | FFmpeg | [`licenses/ffmpeg/LICENSE.txt`](licenses/ffmpeg/LICENSE.txt) |
 | whisper.cpp | [`licenses/whisper.cpp/LICENSE`](licenses/whisper.cpp/LICENSE) |

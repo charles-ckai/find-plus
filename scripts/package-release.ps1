@@ -16,13 +16,30 @@ $Binary = if ($env:FIND_PLUS_BINARY) {
 } else {
     Join-Path $ProjectRoot "target\$TargetTriple\release\find-plus-gpui.exe"
 }
+$ProjectHelper = if ($env:FIND_PLUS_PROJECT_HELPER_BINARY) {
+    $env:FIND_PLUS_PROJECT_HELPER_BINARY
+} else {
+    Join-Path $ProjectRoot "target\$TargetTriple\release\find-plus-project-helper.exe"
+}
 $DistDir = Join-Path $ProjectRoot "dist\release"
+$LegalDir = Join-Path $ProjectRoot "dist\legal"
+$Notices = Join-Path $LegalDir "THIRD_PARTY_NOTICES.txt"
+$LgplSource = Join-Path $LegalDir "find-plus-project-helper-source.tar.gz"
 $AssetStem = "find-plus-$Version-$Platform-$Arch"
 $StageDir = Join-Path $DistDir $AssetStem
 $RuntimeDir = Join-Path $ProjectRoot "runtime\windows-x64"
 
 if (-not (Test-Path $Binary)) {
     throw "release binary not found: $Binary"
+}
+if (-not (Test-Path $ProjectHelper)) {
+    throw "Project helper not found: $ProjectHelper"
+}
+if (-not (Test-Path $Notices)) {
+    throw "generated third-party notices not found: $Notices"
+}
+if (-not (Test-Path $LgplSource)) {
+    throw "LGPL source archive not found: $LgplSource"
 }
 
 $DistPrefix = [System.IO.Path]::GetFullPath($DistDir) + [System.IO.Path]::DirectorySeparatorChar
@@ -39,7 +56,6 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 $requiredRuntimeFiles = @(
     "bin\ffmpeg.exe",
     "bin\ffplay.exe",
-    "bin\ffprobe.exe",
     "bin\tesseract.exe",
     "bin\whisper-cli.exe",
     "lib\pdfium.dll",
@@ -47,7 +63,8 @@ $requiredRuntimeFiles = @(
     "share\tessdata\chi_sim.traineddata",
     "share\tessdata\eng.traineddata",
     "fonts\NotoSansCJKsc-Regular.otf",
-    "bin\vcruntime140.dll"
+    "bin\vcruntime140.dll",
+    "FFMPEG-SOURCE-OFFER.txt"
 )
 foreach ($relative in $requiredRuntimeFiles) {
     $candidate = Join-Path $RuntimeDir $relative
@@ -57,18 +74,51 @@ foreach ($relative in $requiredRuntimeFiles) {
 }
 
 Copy-Item $Binary (Join-Path $StageDir "find-plus.exe")
+Copy-Item $ProjectHelper (Join-Path $StageDir "find-plus-project-helper.exe")
 $stagedRuntime = Join-Path $StageDir "runtime"
 New-Item -ItemType Directory -Force -Path $stagedRuntime | Out-Null
-foreach ($item in @("bin", "lib", "fonts", "share", "licenses", "runtime-manifest.json")) {
+foreach ($item in @("bin", "fonts", "share", "runtime-manifest.json")) {
     $source = Join-Path $RuntimeDir $item
     if (Test-Path $source) {
         Copy-Item $source (Join-Path $stagedRuntime $item) -Recurse -Force
     }
 }
+Remove-Item (Join-Path $stagedRuntime "bin\ffprobe.exe") -Force -ErrorAction SilentlyContinue
+foreach ($item in @("lib", "licenses")) {
+    $source = Join-Path $RuntimeDir $item
+    if (Test-Path $source) {
+        $destination = Join-Path $stagedRuntime $item
+        New-Item -ItemType Directory -Force -Path $destination | Out-Null
+        Get-ChildItem $source -Force |
+            Where-Object { $_.Name -notmatch "poppler" } |
+            ForEach-Object {
+                Copy-Item $_.FullName (Join-Path $destination $_.Name) -Recurse -Force
+            }
+    }
+}
 Get-ChildItem (Join-Path $RuntimeDir "bin") -File |
     Where-Object { $_.Name -match "^(vcruntime|msvcp|concrt).*\.dll$" } |
     ForEach-Object { Copy-Item $_.FullName (Join-Path $StageDir $_.Name) -Force }
-Copy-Item (Join-Path $ProjectRoot "THIRD_PARTY_NOTICES.txt") (Join-Path $StageDir "THIRD_PARTY_NOTICES.txt")
+Copy-Item $Notices (Join-Path $StageDir "THIRD_PARTY_NOTICES.txt")
+$licenseDir = Join-Path $StageDir "licenses"
+New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+Copy-Item (Join-Path $ProjectRoot "LGPL-SOURCE-OFFER.txt") $licenseDir
+Copy-Item $LgplSource $licenseDir
+Copy-Item (Join-Path $RuntimeDir "FFMPEG-SOURCE-OFFER.txt") $licenseDir
+
+foreach ($ffmpegTool in @("ffmpeg.exe", "ffplay.exe", "ffprobe.exe")) {
+    $ffmpeg = Join-Path $RuntimeDir "bin\$ffmpegTool"
+    $ffmpegVersion = (& $ffmpeg -hide_banner -version 2>&1 | Out-String)
+    if ($ffmpegVersion -match "--enable-gpl") {
+        throw "refusing to package a GPL FFmpeg build: $ffmpeg"
+    }
+}
+$forbiddenFile = Get-ChildItem $StageDir -Recurse -File |
+    Where-Object { $_.Name -match "(?i)poppler" } |
+    Select-Object -First 1
+if ($forbiddenFile) {
+    throw "refusing to package Poppler file: $($forbiddenFile.FullName)"
+}
 
 $Archive = Join-Path $DistDir "$AssetStem.zip"
 if (Test-Path $Archive) {

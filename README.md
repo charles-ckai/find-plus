@@ -1,6 +1,6 @@
 # find+
 
-find+ 是一个基于 Rust 与 GPUI 的本地搜索桌面应用。工作区实现目录搜索、持久化全文索引、PDF 与 Word/PowerPoint 页面预览、Excel/Access/Project 表格查看、OCR、字幕时段、图片相似度和音频相似度检索。Office 解析使用纯 Rust 库，不需要 LibreOffice。
+find+ 是一个基于 Rust 与 GPUI 的本地搜索桌面应用。工作区实现目录搜索、持久化全文索引、PDF 与 Word/PowerPoint 页面预览、Excel/Access/Project 表格查看、OCR、字幕时段、图片相似度和音频相似度检索。Word、PowerPoint、Excel 和 Access 在进程内解析；Project 由同目录的独立 helper 解析。应用不需要 LibreOffice。
 
 ## 项目结构
 
@@ -11,7 +11,8 @@ find+ 是一个基于 Rust 与 GPUI 的本地搜索桌面应用。工作区实�
 ├── rust-toolchain.toml
 ├── crates/
 │   ├── find-plus-core/
-│   └── find-plus-gpui/
+│   ├── find-plus-gpui/
+│   └── find-plus-project-helper/
 ├── runtime/
 │   ├── linux-x64/
 │   └── windows-x64/
@@ -32,10 +33,11 @@ find+ 是一个基于 Rust 与 GPUI 的本地搜索桌面应用。工作区实�
 运行：
 
 ```bash
+cargo build -p find-plus-project-helper
 cargo run -p find-plus-gpui
 ```
 
-Linux x64 的 OCR、PDF、FFmpeg、Whisper、SigLIP 2、CLAP 和 ONNX Runtime 已放在 [`runtime/linux-x64/`](runtime/linux-x64/README.md)。Office 解析库编译进应用。使用本地运行时启动：
+Linux x64 的 OCR、PDF、LGPL FFmpeg、Whisper、SigLIP 2、CLAP 和 ONNX Runtime 已放在 [`runtime/linux-x64/`](runtime/linux-x64/README.md)。Word、PowerPoint、Excel 和 Access 解析库编译进主程序，Project helper 放在主程序旁。使用本地运行时启动：
 
 ```bash
 ./runtime/linux-x64/run.sh
@@ -74,6 +76,7 @@ Windows x64 运行时由 [`runtime/windows-x64/download-runtime.ps1`](runtime/wi
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test -p find-plus-core
+cargo test -p find-plus-project-helper
 cargo test -p find-plus-gpui --features test-support
 cargo check --workspace --all-targets
 ```
@@ -90,8 +93,23 @@ GPUI 无头 UI 测试位于 [`tests/ui.rs`](crates/find-plus-gpui/tests/ui.rs)�
 - `find-plus-<version>-macos-x64.zip`
 
 工作流也支持手动触发，此时只保留 Actions artifacts，不修改 GitHub Release。
-发行包只包含应用二进制、`runtime/` 依赖和 `THIRD_PARTY_NOTICES.txt`；
-README、设计文档和旧发布说明不进入包。模型权重由设置页按需下载到用户数据目录。
+发行包包含应用二进制、Project helper、`runtime/` 依赖、完整
+`THIRD_PARTY_NOTICES.txt` 和 LGPL helper 源码包。README、设计文档和旧发布说明
+不进入包。模型权重由设置页按需下载到用户数据目录。
+
+本地打商业包前先生成法律清单和 LGPL 源码包：
+
+```bash
+python3 scripts/generate-third-party-notices.py \
+  --target x86_64-unknown-linux-gnu \
+  --output dist/legal/THIRD_PARTY_NOTICES.txt
+python3 scripts/package-lgpl-source.py \
+  --target x86_64-unknown-linux-gnu \
+  --output dist/legal/find-plus-project-helper-source.tar.gz
+```
+
+`scripts/package-release.*` 在缺少任一文件、Project helper、LGPL FFmpeg 或检测到
+Poppler 时拒绝生成发行包。
 
 macOS 包默认未签名。配置以下仓库 secrets 后会自动导入证书、签名和提交 notarization：
 
@@ -116,6 +134,7 @@ Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 
 |---|---|---|
 | PDF 页面渲染和页数读取 | PDFium | `FIND_PLUS_PDFIUM_PATH` |
 | Office 中文字体 | 运行时 Noto Sans SC | `FIND_PLUS_OFFICE_FONT` |
+| Project 任务解析 | 同目录 `find-plus-project-helper` | `FIND_PLUS_PROJECT_HELPER` |
 | OCR | `tesseract` | `FIND_PLUS_TESSERACT` |
 | OCR 语言 | `chi_sim+eng` | `FIND_PLUS_TESSERACT_LANGS` |
 | OCR 数据目录 | 运行时 `share/` | `TESSDATA_PREFIX` |

@@ -1,0 +1,17 @@
+FFmpeg source offer
+===================
+
+The Windows runtime uses the FFmpeg 9.1 LGPL shared build identified in
+manifest.json as `FFmpeg shared LGPL`.
+
+Exact binary build source:
+
+https://github.com/FFmpeg-Builds/FFmpeg-Builds
+
+Upstream FFmpeg source commit:
+
+https://github.com/FFmpeg/FFmpeg/commit/918444b930
+
+The binary archive URL and SHA-256 are recorded in manifest.json. The package
+also includes the upstream FFmpeg license and copying files under
+runtime/licenses/ffmpeg.

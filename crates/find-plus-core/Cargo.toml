@@ -16,7 +16,6 @@ image.workspace = true
 ignore.workspace = true
 jetdb.workspace = true
 lofty.workspace = true
-mpxj-rs.workspace = true
 ort.workspace = true
 pdf-extract.workspace = true
 pdfium-render.workspace = true

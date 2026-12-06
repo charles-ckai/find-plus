@@ -18,6 +18,11 @@ mkdir -p "$_find_plus_output"
 rsync -a \
     --exclude '/downloads/' \
     --exclude '/libreoffice/' \
+    --exclude '/lib/libpoppler*' \
+    --exclude '/bin/pdftoppm' \
+    --exclude '/bin/pdfinfo' \
+    --exclude '/share/doc/poppler*' \
+    --exclude '/licenses/poppler*' \
     --exclude '/bin/ffprobe' \
     "$_find_plus_runtime_root/" "$_find_plus_output/"
 

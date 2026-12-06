@@ -1,0 +1,14 @@
+find+ LGPL source offer
+=======================
+
+The proprietary find+ client does not link the LGPL Microsoft Project parser.
+Project support is provided by the separate executable
+`find-plus-project-helper`, which links `mpxj-rs` 0.1.1.
+
+Every commercial package includes the complete corresponding source archive at:
+
+licenses/find-plus-project-helper-source.tar.gz
+
+The archive contains the helper source, `mpxj-rs` source, the complete
+LGPL-2.1-or-later license, and build instructions. No proprietary find+ source
+is required to rebuild the helper.
