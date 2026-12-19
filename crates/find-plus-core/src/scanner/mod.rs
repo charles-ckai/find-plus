@@ -3,6 +3,7 @@ mod image;
 mod media;
 mod ocr;
 pub(crate) mod office;
+mod spreadsheet;
 mod text;
 
 use std::fmt;
@@ -12,6 +13,7 @@ use std::sync::atomic::AtomicBool;
 
 use thiserror::Error;
 
+use crate::config::SpeechLanguage;
 use crate::formats::{FormatInfo, FormatRegistry};
 use crate::model::{
     ExtractedDocument, FileMatch, HitKind, MatchLocation, PageSource, Rect, ViewerKind,
@@ -187,6 +189,7 @@ fn page_location(viewer: ViewerKind, page: &crate::model::DocumentPage) -> Match
 #[derive(Clone)]
 pub struct ScannerRegistry {
     scanners: Vec<Arc<dyn Scanner>>,
+    extraction_signature: String,
 }
 
 impl fmt::Debug for ScannerRegistry {
@@ -208,6 +211,7 @@ impl ScannerRegistry {
     pub fn with_text_scanner() -> Self {
         Self {
             scanners: vec![Arc::new(TextScanner)],
+            extraction_signature: "text-v1".to_owned(),
         }
     }
 
@@ -236,10 +240,34 @@ impl ScannerRegistry {
         ocr_enabled: bool,
         transcription_enabled: bool,
     ) -> Self {
+        Self::with_recognition_options(
+            tesseract_path,
+            tesseract_languages,
+            ocr_enabled,
+            transcription_enabled,
+            SpeechLanguage::Auto,
+        )
+    }
+
+    /// Builds scanners with OCR and spoken-language settings.
+    pub fn with_recognition_options(
+        tesseract_path: Option<String>,
+        tesseract_languages: Option<String>,
+        ocr_enabled: bool,
+        transcription_enabled: bool,
+        speech_language: SpeechLanguage,
+    ) -> Self {
+        let effective_languages = tesseract_languages.clone().unwrap_or_else(ocr::languages);
+        let extraction_signature = format!(
+            "ocr-v1:{ocr_enabled}:{effective_languages}|speech-v1:{transcription_enabled}:{speech_language}"
+        );
         Self {
             scanners: vec![
                 Arc::new(TextScanner),
-                Arc::new(DocumentScanner::new(ocr_enabled)),
+                Arc::new(
+                    DocumentScanner::new(ocr_enabled)
+                        .with_ocr_options(tesseract_path.clone(), tesseract_languages.clone()),
+                ),
                 Arc::new(
                     ImageScanner::new(tesseract_path.clone(), tesseract_languages.clone())
                         .with_enabled(ocr_enabled),
@@ -247,10 +275,17 @@ impl ScannerRegistry {
                 Arc::new(
                     MediaScanner::new(tesseract_path.clone(), tesseract_languages.clone())
                         .with_frame_ocr(ocr_enabled)
-                        .with_transcription(transcription_enabled),
+                        .with_transcription(transcription_enabled)
+                        .with_speech_language(speech_language),
                 ),
             ],
+            extraction_signature,
         }
+    }
+
+    /// Identifies extraction semantics that affect persisted index content.
+    pub fn extraction_signature(&self) -> &str {
+        &self.extraction_signature
     }
 
     pub fn scanner_for(&self, path: &Path) -> Option<&dyn Scanner> {

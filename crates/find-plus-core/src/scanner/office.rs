@@ -2,8 +2,9 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 
-use calamine::{Data, Reader, open_workbook_auto};
+use fontique::{Blob, Collection, CollectionOptions, FontStyle};
 use jetdb::{
     ObjectType, PageReader, Value as AccessValue, query_to_sql, read_catalog, read_queries,
     read_table_def, read_table_rows,
@@ -27,7 +28,15 @@ pub(super) fn extract(path: &Path, family: FormatFamily) -> Result<Vec<DocumentP
     }
 }
 
-pub(crate) fn font_files() -> Result<Vec<Vec<u8>>, std::io::Error> {
+#[derive(Debug, Clone)]
+pub(crate) struct OfficeFontFace {
+    pub(crate) family: String,
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+    pub(crate) bytes: Arc<[u8]>,
+}
+
+fn font_sources() -> Result<Vec<Arc<[u8]>>, std::io::Error> {
     let mut paths = Vec::new();
     if let Some(path) = std::env::var_os("FIND_PLUS_OFFICE_FONT") {
         paths.push(std::path::PathBuf::from(path));
@@ -51,16 +60,78 @@ pub(crate) fn font_files() -> Result<Vec<Vec<u8>>, std::io::Error> {
             }
         }
     }
-    paths.sort();
-    paths.dedup();
+    let mut canonical_paths = paths
+        .into_iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect::<Vec<_>>();
+    canonical_paths.sort_by_key(|path| font_path_priority(path));
+    canonical_paths.dedup();
 
-    let mut fonts = Vec::new();
-    for path in paths {
-        if path.is_file() {
-            fonts.push(std::fs::read(path)?);
+    let mut sources = Vec::with_capacity(canonical_paths.len());
+    for path in canonical_paths {
+        sources.push(Arc::<[u8]>::from(std::fs::read(path)?));
+    }
+    Ok(sources)
+}
+
+fn font_path_priority(path: &Path) -> (u8, String) {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let rank = if name == "liberationsans-regular.ttf" {
+        0
+    } else if name == "liberationserif-regular.ttf" {
+        1
+    } else if name == "liberationmono-regular.ttf" {
+        2
+    } else if name == "notosanssc-regular.otf" {
+        3
+    } else if name.starts_with("liberationsans") {
+        4
+    } else if name.starts_with("liberationserif") {
+        5
+    } else if name.starts_with("liberationmono") {
+        6
+    } else if name.starts_with("notosans") || name.starts_with("notoserif") {
+        7
+    } else {
+        8
+    };
+    (rank, name)
+}
+
+pub(crate) fn font_files() -> Result<Vec<Vec<u8>>, std::io::Error> {
+    Ok(font_sources()?
+        .into_iter()
+        .map(|bytes| bytes.to_vec())
+        .collect())
+}
+
+pub(crate) fn font_book() -> Result<Vec<OfficeFontFace>, std::io::Error> {
+    let mut collection = Collection::new(CollectionOptions {
+        system_fonts: false,
+        shared: false,
+    });
+    let mut faces = Vec::new();
+    for bytes in font_sources()? {
+        let registrations = collection.register_fonts(Blob::from(bytes.to_vec()), None);
+        for (family_id, infos) in registrations {
+            let Some(family) = collection.family_name(family_id).map(str::to_owned) else {
+                continue;
+            };
+            for info in infos {
+                faces.push(OfficeFontFace {
+                    family: family.clone(),
+                    bold: info.weight().value() >= 600.0,
+                    italic: info.style() != FontStyle::Normal,
+                    bytes: Arc::clone(&bytes),
+                });
+            }
         }
     }
-    Ok(fonts)
+    Ok(faces)
 }
 
 fn extract_word_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
@@ -72,7 +143,12 @@ fn extract_word_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
         return extract_rtf_page(path);
     }
 
-    let bytes = std::fs::read(path).map_err(|error| ScanError::io(path, error))?;
+    let original_bytes = std::fs::read(path).map_err(|error| ScanError::io(path, error))?;
+    let bytes = if extension.eq_ignore_ascii_case("docx") {
+        crate::docx::prepare_docx(&original_bytes).unwrap_or(original_bytes)
+    } else {
+        original_bytes
+    };
     let document = rwml::Document::open(&bytes)
         .map_err(|error| ScanError::archive(path, error.to_string()))?;
     let fonts = font_files().unwrap_or_default();
@@ -91,9 +167,8 @@ fn extract_word_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
                 .min(page_text.len().saturating_sub(1));
             append_word_block_text(block, &mut page_text[page]);
         }
-        if page_text.iter().any(|text| !text.trim().is_empty()) {
-            return Ok(document_pages(page_text, 595.0, 842.0));
-        }
+        let sizes = word_page_sizes(&model, &layout);
+        return Ok(document_pages_with_sizes(page_text, &sizes));
     }
 
     let text = document.text();
@@ -103,7 +178,35 @@ fn extract_word_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
             "Word document contains no searchable text",
         ));
     }
-    Ok(document_pages(vec![text], 595.0, 842.0))
+    let page = document.model().setup.page;
+    Ok(document_pages(vec![text], page.width_pt, page.height_pt))
+}
+
+fn word_page_sizes(model: &rwml::DocModel, layout: &rwml::LayoutPages) -> Vec<(f32, f32)> {
+    let page_count = layout.pages.max(1);
+    let final_page = model.setup.page;
+    let mut sizes = vec![(final_page.width_pt.max(1.0), final_page.height_pt.max(1.0)); page_count];
+    let mut section_start = 0;
+    for (block_index, block) in model.blocks.iter().enumerate() {
+        let Block::SectionBreak(setup) = block else {
+            continue;
+        };
+        let size = (setup.page.width_pt.max(1.0), setup.page.height_pt.max(1.0));
+        for page_index in section_start..block_index {
+            if let Some(page_number) = layout
+                .block_pages
+                .get(page_index)
+                .copied()
+                .flatten()
+                .and_then(|page| page.checked_sub(1))
+                && let Some(page_size) = sizes.get_mut(page_number)
+            {
+                *page_size = size;
+            }
+        }
+        section_start = block_index.saturating_add(1);
+    }
+    sizes
 }
 
 fn append_word_block_text(block: &Block, output: &mut String) {
@@ -197,48 +300,7 @@ fn append_pptx_paragraphs(paragraphs: &[TextParagraph], output: &mut String) {
 }
 
 fn extract_spreadsheet_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
-    let mut workbook =
-        open_workbook_auto(path).map_err(|error| ScanError::archive(path, error.to_string()))?;
-    let sheet_names = workbook.sheet_names().to_owned();
-    let mut pages = Vec::with_capacity(sheet_names.len().max(1));
-    for sheet_name in sheet_names {
-        let Ok(range) = workbook.worksheet_range(&sheet_name) else {
-            continue;
-        };
-        let mut text = String::with_capacity(range.get_size().0.saturating_mul(32));
-        text.push_str(&sheet_name);
-        text.push('\n');
-        for row in range.rows() {
-            for (index, cell) in row.iter().enumerate() {
-                if index > 0 {
-                    text.push('\t');
-                }
-                text.push_str(&spreadsheet_cell(cell));
-            }
-            text.push('\n');
-        }
-        pages.push(text);
-    }
-    if pages.is_empty() {
-        return Err(ScanError::extraction(
-            path,
-            "spreadsheet contains no readable worksheets",
-        ));
-    }
-    Ok(document_pages(pages, 1200.0, 800.0))
-}
-
-fn spreadsheet_cell(cell: &Data) -> String {
-    match cell {
-        Data::Int(value) => value.to_string(),
-        Data::Float(value) => value.to_string(),
-        Data::String(value) => value.clone(),
-        Data::Bool(value) => value.to_string(),
-        Data::DateTime(value) => value.to_string(),
-        Data::DateTimeIso(value) | Data::DurationIso(value) => value.clone(),
-        Data::Error(error) => format!("#ERROR:{error:?}"),
-        Data::Empty => String::new(),
-    }
+    super::spreadsheet::extract_spreadsheet_pages(path)
 }
 
 fn extract_access_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
@@ -431,6 +493,25 @@ fn document_pages(texts: Vec<String>, width: f32, height: f32) -> Vec<DocumentPa
             height,
             text,
             source: PageSource::Converted,
+            table: None,
+        })
+        .collect()
+}
+
+fn document_pages_with_sizes(texts: Vec<String>, sizes: &[(f32, f32)]) -> Vec<DocumentPage> {
+    texts
+        .into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let (width, height) = sizes.get(index).copied().unwrap_or((595.0, 842.0));
+            DocumentPage {
+                page_number: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                width,
+                height,
+                text,
+                source: PageSource::Converted,
+                table: None,
+            }
         })
         .collect()
 }
@@ -483,6 +564,66 @@ mod tests {
 
         assert!(!pages.is_empty());
         assert!(pages.iter().any(|page| page.text.contains("WORDNEEDLE")));
+    }
+
+    #[test]
+    fn word_font_priority_prefers_regular_liberation_faces_before_secondary_faces() {
+        let mut paths = [
+            Path::new("LiberationMono-Bold.ttf"),
+            Path::new("NotoSansSC-Regular.otf"),
+            Path::new("LiberationSerif-Regular.ttf"),
+            Path::new("LiberationSans-Regular.ttf"),
+            Path::new("LiberationSans-Bold.ttf"),
+        ];
+        paths.sort_by_key(|path| font_path_priority(path));
+
+        let names = paths
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec![
+                "LiberationSans-Regular.ttf",
+                "LiberationSerif-Regular.ttf",
+                "NotoSansSC-Regular.otf",
+                "LiberationSans-Bold.ttf",
+                "LiberationMono-Bold.ttf",
+            ]
+        );
+    }
+
+    #[test]
+    fn word_page_sizes_follow_section_and_final_page_setup() {
+        let mut model = rwml::DocModel::default();
+        model.setup.page.width_pt = 612.0;
+        model.setup.page.height_pt = 792.0;
+        model.blocks = vec![
+            Block::PageBreak,
+            Block::SectionBreak(rwml::SectionSetup {
+                page: rwml::PageSetup {
+                    width_pt: 450.0,
+                    height_pt: 400.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            Block::PageBreak,
+            Block::PageBreak,
+        ];
+        let layout = rwml::LayoutPages {
+            pages: 2,
+            block_pages: vec![Some(1), Some(2), Some(2), Some(2)],
+            page_fields: Vec::new(),
+        };
+
+        let sizes = word_page_sizes(&model, &layout);
+
+        assert_eq!(sizes, vec![(450.0, 400.0), (612.0, 792.0)]);
     }
 
     #[test]

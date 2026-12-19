@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use lofty::prelude::{Accessor, TaggedFileExt};
 use regex::Regex;
 
+use crate::config::SpeechLanguage;
 use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{
     DocumentId, DocumentPage, ExtractedDocument, HitKind, MediaSegment, PageSource, ViewerKind,
@@ -24,6 +25,7 @@ pub struct MediaScanner {
     tesseract_languages: Option<String>,
     frame_ocr_enabled: bool,
     transcription_enabled: bool,
+    speech_language: SpeechLanguage,
 }
 
 impl Default for MediaScanner {
@@ -39,6 +41,7 @@ impl MediaScanner {
             tesseract_languages,
             frame_ocr_enabled: true,
             transcription_enabled: false,
+            speech_language: SpeechLanguage::Auto,
         }
     }
 
@@ -49,6 +52,12 @@ impl MediaScanner {
 
     pub fn with_transcription(mut self, enabled: bool) -> Self {
         self.transcription_enabled = enabled;
+        self
+    }
+
+    /// Selects the spoken language passed to the local speech recognizer.
+    pub fn with_speech_language(mut self, language: SpeechLanguage) -> Self {
+        self.speech_language = language;
         self
     }
 }
@@ -98,6 +107,7 @@ impl Scanner for MediaScanner {
                     height: 0.0,
                     text: content,
                     source: PageSource::TextLayer,
+                    table: None,
                 }],
                 media_segments: segments,
             }));
@@ -149,7 +159,12 @@ impl Scanner for MediaScanner {
             .skip(1)
             .any(|segment| !segment.text.trim().is_empty());
         if self.transcription_enabled && !has_timed_text {
-            segments.extend(transcribe_media(path, info.family, cancelled));
+            segments.extend(transcribe_media(
+                path,
+                info.family,
+                self.speech_language,
+                cancelled,
+            ));
         }
         if info.family == FormatFamily::Video
             && self.frame_ocr_enabled
@@ -183,6 +198,7 @@ impl Scanner for MediaScanner {
 fn transcribe_media(
     path: &Path,
     family: FormatFamily,
+    language: SpeechLanguage,
     cancelled: &Arc<AtomicBool>,
 ) -> Vec<MediaSegment> {
     if cancelled.load(Ordering::Relaxed) {
@@ -197,11 +213,23 @@ fn transcribe_media(
     }
     let whisper = configured_executable("FIND_PLUS_WHISPER_CLI", "whisper-cli");
     let ffmpeg = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
+    transcribe_media_with_tools(path, family, language, cancelled, &whisper, &ffmpeg, &model)
+}
+
+fn transcribe_media_with_tools(
+    path: &Path,
+    family: FormatFamily,
+    language: SpeechLanguage,
+    cancelled: &Arc<AtomicBool>,
+    whisper: &Path,
+    ffmpeg: &Path,
+    model: &Path,
+) -> Vec<MediaSegment> {
     let Ok(temporary) = tempfile::tempdir() else {
         return Vec::new();
     };
     let audio_path = temporary.path().join("audio.wav");
-    let output = Command::new(&ffmpeg)
+    let output = Command::new(ffmpeg)
         .arg("-v")
         .arg("error")
         .arg("-i")
@@ -228,7 +256,7 @@ fn transcribe_media(
         .arg("-of")
         .arg(&transcript_prefix)
         .arg("-l")
-        .arg("auto")
+        .arg(language.whisper_code())
         .arg("-t")
         .arg("2")
         .arg("-bs")
@@ -690,5 +718,59 @@ mod tests {
             .find(|segment| segment.text.to_ascii_lowercase().contains("country"))
             .expect("spoken country keyword");
         assert!(country.end_ms > country.start_ms);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn selected_speech_language_is_passed_to_whisper() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempdir().expect("transcription workspace");
+        let audio_path = directory.path().join("speech.wav");
+        let model = directory.path().join("ggml-base.bin");
+        let ffmpeg = directory.path().join("ffmpeg");
+        let whisper = directory.path().join("whisper-cli");
+        fs::write(&audio_path, b"audio").expect("audio fixture");
+        fs::write(&model, b"model").expect("model fixture");
+        fs::write(&ffmpeg, "#!/bin/sh\nexit 0\n").expect("fake ffmpeg");
+        fs::write(
+            &whisper,
+            r#"#!/bin/sh
+output=
+language=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -of) output="$2"; shift 2 ;;
+    -l) language="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -n "$output" ] || exit 1
+printf '{"transcription":[{"offsets":{"from":1250,"to":3000},"text":"idioma %s"}]}' "$language" > "$output.json"
+"#,
+        )
+        .expect("fake whisper");
+        for executable in [&ffmpeg, &whisper] {
+            let mut permissions = fs::metadata(executable)
+                .expect("executable metadata")
+                .permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(executable, permissions).expect("executable mode");
+        }
+
+        let segments = transcribe_media_with_tools(
+            &audio_path,
+            FormatFamily::Audio,
+            SpeechLanguage::Spanish,
+            &Arc::new(AtomicBool::new(false)),
+            &whisper,
+            &ffmpeg,
+            &model,
+        );
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].text, "idioma es");
+        assert_eq!(segments[0].start_ms, 1_250);
+        assert_eq!(segments[0].end_ms, 3_000);
     }
 }

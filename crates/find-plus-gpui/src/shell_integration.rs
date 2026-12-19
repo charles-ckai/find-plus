@@ -13,39 +13,41 @@ use std::path::PathBuf;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::process::Command;
 
-const MENU_LABEL: &str = "使用 find+ 打开";
+use crate::i18n::{self, Language};
 
 /// Installs the current executable's file-browser integration on a background thread.
-pub fn install_in_background() {
+pub fn install_in_background(language: Language) {
     let Ok(executable) = std::env::current_exe() else {
         return;
     };
+    let label = i18n::open_with_find(language);
+    let description = i18n::open_with_find_description(language);
     let _ = std::thread::Builder::new()
         .name("find-plus-shell-integration".to_owned())
         .spawn(move || {
-            let _ = install(&executable);
+            let _ = install(&executable, &label, &description);
         });
 }
 
-fn install(executable: &Path) -> Result<(), String> {
+fn install(executable: &Path, label: &str, description: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        return install_windows(executable);
+        return install_windows(executable, label);
     }
     #[cfg(target_os = "macos")]
     {
-        return install_macos(executable);
+        return install_macos(executable, label);
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        return install_linux(executable);
+        return install_linux(executable, label, description);
     }
     #[allow(unreachable_code)]
     Ok(())
 }
 
 #[cfg(target_os = "windows")]
-fn install_windows(executable: &Path) -> Result<(), String> {
+fn install_windows(executable: &Path, label: &str) -> Result<(), String> {
     let executable = executable.to_string_lossy();
     let quoted_executable = format!("\"{executable}\"");
     let icon = format!("{quoted_executable},0");
@@ -65,7 +67,7 @@ fn install_windows(executable: &Path) -> Result<(), String> {
     ];
 
     for (key, command) in entries {
-        run_reg(&["add", key, "/ve", "/t", "REG_SZ", "/d", MENU_LABEL, "/f"])?;
+        run_reg(&["add", key, "/ve", "/t", "REG_SZ", "/d", label, "/f"])?;
         run_reg(&["add", key, "/v", "Icon", "/t", "REG_SZ", "/d", &icon, "/f"])?;
         run_reg(&[
             "add",
@@ -98,9 +100,9 @@ fn run_reg(arguments: &[&str]) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn install_macos(executable: &Path) -> Result<(), String> {
+fn install_macos(executable: &Path, label: &str) -> Result<(), String> {
     let home = home_directory()?;
-    write_macos_bundle(&home, executable)?;
+    write_macos_bundle(&home, executable, label)?;
     let _ = Command::new("/System/Library/CoreServices/pbs")
         .arg("-flush")
         .status();
@@ -108,22 +110,32 @@ fn install_macos(executable: &Path) -> Result<(), String> {
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
-fn write_macos_bundle(home: &Path, executable: &Path) -> Result<(), String> {
+fn write_macos_bundle(home: &Path, executable: &Path, label: &str) -> Result<(), String> {
+    for language in Language::ALL {
+        let stale_label = i18n::open_with_find(language);
+        if stale_label != label {
+            let _ = fs::remove_dir_all(
+                home.join("Library/Services")
+                    .join(format!("{stale_label}.workflow")),
+            );
+        }
+    }
     let contents = home
         .join("Library/Services")
-        .join(format!("{MENU_LABEL}.workflow/Contents"));
+        .join(format!("{label}.workflow/Contents"));
     let launcher = home
         .join("Library/Application Support/find+")
         .join("open-with-find-plus.sh");
 
-    write_file(&contents.join("Info.plist"), macos_service_info())?;
+    write_file(&contents.join("Info.plist"), &macos_service_info(label))?;
     write_file(&contents.join("document.wflow"), macos_workflow())?;
     write_executable(&launcher, &macos_launcher(executable))
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
-fn macos_service_info() -> &'static str {
-    r#"<?xml version="1.0" encoding="UTF-8"?>
+fn macos_service_info(label: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -141,7 +153,7 @@ fn macos_service_info() -> &'static str {
       <key>NSMenuItem</key>
       <dict>
         <key>default</key>
-        <string>使用 find+ 打开</string>
+        <string>{}</string>
       </dict>
       <key>NSMessage</key>
       <string>runWorkflowAsService</string>
@@ -158,7 +170,9 @@ fn macos_service_info() -> &'static str {
   </array>
 </dict>
 </plist>
-"#
+"#,
+        xml_escape(label)
+    )
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -301,7 +315,7 @@ fn home_directory() -> Result<PathBuf, String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn install_linux(executable: &Path) -> Result<(), String> {
+fn install_linux(executable: &Path, label: &str, description: &str) -> Result<(), String> {
     let data_root = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| {
@@ -310,22 +324,39 @@ fn install_linux(executable: &Path) -> Result<(), String> {
                 .map(|home| home.join(".local/share"))
         })
         .ok_or_else(|| "neither XDG_DATA_HOME nor HOME is set".to_owned())?;
-    write_linux_integration(&data_root, executable)
+    write_linux_integration(&data_root, executable, label, description)
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn write_linux_integration(data_root: &Path, executable: &Path) -> Result<(), String> {
-    let nautilus = data_root.join("nautilus/scripts/使用 find+ 打开.sh");
+fn write_linux_integration(
+    data_root: &Path,
+    executable: &Path,
+    label: &str,
+    description: &str,
+) -> Result<(), String> {
+    for language in Language::ALL {
+        let stale_label = i18n::open_with_find(language);
+        if stale_label != label {
+            let _ = fs::remove_file(
+                data_root
+                    .join("nautilus/scripts")
+                    .join(format!("{stale_label}.sh")),
+            );
+        }
+    }
+    let nautilus = data_root
+        .join("nautilus/scripts")
+        .join(format!("{label}.sh"));
     write_executable(&nautilus, &nautilus_script(executable))?;
 
     let dolphin = data_root.join("kio/servicemenus/find-plus-open-folder.desktop");
-    write_executable(&dolphin, &dolphin_service(executable))?;
+    write_executable(&dolphin, &dolphin_service(executable, label))?;
 
     let dolphin5 = data_root.join("kservices5/ServiceMenus/find-plus-open-folder.desktop");
-    write_executable(&dolphin5, &dolphin_service(executable))?;
+    write_executable(&dolphin5, &dolphin_service(executable, label))?;
 
     let nemo = data_root.join("nemo/actions/find-plus-open-folder.nemo_action");
-    write_file(&nemo, &nemo_action(executable))
+    write_file(&nemo, &nemo_action(executable, label, description))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -357,7 +388,7 @@ fi
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn dolphin_service(executable: &Path) -> String {
+fn dolphin_service(executable: &Path, label: &str) -> String {
     format!(
         r#"[Desktop Entry]
 Type=Service
@@ -368,7 +399,7 @@ Actions=openFolder;
 X-KDE-Priority=TopLevel
 
 [Desktop Action openFolder]
-Name={MENU_LABEL}
+Name={label}
 Icon=system-search
 Exec={} %f
 "#,
@@ -377,12 +408,12 @@ Exec={} %f
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn nemo_action(executable: &Path) -> String {
+fn nemo_action(executable: &Path, label: &str, description: &str) -> String {
     format!(
         r#"[Nemo Action]
 Active=true
-Name={MENU_LABEL}
-Comment=打开当前文件夹并建立本地搜索
+Name={label}
+Comment={description}
 Exec={} %F
 Icon-Name=system-search
 Selection=Any
@@ -391,6 +422,16 @@ Quote=double
 "#,
         desktop_exec_quote(executable)
     )
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 #[cfg(unix)]
@@ -439,12 +480,13 @@ mod tests {
     fn macos_bundle_registers_a_folder_quick_action() {
         let home = tempfile::tempdir().expect("home");
         let executable = Path::new("/Applications/find+.app/Contents/MacOS/find-plus");
-        write_macos_bundle(home.path(), executable).expect("write macOS integration");
+        let label = i18n::open_with_find(Language::English);
+        write_macos_bundle(home.path(), executable, &label).expect("write macOS integration");
 
         let bundle = home
             .path()
             .join("Library/Services")
-            .join(format!("{MENU_LABEL}.workflow/Contents"));
+            .join(format!("{label}.workflow/Contents"));
         let info = fs::read_to_string(bundle.join("Info.plist")).expect("Info.plist");
         let workflow = fs::read_to_string(bundle.join("document.wflow")).expect("document.wflow");
         let launcher = home
@@ -454,6 +496,7 @@ mod tests {
 
         assert!(info.contains("<string>public.folder</string>"));
         assert!(info.contains("<string>com.apple.finder</string>"));
+        assert!(info.contains("<string>Open with find+</string>"));
         assert!(workflow.contains("com.apple.Automator.fileSystemObject.folder"));
         assert!(workflow.contains("<integer>1</integer>"));
         assert!(launcher.contains("/Applications/find+.app/Contents/MacOS/find-plus"));
@@ -464,9 +507,15 @@ mod tests {
     fn linux_integration_installs_common_file_manager_actions() {
         let data = tempfile::tempdir().expect("data home");
         let executable = Path::new("/opt/find plus/find-plus");
-        write_linux_integration(data.path(), executable).expect("write Linux integration");
+        let label = i18n::open_with_find(Language::Spanish);
+        let description = i18n::open_with_find_description(Language::Spanish);
+        write_linux_integration(data.path(), executable, &label, &description)
+            .expect("write Linux integration");
 
-        let nautilus = data.path().join("nautilus/scripts/使用 find+ 打开.sh");
+        let nautilus = data
+            .path()
+            .join("nautilus/scripts")
+            .join(format!("{label}.sh"));
         let dolphin = data
             .path()
             .join("kio/servicemenus/find-plus-open-folder.desktop");
@@ -488,9 +537,12 @@ mod tests {
 
         let dolphin_text = fs::read_to_string(dolphin).expect("Dolphin service");
         assert!(dolphin_text.contains("MimeType=inode/directory;"));
+        assert!(dolphin_text.contains("Name=Abrir con find+"));
         assert!(dolphin_text.contains("Exec=\"/opt/find plus/find-plus\" %f"));
 
         let nemo_text = fs::read_to_string(nemo).expect("Nemo action");
+        assert!(nemo_text.contains("Name=Abrir con find+"));
+        assert!(nemo_text.contains("Comment=Abre la carpeta actual para una búsqueda local"));
         assert!(nemo_text.contains("Extensions=dir;"));
         assert!(nemo_text.contains("Exec=\"/opt/find plus/find-plus\" %F"));
     }

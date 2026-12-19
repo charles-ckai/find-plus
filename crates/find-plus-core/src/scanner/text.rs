@@ -48,6 +48,7 @@ impl Scanner for TextScanner {
                 height: 0.0,
                 text,
                 source: PageSource::TextLayer,
+                table: None,
             }],
             media_segments: Vec::new(),
         }))

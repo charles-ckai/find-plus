@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06",
+  "generatedAt": "2026-12-19",
   "target": {
     "os": "linux",
     "arch": "x86_64",
@@ -13,17 +13,21 @@
       "name": "Tesseract OCR",
       "version": "5.5.0",
       "role": "OCR for images, scanned PDF pages, and video keyframes",
-      "source": "Ubuntu 26.04 packages: tesseract-ocr, tesseract-ocr-chi-sim, tesseract-ocr-eng, tesseract-ocr-osd, libtesseract5",
+      "source": "Ubuntu 26.04 packages: tesseract-ocr, tesseract-ocr-chi-sim, tesseract-ocr-eng, tesseract-ocr-osd, libtesseract5; tessdata_fast commit 87416418657359cb625c412a48b6e1d6d41c29bd for chi_tra, spa, and jpn",
       "license": "Apache-2.0",
       "licenseFiles": [
-        "share/doc/tesseract-ocr/copyright"
+        "share/doc/tesseract-ocr/copyright",
+        "licenses/models/APACHE-2.0.txt"
       ],
       "files": {
         "bin/tesseract": "644efa639b77a21b1096a6ced155112f0c730d05c7db871d52f4b2eb16bdf42a",
         "lib/libtesseract.so.5.0.5": "53b8de203802e1fa28fbea711ea27e8227111cbfc87f27e3392a1b6fa57d00a3",
         "share/tesseract-ocr/5/tessdata/chi_sim.traineddata": "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730",
+        "share/tesseract-ocr/5/tessdata/chi_tra.traineddata": "529c5b5797d64b126065cd55f2bb4c7fd7b15790798091b1ff259941a829330b",
         "share/tesseract-ocr/5/tessdata/eng.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
-        "share/tesseract-ocr/5/tessdata/osd.traineddata": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
+        "share/tesseract-ocr/5/tessdata/jpn.traineddata": "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d",
+        "share/tesseract-ocr/5/tessdata/osd.traineddata": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
+        "share/tesseract-ocr/5/tessdata/spa.traineddata": "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
       }
     },
     {
@@ -54,6 +58,32 @@
       ],
       "files": {
         "fonts/NotoSansSC-Regular.otf": "faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9"
+      }
+    },
+    {
+      "id": "liberation-fonts",
+      "name": "Liberation Fonts",
+      "version": "2.1.5",
+      "role": "Metric-compatible Latin fonts for Arial, Times New Roman, and Courier New layout",
+      "source": "Ubuntu 26.04 package fonts-liberation 1:2.1.5-3; upstream https://github.com/liberationfonts/liberation-fonts",
+      "license": "OFL-1.1",
+      "licenseFiles": [
+        "licenses/fonts/Liberation.txt",
+        "licenses/fonts/OFL.txt"
+      ],
+      "files": {
+        "fonts/LiberationMono-Bold.ttf": "50464e64aaadea741fb9516748aee296d570439406be11d63df22294e77ba867",
+        "fonts/LiberationMono-BoldItalic.ttf": "291872531f0e8013df602c412fc570241860e41b1fa1b7972537c27a19024d4d",
+        "fonts/LiberationMono-Italic.ttf": "35c3116d4366eb0e58494d8e432d4ee0c60c5735c7f775ffc096008bd2907c74",
+        "fonts/LiberationMono-Regular.ttf": "d18235f1e874771f4eaec3ddd6ddb4db849d334bdc6930c5c2185d9344834e62",
+        "fonts/LiberationSans-Bold.ttf": "b72c65e551d653b54217ffad0d1454ce0657e4e8d4a28bcc79e0acd2598f4bf3",
+        "fonts/LiberationSans-BoldItalic.ttf": "64263238517af60213cdb469165fc7e9acd0c09c35f4155f924a379f97125a57",
+        "fonts/LiberationSans-Italic.ttf": "4ccb79043bd3a6d131b5a53901abb21261b1417f6052b38a9fa9716a4e5a3d81",
+        "fonts/LiberationSans-Regular.ttf": "075e71be4c58beda172ecb574a799308f04c3d054c6a5b7434954d3b0f1b28d8",
+        "fonts/LiberationSerif-Bold.ttf": "bb033fae52dcbf67a55494a08829aaa788324624d72a195af7f93da3061c928f",
+        "fonts/LiberationSerif-BoldItalic.ttf": "10ec0fa22bc6f12a239d600c051752884d155997aafd19ebc24c4f4a8d2b98d0",
+        "fonts/LiberationSerif-Italic.ttf": "c1882fbb05e78537b9c39dad3c07c4f231c987a3747b20c8745737aed50cd488",
+        "fonts/LiberationSerif-Regular.ttf": "350f4ffd773cae53560c63dca3d89a5070595614fde12f772bf43feb63d81064"
       }
     },
     {
@@ -179,21 +209,31 @@
     }
   ],
   "verification": {
-    "date": "2026-12-04",
+    "date": "2026-12-19",
     "coreTests": {
       "command": "source runtime/linux-x64/env.sh && FIND_PLUS_OCR_TEST_IMAGE=/tmp/office-ocr.png cargo test -p find-plus-core",
-      "passed": 44,
+      "passed": 68,
+      "failed": 0
+    },
+    "gpuiLibTests": {
+      "passed": 25,
       "failed": 0
     },
     "gpuiUiTests": {
-      "passed": 3,
+      "passed": 11,
       "failed": 0
     },
     "gpuiScreenshotTests": {
-      "passed": 14,
+      "passed": 15,
       "failed": 0,
-      "screenshots": 60,
+      "screenshots": 66,
       "directory": "screenshots/final-v2"
+    },
+    "scopePickerScreenshotTests": {
+      "passed": 1,
+      "failed": 0,
+      "screenshots": 7,
+      "directory": "screenshots/scope-picker"
     },
     "runtimePacks": {
       "fullDirectoryMb": 2400,
@@ -206,11 +246,18 @@
     "ocr": {
       "languages": [
         "chi_sim",
+        "chi_tra",
         "eng",
+        "jpn",
+        "spa",
         "osd"
       ],
+      "autoSelectionUsesTsvConfidence": true,
+      "simplifiedChinesePageRecognized": true,
+      "traditionalChinesePageRecognized": true,
       "englishPageRecognized": true,
-      "chinesePageRecognized": true
+      "spanishPageRecognized": true,
+      "japanesePageRecognized": true
     },
     "libreOffice": {
       "englishHtmlToPdf": true,

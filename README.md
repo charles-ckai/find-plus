@@ -1,6 +1,14 @@
 # find+
 
-find+ 是一个基于 Rust 与 GPUI 的本地搜索桌面应用。工作区实现目录搜索、持久化全文索引、PDF 与 Word/PowerPoint 页面预览、Excel/Access/Project 表格查看、OCR、字幕时段、图片相似度和音频相似度检索。Word、PowerPoint、Excel 和 Access 在进程内解析；Project 由同目录的独立 helper 解析。应用不需要 LibreOffice。
+find+ 是一个基于 Rust 与 GPUI 的本地搜索桌面应用。工作区实现目录搜索、持久化全文索引、PDF 与 Word/PowerPoint 页面预览、Excel/Access/Project 表格查看、OCR、字幕时段、图片相似度和音频相似度检索。Word、PowerPoint、Excel 和 Access 在进程内解析；Project 由同目录的独立 helper 解析。Word 预览在进入 `rwml` 前按 OOXML 页面尺寸、图片尺寸、修订标记、表格边框和字体别名做兼容处理；PowerPoint 注册 Office 字体别名；Excel 查看器显示合并单元格、填充、字体、边框和真实行列尺寸，并按文本内容与字号自动确定最小列宽和行高，避免单元格文字被上下左右裁切；拖动列标题或行标题边界可像 Excel 一样调整列宽和行高，复制时沿用当前尺寸。应用不需要 LibreOffice。
+
+界面支持简体中文、繁体中文、英文、西班牙语和日语，可在“设置 → 外观”或活动栏“设置”和主题按钮之间的语言按钮即时切换并持久化。
+
+内容识别语言在“设置 → 内容识别”中独立配置。图片、扫描 PDF 和视频关键帧的 OCR 语言使用复选框，可多选简中、繁中、英文、西班牙文和日文；多选时按 Tesseract TSV 置信度比较候选模型并选择最佳结果。无字幕的音频与视频音轨可将 Whisper 限定为自动、中文、英文、西班牙文或日文。更改识别设置后，旧索引会明确标记为需要重建，实时扫描立即使用新设置。
+
+搜索侧栏的包含与排除区域既可输入 glob 通配符或精确文件/文件夹路径，也可打开工作区递归树多选对话框：文件夹可展开查看子文件夹和文件，并支持按路径筛选、多选和逐项取消。侧栏已选范围固定为单行摘要，点击可展开 Popover 查看全部已选项并逐项移除；启动搜索时与手输规则合并，文件夹自动转换为递归 glob，文件名中的 `* ? [ ] { } ,` 按字面转义。
+
+右侧查看器支持所有可见元素的选择与复制。文本可直接选区，表格可选择单元格、行、列或整表；PDF、Word 和 PowerPoint 页面中的文字、表格、图片、矢量图形、图表、占位符、批注以及无法细分解析的复合/厂商对象都进入同一页面对象选择层，支持单击、`Shift`/`Ctrl` 多选、拖动框选、`Ctrl+A` 和 `Ctrl+C`。工具栏、右键菜单和快捷键均复制当前选区。结构化文本、表格和矢量图形分别序列化为 HTML/RTF/TSV/SVG；Windows 系统剪贴板还会写入 `CF_HTML`、`Rich Text Format`、`CF_UNICODETEXT`、`CF_DIB`、`PNG` 和 `image/svg+xml`。复杂对象的可编辑语义无法从文件格式可靠恢复时，以对象级渲染裁剪作为视觉回退，保证元素仍可完整选择和复制。
 
 ## 项目结构
 
@@ -69,6 +77,7 @@ Windows x64 运行时由 [`runtime/windows-x64/download-runtime.ps1`](runtime/wi
 - Linux：安装 Nautilus 脚本、Nemo Action 和 Dolphin Service Menu。
 
 激活入口后会启动 `find-plus <folder>`，将目录设为搜索根目录、加载文件树并切换到搜索页。
+文件浏览器菜单名称和说明跟随当前界面语言；切换语言时旧语言入口会被替换。
 
 ## 已验证命令
 
@@ -81,7 +90,7 @@ cargo test -p find-plus-gpui --features test-support
 cargo check --workspace --all-targets
 ```
 
-GPUI 无头 UI 测试位于 [`tests/ui.rs`](crates/find-plus-gpui/tests/ui.rs)，覆盖搜索、结果打开、文本定位、标签关闭和设置页导航。
+GPUI 无头 UI 测试位于 [`tests/ui.rs`](crates/find-plus-gpui/tests/ui.rs)，覆盖搜索、结果打开、文本定位、标签关闭、设置页导航、五种界面语言即时切换、OCR 与语音识别语言切换、工作区递归树范围多选、单行已选摘要、全部已选 Popover 与手输 glob 合并、文本/表格/图片/页面对象的键盘选择复制，以及表格列宽/行高拖动调整。范围多选器截图见 [`screenshots/scope-picker/`](screenshots/scope-picker/README.md)，全元素选择与表格调整截图见 [`screenshots/final-v2/`](screenshots/final-v2/README.md)。
 
 ## 发行包
 
@@ -136,7 +145,7 @@ Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 
 | Office 中文字体 | 运行时 Noto Sans SC | `FIND_PLUS_OFFICE_FONT` |
 | Project 任务解析 | 同目录 `find-plus-project-helper` | `FIND_PLUS_PROJECT_HELPER` |
 | OCR | `tesseract` | `FIND_PLUS_TESSERACT` |
-| OCR 语言 | `chi_sim+eng` | `FIND_PLUS_TESSERACT_LANGS` |
+| OCR 语言 | `chi_sim+chi_tra+eng+spa+jpn` | `FIND_PLUS_TESSERACT_LANGS` |
 | OCR 数据目录 | 运行时 `share/` | `TESSDATA_PREFIX` |
 | 媒体探测、字幕、关键帧 | `ffmpeg` | `FIND_PLUS_FFMPEG` |
 | 音频播放 | `ffplay`，Linux 回退 PulseAudio | `FIND_PLUS_FFPLAY` |
@@ -165,7 +174,9 @@ Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 
 - 每次索引查询先执行增量文件对账，再读取已提交索引；实时扫描同时运行以覆盖未建库文件。
 - 图片相似度使用本地颜色/布局指纹；音频相似度使用本地能量包络和过零率指纹。它们是完全离线的基础相似检索，可替换为 SigLIP/CLAP 本地模型。
 - 关键字图片检索来自 OCR；媒体关键字检索来自字幕、转写 sidecar、媒体标签和视频关键帧 OCR。
-- 自然语言图片/视频语义检索使用本地 SigLIP 2 模型；语音关键词使用 Whisper；未配置模型时不会伪造语义相似结果。
+- 包含与排除规则支持手输 glob/精确路径，以及从当前工作区递归树多选文件和文件夹；侧栏以单行摘要加 Popover 管理已选项，文件夹映射为 `<path>/**`，特殊字符按字面转义后与手输规则合并。同一规则约束实时文本搜索、持久化索引搜索、语义搜索和相似图片/相似音频搜索，且排除优先于包含。
+- 自然语言图片/视频语义检索使用本地 SigLIP 2 模型；语音关键词使用 Whisper，并可显式指定中文、英文、西班牙文或日文；未配置模型时不会伪造语义相似结果。
+- Tantivy 使用 Unicode 2–3 字 n-gram 和重音折叠，中文、繁体中文、日文和西班牙语正文可直接参与持久化索引检索；`espanola` 也能命中 `española`。
 
 ## 数据位置
 

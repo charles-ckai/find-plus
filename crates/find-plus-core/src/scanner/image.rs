@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::config::OcrLanguage;
 use crate::formats::FormatFamily;
 use crate::model::{DocumentId, DocumentPage, ExtractedDocument, PageSource, ViewerKind};
 
@@ -46,7 +47,7 @@ impl ImageScanner {
         self.languages
             .clone()
             .or_else(|| std::env::var("FIND_PLUS_TESSERACT_LANGS").ok())
-            .unwrap_or_else(|| "chi_sim+eng".to_owned())
+            .unwrap_or_else(|| OcrLanguage::Auto.tessdata_codes().to_owned())
     }
 }
 
@@ -95,6 +96,7 @@ impl Scanner for ImageScanner {
                 height,
                 text,
                 source: PageSource::Ocr,
+                table: None,
             }],
             media_segments: Vec::new(),
         }))

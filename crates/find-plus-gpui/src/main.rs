@@ -13,10 +13,13 @@ use gpui_kit::{
 };
 
 use find_plus_gpui::actions::register_keybindings;
-use find_plus_gpui::{Workspace, i18n, shell_integration, theme};
+use find_plus_gpui::{Workspace, i18n, i18n::Language, shell_integration, theme};
 
 fn main() {
-    shell_integration::install_in_background();
+    let initial_config = AppConfig::load(&config_path()).unwrap_or_default();
+    let initial_language = Language::from_config(&initial_config.language);
+    i18n::set_language(initial_language);
+    shell_integration::install_in_background(initial_language);
     let initial_root = std::env::args_os().nth(1).map(PathBuf::from);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -24,6 +27,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_app_identity("com.findplus.desktop", "find+");
             let config = AppConfig::load(&config_path()).unwrap_or_default();
+            i18n::set_language(Language::from_config(&config.language));
             let dark = matches!(
                 config.theme,
                 ThemePreference::Dark | ThemePreference::System

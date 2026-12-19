@@ -17,7 +17,7 @@ use tantivy::schema::{
     Field, IndexRecordOption, STORED, STRING, Schema, TantivyDocument, TextFieldIndexing,
     TextOptions, Value,
 };
-use tantivy::tokenizer::{LowerCaser, NgramTokenizer, TextAnalyzer};
+use tantivy::tokenizer::{AsciiFoldingFilter, LowerCaser, NgramTokenizer, TextAnalyzer};
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, Term};
 use thiserror::Error;
 
@@ -29,8 +29,8 @@ use crate::privacy::SensitiveFilePolicy;
 use crate::query::CompiledQuery;
 use crate::scanner::{ScanError, ScannerRegistry, match_document};
 
-const INDEX_SCHEMA_VERSION: u64 = 1;
-const EXTRACTOR_VERSION: u64 = 1;
+const INDEX_SCHEMA_VERSION: u64 = 2;
+const EXTRACTOR_VERSION: u64 = 2;
 const WRITER_MEMORY_BYTES: usize = 50_000_000;
 
 /// Index failures surfaced to the application.
@@ -65,9 +65,11 @@ struct FileStamp {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 struct IndexManifest {
     schema_version: u64,
     extractor_version: u64,
+    extraction_signature: String,
     revision: u64,
     documents: BTreeMap<String, FileStamp>,
 }
@@ -77,6 +79,7 @@ impl Default for IndexManifest {
         Self {
             schema_version: INDEX_SCHEMA_VERSION,
             extractor_version: EXTRACTOR_VERSION,
+            extraction_signature: String::new(),
             revision: 0,
             documents: BTreeMap::new(),
         }
@@ -147,7 +150,8 @@ impl WorkspaceIndex {
         let base_path = base_path.as_ref().to_path_buf();
         std::fs::create_dir_all(&base_path)?;
         let manifest_path = manifest_path(&base_path);
-        let manifest = load_manifest(&manifest_path)?;
+        let manifest_exists = manifest_path.is_file();
+        let mut manifest = load_manifest(&manifest_path)?;
         if manifest.schema_version != INDEX_SCHEMA_VERSION
             || manifest.extractor_version != EXTRACTOR_VERSION
         {
@@ -155,6 +159,15 @@ impl WorkspaceIndex {
                 "schema {}, extractor {}",
                 manifest.schema_version, manifest.extractor_version
             )));
+        }
+        let extraction_signature = scanners.extraction_signature().to_owned();
+        if manifest_exists && manifest.extraction_signature != extraction_signature {
+            return Err(IndexError::RebuildRequired(
+                "OCR or speech recognition settings changed".to_owned(),
+            ));
+        }
+        if !manifest_exists {
+            manifest.extraction_signature = extraction_signature;
         }
 
         let index_path = base_path.join("text-index");
@@ -352,6 +365,7 @@ impl WorkspaceIndex {
         self.writer.commit()?;
         self.reader.reload()?;
         self.manifest = IndexManifest {
+            extraction_signature: self.scanners.extraction_signature().to_owned(),
             revision: self.manifest.revision.saturating_add(1),
             ..IndexManifest::default()
         };
@@ -494,6 +508,7 @@ fn register_tokenizers(index: &Index) -> Result<(), IndexError> {
             .map_err(|error| IndexError::RebuildRequired(error.to_string()))?,
     )
     .filter(LowerCaser)
+    .filter(AsciiFoldingFilter)
     .build();
     index.tokenizers().register("find_plus_ngram", tokenizer);
     Ok(())
@@ -847,6 +862,69 @@ mod tests {
 
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].relative_path, PathBuf::from("main.rs"));
+    }
+
+    #[test]
+    fn indexed_search_matches_supported_cjk_and_accented_text() {
+        let workspace = tempdir().expect("workspace");
+        let data = tempdir().expect("data");
+        fs::write(
+            workspace.path().join("languages.txt"),
+            "简体中文关键词\n繁體中文關鍵詞\n日本語の検索\nbúsqueda española\n",
+        )
+        .expect("write multilingual text");
+        let mut index =
+            WorkspaceIndex::open_or_create(data.path(), ScannerRegistry::with_default_scanners())
+                .expect("open");
+        sync_index(&mut index, workspace.path());
+
+        for query in [
+            "中文关键词",
+            "中文關鍵詞",
+            "日本語",
+            "española",
+            "ESPAÑOLA",
+            "espanola",
+            "ESPANOLA",
+        ] {
+            let results = index
+                .search(&SearchQuery::new(workspace.path().to_path_buf(), query), 20)
+                .unwrap_or_else(|error| panic!("search {query}: {error}"));
+            assert_eq!(results.len(), 1, "query {query} should find the file");
+        }
+    }
+
+    #[test]
+    fn changing_recognition_language_requires_index_rebuild() {
+        let workspace = tempdir().expect("workspace");
+        let data = tempdir().expect("data");
+        fs::write(workspace.path().join("notes.txt"), "needle\n").expect("write");
+        let original = ScannerRegistry::with_recognition_options(
+            None,
+            Some("chi_sim+eng".to_owned()),
+            true,
+            false,
+            crate::SpeechLanguage::Auto,
+        );
+        {
+            let mut index = WorkspaceIndex::open_or_create(data.path(), original)
+                .expect("create multilingual index");
+            sync_index(&mut index, workspace.path());
+        }
+
+        let changed = ScannerRegistry::with_recognition_options(
+            None,
+            Some("jpn+eng".to_owned()),
+            true,
+            false,
+            crate::SpeechLanguage::Japanese,
+        );
+        let error = match WorkspaceIndex::open_or_create(data.path(), changed) {
+            Ok(_) => panic!("changed recognition settings must invalidate the index"),
+            Err(error) => error,
+        };
+
+        assert!(matches!(error, IndexError::RebuildRequired(_)));
     }
 
     #[test]

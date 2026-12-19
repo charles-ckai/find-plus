@@ -1,8 +1,11 @@
 //! Version-tolerant application configuration.
 
+use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
 /// Theme preference selected in Settings.
@@ -14,6 +17,268 @@ pub enum ThemePreference {
     Light,
     Dark,
 }
+
+/// Language used for OCR of images, scanned pages, and video frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OcrLanguage {
+    /// Try every bundled OCR language.
+    #[default]
+    Auto,
+    /// Simplified Chinese OCR data.
+    SimplifiedChinese,
+    /// Traditional Chinese OCR data.
+    TraditionalChinese,
+    /// English.
+    English,
+    /// Spanish OCR data.
+    Spanish,
+    /// Japanese OCR data.
+    Japanese,
+}
+
+impl OcrLanguage {
+    /// Languages in settings order.
+    pub const ALL: [Self; 6] = [
+        Self::Auto,
+        Self::SimplifiedChinese,
+        Self::TraditionalChinese,
+        Self::English,
+        Self::Spanish,
+        Self::Japanese,
+    ];
+
+    /// Stable locale code persisted by the application.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::SimplifiedChinese => "zh-CN",
+            Self::TraditionalChinese => "zh-TW",
+            Self::English => "en",
+            Self::Spanish => "es",
+            Self::Japanese => "ja",
+        }
+    }
+
+    /// Tesseract language data used for this language preference.
+    pub const fn tessdata_codes(self) -> &'static str {
+        match self {
+            Self::Auto => "chi_sim+chi_tra+eng+spa+jpn",
+            Self::SimplifiedChinese => "chi_sim",
+            Self::TraditionalChinese => "chi_tra",
+            Self::English => "eng",
+            Self::Spanish => "spa",
+            Self::Japanese => "jpn",
+        }
+    }
+
+    /// Resolves supported or legacy Tesseract language identifiers.
+    pub fn from_tessdata_codes(value: &str) -> Option<Self> {
+        let normalized = value.trim().to_ascii_lowercase();
+        if normalized == Self::Auto.code() || normalized == Self::Auto.tessdata_codes() {
+            return Some(Self::Auto);
+        }
+
+        let codes = normalized
+            .split('+')
+            .map(str::trim)
+            .filter(|code| !code.is_empty())
+            .collect::<BTreeSet<_>>();
+        if codes.len() == 5 && codes.iter().all(|code| is_supported_ocr_code(code)) {
+            return Some(Self::Auto);
+        }
+        if codes == BTreeSet::from(["eng"]) {
+            return Some(Self::English);
+        }
+
+        let primary = [
+            Self::SimplifiedChinese,
+            Self::TraditionalChinese,
+            Self::Spanish,
+            Self::Japanese,
+        ]
+        .into_iter()
+        .filter(|language| {
+            language
+                .tessdata_codes()
+                .split('+')
+                .any(|code| code != "eng" && codes.contains(code))
+        })
+        .collect::<Vec<_>>();
+        if primary.len() != 1 || codes.iter().any(|code| !is_supported_ocr_code(code)) {
+            return None;
+        }
+
+        let language = primary[0];
+        let primary_count = codes.iter().filter(|&&code| code != "eng").count();
+        (primary_count == 1).then_some(language)
+    }
+
+    /// Resolves any non-empty subset of supported Tesseract language data.
+    pub fn from_tessdata_codes_set(value: &str) -> Vec<Self> {
+        let normalized = value.trim().to_ascii_lowercase();
+        if normalized == Self::Auto.code() || normalized == Self::Auto.tessdata_codes() {
+            return Self::ALL.into_iter().skip(1).collect();
+        }
+        let codes = normalized
+            .split('+')
+            .map(str::trim)
+            .collect::<BTreeSet<_>>();
+        Self::ALL
+            .into_iter()
+            .skip(1)
+            .filter(|language| codes.contains(language.tessdata_codes()))
+            .collect()
+    }
+
+    /// Serializes selected OCR languages in stable settings order.
+    pub fn tessdata_codes_for(languages: &[Self]) -> String {
+        let selected = languages.iter().copied().collect::<BTreeSet<_>>();
+        let codes = Self::ALL
+            .into_iter()
+            .skip(1)
+            .filter(|language| selected.contains(language))
+            .map(Self::tessdata_codes)
+            .collect::<Vec<_>>()
+            .join("+");
+        if codes.is_empty() {
+            Self::Auto.tessdata_codes().to_owned()
+        } else {
+            codes
+        }
+    }
+}
+
+impl fmt::Display for OcrLanguage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.code())
+    }
+}
+
+impl FromStr for OcrLanguage {
+    type Err = UnsupportedRecognitionLanguage;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().replace('_', "-").to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "zh-cn" | "zh-hans" | "zh-sg" | "chi-sim" => Ok(Self::SimplifiedChinese),
+            "zh-tw" | "zh-hk" | "zh-mo" | "zh-hant" | "chi-tra" => Ok(Self::TraditionalChinese),
+            "en" | "en-us" | "en-gb" | "eng" => Ok(Self::English),
+            "es" | "es-es" | "es-mx" | "spa" => Ok(Self::Spanish),
+            "ja" | "ja-jp" | "jpn" => Ok(Self::Japanese),
+            _ => Self::from_tessdata_codes(value)
+                .ok_or_else(|| UnsupportedRecognitionLanguage(value.to_owned())),
+        }
+    }
+}
+
+impl Serialize for OcrLanguage {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.code())
+    }
+}
+
+impl<'de> Deserialize<'de> for OcrLanguage {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(String::deserialize(deserializer)?
+            .parse()
+            .unwrap_or_default())
+    }
+}
+
+/// Spoken language passed to the local speech recognizer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpeechLanguage {
+    /// Detect the spoken language from the audio.
+    #[default]
+    Auto,
+    /// Chinese speech. Whisper uses the shared `zh` model.
+    Chinese,
+    /// English speech.
+    English,
+    /// Spanish speech.
+    Spanish,
+    /// Japanese speech.
+    Japanese,
+}
+
+impl SpeechLanguage {
+    /// Languages in settings order.
+    pub const ALL: [Self; 5] = [
+        Self::Auto,
+        Self::Chinese,
+        Self::English,
+        Self::Spanish,
+        Self::Japanese,
+    ];
+
+    /// Stable language code persisted by the application.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Chinese => "zh",
+            Self::English => "en",
+            Self::Spanish => "es",
+            Self::Japanese => "ja",
+        }
+    }
+
+    /// Language argument accepted by `whisper-cli`.
+    pub const fn whisper_code(self) -> &'static str {
+        self.code()
+    }
+}
+
+impl fmt::Display for SpeechLanguage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.code())
+    }
+}
+
+impl FromStr for SpeechLanguage {
+    type Err = UnsupportedRecognitionLanguage;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().replace('_', "-").to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "zh" | "zh-cn" | "zh-tw" | "zh-hans" | "zh-hant" | "cmn" => Ok(Self::Chinese),
+            "en" | "en-us" | "en-gb" => Ok(Self::English),
+            "es" | "es-es" | "es-mx" => Ok(Self::Spanish),
+            "ja" | "ja-jp" => Ok(Self::Japanese),
+            _ => Err(UnsupportedRecognitionLanguage(value.to_owned())),
+        }
+    }
+}
+
+impl Serialize for SpeechLanguage {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.code())
+    }
+}
+
+impl<'de> Deserialize<'de> for SpeechLanguage {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(String::deserialize(deserializer)?
+            .parse()
+            .unwrap_or_default())
+    }
+}
+
+/// Error returned when a persisted recognition language is not supported.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("unsupported recognition language: {0}")]
+pub struct UnsupportedRecognitionLanguage(String);
 
 /// OCR controls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,9 +293,31 @@ impl Default for OcrConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            languages: "chi_sim+eng".to_owned(),
+            languages: OcrLanguage::Auto.tessdata_codes().to_owned(),
             max_dpi: 300,
         }
+    }
+}
+
+impl OcrConfig {
+    /// Resolves the configured Tesseract identifiers to a known language choice.
+    pub fn language(&self) -> Option<OcrLanguage> {
+        OcrLanguage::from_tessdata_codes(&self.languages)
+    }
+
+    /// Resolves every selected OCR language.
+    pub fn selected_languages(&self) -> Vec<OcrLanguage> {
+        OcrLanguage::from_tessdata_codes_set(&self.languages)
+    }
+
+    /// Applies one supported OCR language.
+    pub fn set_language(&mut self, language: OcrLanguage) {
+        self.languages = language.tessdata_codes().to_owned();
+    }
+
+    /// Applies a multi-select OCR language set.
+    pub fn set_selected_languages(&mut self, languages: &[OcrLanguage]) {
+        self.languages = OcrLanguage::tessdata_codes_for(languages);
     }
 }
 
@@ -39,6 +326,7 @@ impl Default for OcrConfig {
 #[serde(default)]
 pub struct MediaConfig {
     pub transcription: bool,
+    pub transcription_language: SpeechLanguage,
     pub audio_semantic: bool,
     pub video_vision: bool,
     pub frame_ocr: bool,
@@ -48,6 +336,7 @@ impl Default for MediaConfig {
     fn default() -> Self {
         Self {
             transcription: true,
+            transcription_language: SpeechLanguage::Auto,
             audio_semantic: true,
             video_vision: true,
             frame_ocr: true,
@@ -121,6 +410,10 @@ impl Default for AppConfig {
 
 const fn default_true() -> bool {
     true
+}
+
+fn is_supported_ocr_code(code: &str) -> bool {
+    matches!(code, "chi_sim" | "chi_tra" | "eng" | "spa" | "jpn")
 }
 
 impl AppConfig {
@@ -203,7 +496,8 @@ mod tests {
 
         assert_eq!(config, AppConfig::default());
         assert!(!config.privacy.persist_sensitive_content);
-        assert_eq!(config.ocr.languages, "chi_sim+eng");
+        assert_eq!(config.ocr.language(), Some(OcrLanguage::Auto));
+        assert_eq!(config.media.transcription_language, SpeechLanguage::Auto);
     }
 
     #[test]
@@ -212,14 +506,20 @@ mod tests {
         let path = directory.path().join("nested/config.json");
         let mut config = AppConfig {
             theme: ThemePreference::Light,
+            language: "es".to_owned(),
             ..AppConfig::default()
         };
         config.search.whole_word = true;
+        config.ocr.set_language(OcrLanguage::TraditionalChinese);
+        config.media.transcription_language = SpeechLanguage::Spanish;
 
         config.save(&path).expect("save");
         let loaded = AppConfig::load(&path).expect("load");
 
         assert_eq!(loaded, config);
+        assert_eq!(loaded.language, "es");
+        assert_eq!(loaded.ocr.languages, "chi_tra");
+        assert_eq!(loaded.media.transcription_language, SpeechLanguage::Spanish);
     }
 
     #[test]
@@ -234,5 +534,93 @@ mod tests {
         assert!(config.follow_document_theme);
         assert_eq!(config.ocr, OcrConfig::default());
         assert_eq!(config.max_results, 50_000);
+    }
+
+    #[test]
+    fn supported_ocr_languages_map_to_bundled_tessdata_packs() {
+        let expected = [
+            (OcrLanguage::SimplifiedChinese, "chi_sim"),
+            (OcrLanguage::TraditionalChinese, "chi_tra"),
+            (OcrLanguage::English, "eng"),
+            (OcrLanguage::Spanish, "spa"),
+            (OcrLanguage::Japanese, "jpn"),
+        ];
+
+        for (language, codes) in expected {
+            assert_eq!(language.tessdata_codes(), codes);
+            assert_eq!(OcrLanguage::from_tessdata_codes(codes), Some(language));
+        }
+        assert_eq!(
+            OcrLanguage::from_tessdata_codes("eng+chi_sim"),
+            Some(OcrLanguage::SimplifiedChinese)
+        );
+        assert_eq!(
+            OcrLanguage::from_tessdata_codes("chi_tra+eng"),
+            Some(OcrLanguage::TraditionalChinese)
+        );
+    }
+
+    #[test]
+    fn speech_languages_map_to_whisper_language_codes() {
+        assert_eq!(SpeechLanguage::Auto.whisper_code(), "auto");
+        assert_eq!(SpeechLanguage::Chinese.whisper_code(), "zh");
+        assert_eq!(SpeechLanguage::English.whisper_code(), "en");
+        assert_eq!(SpeechLanguage::Spanish.whisper_code(), "es");
+        assert_eq!(SpeechLanguage::Japanese.whisper_code(), "ja");
+    }
+
+    #[test]
+    fn ocr_language_selection_supports_multiple_checkboxes() {
+        let mut config = OcrConfig {
+            languages: "jpn+chi_sim+eng+chi_tra".to_owned(),
+            ..OcrConfig::default()
+        };
+
+        assert_eq!(
+            config.selected_languages(),
+            [
+                OcrLanguage::SimplifiedChinese,
+                OcrLanguage::TraditionalChinese,
+                OcrLanguage::English,
+                OcrLanguage::Japanese,
+            ]
+        );
+
+        config.set_selected_languages(&[
+            OcrLanguage::Spanish,
+            OcrLanguage::English,
+            OcrLanguage::English,
+        ]);
+        assert_eq!(config.languages, "eng+spa");
+        assert_eq!(
+            config.selected_languages(),
+            [OcrLanguage::English, OcrLanguage::Spanish]
+        );
+    }
+
+    #[test]
+    fn legacy_chinese_ocr_configuration_still_resolves() {
+        let directory = tempdir().expect("temp directory");
+        let path = directory.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"ocr":{"enabled":true,"languages":"chi_sim+eng","max_dpi":300}}"#,
+        )
+        .expect("write legacy OCR config");
+
+        let config = AppConfig::load(&path).expect("load legacy OCR config");
+
+        assert_eq!(config.ocr.language(), Some(OcrLanguage::SimplifiedChinese));
+        assert_eq!(config.media.transcription_language, SpeechLanguage::Auto);
+    }
+
+    #[test]
+    fn unknown_recognition_language_values_fall_back_to_auto() {
+        let ocr: OcrLanguage = serde_json::from_str(r#""deu""#).expect("OCR language config");
+        let speech: SpeechLanguage =
+            serde_json::from_str(r#""fr""#).expect("speech language config");
+
+        assert_eq!(ocr, OcrLanguage::Auto);
+        assert_eq!(speech, SpeechLanguage::Auto);
     }
 }

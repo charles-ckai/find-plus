@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use find_plus_core::model_data_dir;
 use sha2::{Digest, Sha256};
 
+use crate::i18n::tr;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelCategory {
     Image,
@@ -28,19 +30,19 @@ impl ModelCategory {
         }
     }
 
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Image => "图像理解模型",
-            Self::Audio => "声音事件模型（预留）",
-            Self::Speech => "语音识别模型",
+            Self::Image => tr!("model.image_label"),
+            Self::Audio => tr!("model.audio_label"),
+            Self::Speech => tr!("model.speech_label"),
         }
     }
 
-    pub const fn description(self) -> &'static str {
+    pub fn description(self) -> String {
         match self {
-            Self::Image => "搜索狗、汽车、人物等图像和视频画面内容",
-            Self::Audio => "为狗叫、掌声、音乐等声音事件检索预留；当前语音搜索使用语音识别模型",
-            Self::Speech => "搜索音频和视频中实际说出的词语",
+            Self::Image => tr!("model.image_description"),
+            Self::Audio => tr!("model.audio_description"),
+            Self::Speech => tr!("model.speech_description"),
         }
     }
 

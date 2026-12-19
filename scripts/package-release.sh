@@ -152,6 +152,13 @@ sha256_write() {
 
 case "$platform" in
     linux)
+        for language_data in chi_sim chi_tra eng spa jpn; do
+            candidate="$project_root/runtime/linux-x64/share/tesseract-ocr/5/tessdata/$language_data.traineddata"
+            if [[ ! -f "$candidate" ]]; then
+                printf 'Tesseract language data not found: %s\n' "$candidate" >&2
+                exit 1
+            fi
+        done
         install -m 755 "$binary" "$stage_dir/find-plus"
         install -m 755 "$project_helper" "$stage_dir/find-plus-project-helper"
         copy_legal_notice "$stage_dir"

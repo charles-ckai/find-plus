@@ -396,6 +396,47 @@ mod tests {
     }
 
     #[test]
+    fn folder_include_covers_descendants_and_exclude_overrides_include() {
+        // Arrange
+        let directory = tempdir().unwrap();
+        fs::create_dir_all(directory.path().join("src/nested")).unwrap();
+        fs::create_dir_all(directory.path().join("docs")).unwrap();
+        fs::write(directory.path().join("src/main.rs"), "needle\n").unwrap();
+        fs::write(directory.path().join("src/nested/deep.rs"), "needle\n").unwrap();
+        fs::write(directory.path().join("src/nested/keep.md"), "needle\n").unwrap();
+        fs::write(directory.path().join("docs/guide.md"), "needle\n").unwrap();
+        let run = |include: &str, exclude: &str| {
+            let query = SearchQuery::new(directory.path().to_path_buf(), "needle")
+                .with_include(Some(include.to_owned()))
+                .with_exclude(Some(exclude.to_owned()));
+            let events = collect_events(SearchSession::start(query).expect("start search"));
+            let mut files = events
+                .iter()
+                .filter_map(|event| match event {
+                    SearchEvent::FileMatches { file, .. } => {
+                        Some(file.relative_path.to_string_lossy().into_owned())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            files.sort();
+            files
+        };
+
+        // Act & Assert: selecting a folder includes nested files; exact file exclusion wins.
+        assert_eq!(
+            run("src/**", "src/nested/keep.md"),
+            ["src/main.rs", "src/nested/deep.rs"]
+        );
+
+        // Act & Assert: excluding a subfolder removes every descendant despite parent include.
+        assert_eq!(run("src/**", "src/nested/**"), ["src/main.rs"]);
+
+        // Act & Assert: exclude always wins when the same folder is included and excluded.
+        assert!(run("src/**", "src/**").is_empty());
+    }
+
+    #[test]
     fn comma_separated_include_rules_are_supported() {
         let directory = tempdir().unwrap();
         fs::write(directory.path().join("main.rs"), "needle\n").unwrap();

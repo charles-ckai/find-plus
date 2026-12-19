@@ -75,7 +75,8 @@ $ffmpegExtract = Join-Path $ExtractRoot "ffmpeg"
 $whisperExtract = Join-Path $ExtractRoot "whisper"
 $tesseractExtract = Join-Path $ExtractRoot "tesseract"
 $onnxExtract = Join-Path $ExtractRoot "onnx"
-foreach ($directory in @($pdfiumExtract, $ffmpegExtract, $whisperExtract, $tesseractExtract, $onnxExtract)) {
+$liberationExtract = Join-Path $ExtractRoot "liberation"
+foreach ($directory in @($pdfiumExtract, $ffmpegExtract, $whisperExtract, $tesseractExtract, $onnxExtract, $liberationExtract)) {
     Assert-ChildPath $directory
     New-Item -ItemType Directory -Force -Path $directory | Out-Null
 }
@@ -111,8 +112,14 @@ Copy-Licenses $onnxExtract "onnxruntime"
 
 Copy-Item -Force $artifacts["Noto Sans CJK SC Regular"] (Join-Path $FontDir "NotoSansCJKsc-Regular.otf")
 Copy-Item -Force $artifacts["Noto Sans CJK SC Bold"] (Join-Path $FontDir "NotoSansCJKsc-Bold.otf")
+tar.exe -xzf $artifacts["Liberation Fonts 2.1.5"] -C $liberationExtract
+Copy-FlattenedFiles $liberationExtract $FontDir @("LiberationSans-*.ttf", "LiberationSerif-*.ttf", "LiberationMono-*.ttf")
+Copy-Licenses $liberationExtract "liberation"
 Copy-Item -Force $artifacts["Tesseract English fast data"] (Join-Path $TessdataDir "eng.traineddata")
 Copy-Item -Force $artifacts["Tesseract Simplified Chinese fast data"] (Join-Path $TessdataDir "chi_sim.traineddata")
+Copy-Item -Force $artifacts["Tesseract Traditional Chinese fast data"] (Join-Path $TessdataDir "chi_tra.traineddata")
+Copy-Item -Force $artifacts["Tesseract Spanish fast data"] (Join-Path $TessdataDir "spa.traineddata")
+Copy-Item -Force $artifacts["Tesseract Japanese fast data"] (Join-Path $TessdataDir "jpn.traineddata")
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not (Test-Path $vswhere)) {
@@ -155,6 +162,12 @@ if (Test-Path $thirdPartyNotice) {
 Copy-Item -Force (Join-Path $RuntimeRoot "manifest.json") (Join-Path $RuntimeRoot "runtime-manifest.json")
 
 & (Join-Path $BinDir "tesseract.exe") --version | Out-Null
+$installedLanguages = (& (Join-Path $BinDir "tesseract.exe") --list-langs 2>&1 | Out-String)
+foreach ($language in @("chi_sim", "chi_tra", "eng", "spa", "jpn")) {
+    if ($installedLanguages -notmatch "(?m)^$language$") {
+        throw "Tesseract language data is missing: $language"
+    }
+}
 & (Join-Path $BinDir "ffmpeg.exe") -version | Out-Null
 & (Join-Path $BinDir "whisper-cli.exe") --help | Out-Null
 

@@ -1,3 +1,7 @@
+use std::borrow::BorrowMut as _;
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -6,28 +10,39 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use find_plus_core::{
-    AppConfig, CompiledQuery, DiscoveredFile, DocumentId, DocumentPage, ExtractedDocument,
-    FileMatch, HighlightSpan, IndexStats, Match, MatchLocation, MatchMode, PageSource,
-    PersistentVectorIndex, QueryId, QueryMedia, RuntimeCapabilities, ScannerRegistry, SearchConfig,
-    SearchEvent, SearchKind, SearchQuery, SearchSession, SearchStats, SensitiveFilePolicy,
-    SyncReport, ViewerKind, WorkspaceIndex, app_data_dir, config_path, discover_supported_files,
-    render_office_page, render_pdf_page, search_semantic_visual, search_similar_audio,
-    search_similar_images, workspace_index_path,
+    AppConfig, ClipboardBundle, ClipboardContentKind, ClipboardError, ClipboardImage,
+    ClipboardTable, ClipboardTableCell, ClipboardTextBody, ClipboardTextParagraph,
+    ClipboardTextRun, CompiledQuery, DiscoveredFile, DocumentId, DocumentPage, ExtractedDocument,
+    FileMatch, HighlightSpan, IndexError, IndexStats, Match, MatchLocation, MatchMode, OcrLanguage,
+    PageObjectBounds, PageObjectPage, PageSource, PersistentVectorIndex, QueryId, QueryMedia,
+    RgbaColor, RuntimeCapabilities, ScannerRegistry, SearchConfig, SearchEvent, SearchKind,
+    SearchQuery, SearchSession, SearchStats, SensitiveFilePolicy, SpeechLanguage, SyncReport,
+    TableBorder, TableCell, TableCellKind, TableCellStyle, TableColumn, TableHorizontalAlignment,
+    TablePage, TableRow, TableSelection, TableVerticalAlignment, ViewerKind, WorkspaceIndex,
+    app_data_dir, config_path, discover_supported_files, extract_office_page_objects,
+    extract_pdf_page_objects, render_office_page, render_pdf_page, search_semantic_visual,
+    search_similar_audio, search_similar_images, workspace_index_path,
 };
+use gpui_kit::base::text::{CodeBlock, TextView, TextViewState};
 use gpui_kit::base::{ElementExt as _, InteractiveElementExt as _, StyledExt as _};
 use gpui_kit::{
-    AppContext as _, Bounds, Context, Entity, FocusHandle, ImageSource, InteractiveElement,
-    IntoElement, MouseButton, ObjectFit, ParentElement, PathPromptOptions, Pixels, Render,
-    RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledImage,
-    Subscription, Task, Window, WindowBounds, WindowControlArea,
+    Anchor, AppContext as _, Bounds, Context, DragMoveEvent, Entity, FocusHandle, HighlightStyle,
+    ImageSource, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    PathPromptOptions, Pixels, Render, RenderImage, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window, WindowBounds,
+    WindowControlArea,
     component::{
         Disableable, Icon, IconName, Selectable, Sizable, VirtualListScrollHandle, WindowExt,
         button::{Button, ButtonVariant, ButtonVariants},
+        checkbox::Checkbox,
         h_resizable,
         input::{Input, InputEvent, InputState},
-        menu::{ContextMenuExt as _, PopupMenuItem},
+        menu::{ContextMenuExt as _, DropdownMenu, PopupMenuItem},
+        notification::Notification,
+        popover::Popover,
+        radio::{Radio, RadioGroup},
         resizable_panel,
-        scroll::{ScrollableElement, Scrollbar},
+        scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
         spinner::Spinner,
         switch::Switch,
         tooltip::Tooltip,
@@ -35,27 +50,38 @@ use gpui_kit::{
     },
     div, img, point,
     prelude::FluentBuilder as _,
-    px, relative, size,
+    px, relative, rems, size,
 };
 
 use crate::actions::{
-    BuildIndex, CancelSearch, ClearIndex, CloseActiveTab, FocusSearch, NextResult, OpenFolder,
-    OpenSelectedMatch, PauseIndex, PreviousResult, RunSearch, ShowExplorer, ShowSearch,
-    ShowSettings, ToggleTheme,
+    BuildIndex, CancelSearch, ClearIndex, CloseActiveTab, CopySelection, FocusSearch, NextResult,
+    OpenFolder, OpenSelectedMatch, PauseIndex, PreviousResult, RunSearch, SelectAllViewer,
+    ShowExplorer, ShowSearch, ShowSettings, ToggleTheme,
 };
+use crate::clipboard::write_bundle;
 use crate::document_theme;
-use crate::i18n;
+use crate::i18n::{self, Language, tr};
 use crate::media::{self, MediaMetadata, MediaPlayback};
 use crate::model_download::{
     ModelCategory, ModelDownloadEvent, ModelDownloadState, download_model,
     installed_state_in_environment, model_root,
+};
+use crate::scope_picker::{
+    ScopePicker, ScopeSelection, combine_search_rules, inline_scope_selection_summary,
+    workspace_scope_tree,
 };
 use crate::syntax::{self, SyntaxKind, SyntaxMode, SyntaxSpan};
 use crate::theme;
 
 type FileBatchReceiver = Receiver<Result<Vec<FileMatch>, String>>;
 type QueryBatchReceiver = Option<(QueryId, FileBatchReceiver)>;
-type PageRenderReceiver = Option<(DocumentId, u32, Receiver<Result<PathBuf, String>>)>;
+struct PageRenderOutcome {
+    path: PathBuf,
+    objects: Option<PageObjectPage>,
+}
+type PageRenderReceiver = Option<(DocumentId, u32, Receiver<Result<PageRenderOutcome, String>>)>;
+type IndexTaskReceiver = Receiver<IndexTaskOutcome>;
+type TextHighlighter = Arc<dyn Fn(&CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync>;
 
 #[cfg(feature = "test-support")]
 trait TestObserve {
@@ -100,7 +126,7 @@ enum ResultRow {
     Match { group: usize, index: usize },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct DocumentTab {
     document_id: DocumentId,
     path: PathBuf,
@@ -110,11 +136,23 @@ struct DocumentTab {
     active_page: u32,
     zoom: f32,
     page_image: Option<(u32, bool, Arc<RenderImage>)>,
+    page_clipboard_image: Option<ClipboardImage>,
+    page_objects: Option<PageObjectPage>,
+    selected_page_objects: BTreeSet<usize>,
+    page_marquee: Option<PageMarquee>,
     render_error: Option<String>,
-    text_scroll: ScrollHandle,
-    page_scroll: ScrollHandle,
     syntax_mode: SyntaxMode,
     syntax_spans: Arc<Vec<Vec<SyntaxSpan>>>,
+    text_search_spans: Arc<Vec<Vec<HighlightSpan>>>,
+    text_view: Option<Entity<TextViewState>>,
+    text_highlighter: Option<TextHighlighter>,
+    text_theme_dark: bool,
+    table_selection: Option<TableSelection>,
+    table_anchor: Option<TableSelectionAnchor>,
+    table_dragging: bool,
+    table_column_widths: BTreeMap<(u32, u32), f32>,
+    table_row_heights: BTreeMap<(u32, u32), f32>,
+    table_resize_origin: Option<TableResizeOrigin>,
     media_position_ms: u64,
     media_duration_ms: Option<u64>,
     media_playing: bool,
@@ -122,6 +160,234 @@ struct DocumentTab {
     image_frame: Option<Arc<RenderImage>>,
     video_frame: Option<Arc<RenderImage>>,
     media_error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct ViewerPointerState {
+    bounds: Bounds<Pixels>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PageMarquee {
+    start_x: f32,
+    start_y: f32,
+    current_x: f32,
+    current_y: f32,
+    additive: bool,
+}
+
+impl PageMarquee {
+    fn bounds(self) -> PageObjectBounds {
+        let left = self.start_x.min(self.current_x);
+        let top = self.start_y.min(self.current_y);
+        PageObjectBounds::new(
+            left,
+            top,
+            (self.start_x - self.current_x).abs(),
+            (self.start_y - self.current_y).abs(),
+        )
+    }
+
+    fn is_drag(self) -> bool {
+        let bounds = self.bounds();
+        bounds.width() > 0.004 || bounds.height() > 0.004
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableHit {
+    Cell { row: u32, column: u32 },
+    Row(u32),
+    Column(u32),
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableSelectionAnchor {
+    Cell { row: u32, column: u32 },
+    Row(u32),
+    Column(u32),
+    All,
+}
+
+impl From<TableHit> for TableSelectionAnchor {
+    fn from(hit: TableHit) -> Self {
+        match hit {
+            TableHit::Cell { row, column } => Self::Cell { row, column },
+            TableHit::Row(row) => Self::Row(row),
+            TableHit::Column(column) => Self::Column(column),
+            TableHit::All => Self::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TableHitGrid {
+    column_edges: Vec<f32>,
+    row_edges: Vec<f32>,
+    column_indices: Vec<u32>,
+    row_indices: Vec<u32>,
+    row_header_width: f32,
+    column_header_height: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TableResizeAxis {
+    Column,
+    Row,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TableResizeOrigin {
+    page_number: u32,
+    axis: TableResizeAxis,
+    index: u32,
+    start_position: f32,
+    start_size: f32,
+}
+
+#[derive(Debug, Clone)]
+struct TableResizeDrag {
+    document_id: DocumentId,
+    page_number: u32,
+    axis: TableResizeAxis,
+    index: u32,
+}
+
+struct TableScrollLayers {
+    overlays: Vec<gpui_kit::AnyElement>,
+    resize_handles: Vec<gpui_kit::AnyElement>,
+    resize_workspace: gpui_kit::WeakEntity<Workspace>,
+}
+
+impl Render for TableResizeDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui_kit::Empty
+    }
+}
+
+impl TableHitGrid {
+    fn hit(&self, x: f32, y: f32) -> Option<TableHit> {
+        let in_row_header = x < self.row_header_width;
+        let in_column_header = y < self.column_header_height;
+        if in_row_header && in_column_header {
+            return Some(TableHit::All);
+        }
+        if in_column_header {
+            return self.column_at(x).map(TableHit::Column);
+        }
+        if in_row_header {
+            return self.row_at(y).map(TableHit::Row);
+        }
+        let row = self.row_at(y)?;
+        let column = self.column_at(x)?;
+        Some(TableHit::Cell { row, column })
+    }
+
+    fn select_hit(&self, hit: TableHit) -> Option<TableSelection> {
+        let first_row = *self.row_indices.first()?;
+        let last_row = *self.row_indices.last()?;
+        let first_column = *self.column_indices.first()?;
+        let last_column = *self.column_indices.last()?;
+        Some(match hit {
+            TableHit::Cell { row, column } => TableSelection::between(row, column, row, column),
+            TableHit::Row(row) => TableSelection::between(row, first_column, row, last_column),
+            TableHit::Column(column) => {
+                TableSelection::between(first_row, column, last_row, column)
+            }
+            TableHit::All => {
+                TableSelection::between(first_row, first_column, last_row, last_column)
+            }
+        })
+    }
+
+    fn extend_selection(
+        &self,
+        anchor: TableSelectionAnchor,
+        hit: TableHit,
+    ) -> Option<TableSelection> {
+        let first_row = *self.row_indices.first()?;
+        let last_row = *self.row_indices.last()?;
+        let first_column = *self.column_indices.first()?;
+        let last_column = *self.column_indices.last()?;
+        Some(match (anchor, hit) {
+            (
+                TableSelectionAnchor::Cell {
+                    row: anchor_row,
+                    column: anchor_column,
+                },
+                TableHit::Cell { row, column },
+            ) => TableSelection::between(anchor_row, anchor_column, row, column),
+            (TableSelectionAnchor::Row(anchor_row), TableHit::Row(row)) => TableSelection::between(
+                anchor_row.min(row),
+                first_column,
+                anchor_row.max(row),
+                last_column,
+            ),
+            (TableSelectionAnchor::Column(anchor_column), TableHit::Column(column)) => {
+                TableSelection::between(
+                    first_row,
+                    anchor_column.min(column),
+                    last_row,
+                    anchor_column.max(column),
+                )
+            }
+            (TableSelectionAnchor::All, _) | (_, TableHit::All) => {
+                TableSelection::between(first_row, first_column, last_row, last_column)
+            }
+            _ => return self.select_hit(hit),
+        })
+    }
+
+    fn row_at(&self, y: f32) -> Option<u32> {
+        self.row_edges
+            .windows(2)
+            .position(|edges| y >= edges[0] && y < edges[1])
+            .and_then(|index| self.row_indices.get(index).copied())
+    }
+
+    fn column_at(&self, x: f32) -> Option<u32> {
+        self.column_edges
+            .windows(2)
+            .position(|edges| x >= edges[0] && x < edges[1])
+            .and_then(|index| self.column_indices.get(index).copied())
+    }
+
+    fn column_width_at(&self, position: usize) -> Option<f32> {
+        let left = *self.column_edges.get(position)?;
+        let right = *self.column_edges.get(position + 1)?;
+        Some((right - left).max(0.0))
+    }
+
+    fn row_height_at(&self, position: usize) -> Option<f32> {
+        let top = *self.row_edges.get(position)?;
+        let bottom = *self.row_edges.get(position + 1)?;
+        Some((bottom - top).max(0.0))
+    }
+
+    fn column_position(&self, index: u32) -> Option<usize> {
+        self.column_indices
+            .iter()
+            .position(|candidate| *candidate == index)
+    }
+
+    fn row_position(&self, index: u32) -> Option<usize> {
+        self.row_indices
+            .iter()
+            .position(|candidate| *candidate == index)
+    }
+}
+
+impl DocumentTab {
+    fn has_current_rendered_page(&self, dark: bool) -> bool {
+        matches!(self.document.viewer, ViewerKind::Pdf | ViewerKind::Office)
+            && self
+                .page_image
+                .as_ref()
+                .is_some_and(|(rendered_page, rendered_dark, _)| {
+                    *rendered_page == self.active_page && *rendered_dark == dark
+                })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -152,9 +418,61 @@ enum SettingsSection {
     Appearance,
     Search,
     Index,
-    Ocr,
+    Recognition,
     Engines,
     Privacy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScopePickerTarget {
+    Include,
+    Exclude,
+}
+
+impl ScopePickerTarget {
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Include => "include",
+            Self::Exclude => "exclude",
+        }
+    }
+
+    fn title(self) -> String {
+        match self {
+            Self::Include => tr!("scope.include_title"),
+            Self::Exclude => tr!("scope.exclude_title"),
+        }
+    }
+
+    fn description(self) -> String {
+        match self {
+            Self::Include => tr!("scope.include_description"),
+            Self::Exclude => tr!("scope.exclude_description"),
+        }
+    }
+}
+
+fn selected_scope_count_label(count: usize) -> String {
+    if count == 1 {
+        tr!("scope.selected_count_one")
+    } else {
+        tr!("scope.selected_count", count = count)
+    }
+}
+
+fn scope_kind_icon(is_directory: bool) -> IconName {
+    if is_directory {
+        IconName::Folder
+    } else {
+        IconName::File
+    }
+}
+
+#[derive(Debug)]
+enum IndexTaskOutcome {
+    Ready(IndexStats),
+    Stale,
+    Failed(String),
 }
 
 #[derive(Debug, Clone)]
@@ -162,14 +480,20 @@ enum IndexPhase {
     NotBuilt,
     Building,
     Ready(IndexStats),
+    Stale,
     Failed(String),
 }
 
 pub struct Workspace {
     root: Option<PathBuf>,
+    window_width: f32,
     query_input: Entity<InputState>,
     include_input: Entity<InputState>,
     exclude_input: Entity<InputState>,
+    include_scopes: Vec<ScopeSelection>,
+    exclude_scopes: Vec<ScopeSelection>,
+    include_scope_popup_scroll: ScrollHandle,
+    exclude_scope_popup_scroll: ScrollHandle,
     match_case: bool,
     whole_word: bool,
     regex: bool,
@@ -192,13 +516,16 @@ pub struct Workspace {
     tabs: Vec<DocumentTab>,
     active_tab: Option<usize>,
     tabs_scroll: ScrollHandle,
+    viewer_focus: FocusHandle,
+    table_pointer: Entity<ViewerPointerState>,
+    page_pointer: Entity<ViewerPointerState>,
     config: AppConfig,
     config_error: Option<String>,
     capabilities: RuntimeCapabilities,
     explorer_files: Vec<DiscoveredFile>,
     explorer_receiver: Option<Receiver<Vec<DiscoveredFile>>>,
     index_phase: IndexPhase,
-    index_receiver: Option<Receiver<Result<IndexStats, String>>>,
+    index_receiver: Option<IndexTaskReceiver>,
     index_cancel: Option<Arc<AtomicBool>>,
     index_search_receiver: QueryBatchReceiver,
     index_search_cancel: Option<Arc<AtomicBool>>,
@@ -226,6 +553,7 @@ impl Workspace {
             Ok(config) => (config, None),
             Err(error) => (AppConfig::default(), Some(error.to_string())),
         };
+        i18n::set_language(Language::from_config(&config.language));
         let dark = matches!(
             config.theme,
             find_plus_core::ThemePreference::Dark | find_plus_core::ThemePreference::System
@@ -241,11 +569,11 @@ impl Workspace {
             cx,
         );
         let query_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::SEARCH_PLACEHOLDER));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("search.placeholder")));
         let include_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::INCLUDE_PLACEHOLDER));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("search.include_placeholder")));
         let exclude_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder(i18n::EXCLUDE_PLACEHOLDER));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("search.exclude_placeholder")));
         let model_downloads = ModelCategory::ALL
             .into_iter()
             .map(|category| (category, installed_state_in_environment(category)))
@@ -262,7 +590,12 @@ impl Workspace {
                 window.window_bounds(),
                 WindowBounds::Maximized(_) | WindowBounds::Fullscreen(_)
             );
-            if this.window_maximized != maximized {
+            let width = f32::from(window.bounds().size.width);
+            let width_changed = (this.window_width - width).abs() > 0.5;
+            if width_changed {
+                this.window_width = width;
+            }
+            if this.window_maximized != maximized || width_changed {
                 this.window_maximized = maximized;
                 cx.notify();
             }
@@ -270,9 +603,14 @@ impl Workspace {
 
         Self {
             root: None,
+            window_width: f32::from(window.bounds().size.width),
             query_input,
             include_input,
             exclude_input,
+            include_scopes: Vec::new(),
+            exclude_scopes: Vec::new(),
+            include_scope_popup_scroll: ScrollHandle::new(),
+            exclude_scope_popup_scroll: ScrollHandle::new(),
             match_case: config.search.match_case,
             whole_word: config.search.whole_word,
             regex: config.search.regex,
@@ -298,6 +636,9 @@ impl Workspace {
             tabs: Vec::new(),
             active_tab: None,
             tabs_scroll: ScrollHandle::new(),
+            viewer_focus: cx.focus_handle().tab_stop(true),
+            table_pointer: cx.new(|_| ViewerPointerState::default()),
+            page_pointer: cx.new(|_| ViewerPointerState::default()),
             config,
             config_error,
             capabilities: RuntimeCapabilities::detect(),
@@ -360,11 +701,12 @@ impl Workspace {
     }
 
     fn scanner_registry(&self) -> ScannerRegistry {
-        ScannerRegistry::with_options(
+        ScannerRegistry::with_recognition_options(
             None,
             Some(self.config.ocr.languages.clone()),
             self.config.ocr.enabled,
             self.config.media.transcription,
+            self.config.media.transcription_language,
         )
     }
 
@@ -389,6 +731,8 @@ impl Workspace {
         self.root = Some(path);
         self.tabs.clear();
         self.active_tab = None;
+        self.include_scopes.clear();
+        self.exclude_scopes.clear();
         if let Some(cancelled) = self.index_cancel.take() {
             cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -409,7 +753,7 @@ impl Workspace {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(i18n::OPEN_FOLDER.into()),
+            prompt: Some(tr!("search.open_folder").into()),
         });
         self.folder_task = Some(cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(mut paths))) = receiver.await else {
@@ -480,6 +824,7 @@ impl Workspace {
                     .min(self.tabs.len().saturating_sub(1)),
             );
         }
+        self.ensure_active_page_rendered(cx);
         cx.notify();
     }
 
@@ -487,6 +832,7 @@ impl Workspace {
         if index < self.tabs.len() {
             self.active_tab = Some(index);
             self.tabs_scroll.scroll_to_item(index);
+            self.ensure_active_page_rendered(cx);
             cx.notify();
         }
     }
@@ -511,6 +857,7 @@ impl Workspace {
         if let Some(active) = self.active_tab {
             self.tabs_scroll.scroll_to_item(active);
         }
+        self.ensure_active_page_rendered(cx);
         cx.notify();
     }
 
@@ -534,6 +881,7 @@ impl Workspace {
         if let Some(active) = self.active_tab {
             self.tabs_scroll.scroll_to_item(active);
         }
+        self.ensure_active_page_rendered(cx);
         cx.notify();
     }
 
@@ -542,6 +890,21 @@ impl Workspace {
         self.tabs.clear();
         self.active_tab = None;
         cx.notify();
+    }
+
+    fn ensure_active_page_rendered(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.active_tab else {
+            return;
+        };
+        let dark = theme::is_dark();
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        if matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office)
+            && !tab.has_current_rendered_page(dark)
+        {
+            self.start_page_render(Some(index), cx);
+        }
     }
 
     fn stop_media_playback(&mut self) {
@@ -766,8 +1129,7 @@ impl Workspace {
             tab.media_playing = !finished;
             if finished && duration.is_some_and(|duration| position.saturating_add(250) < duration)
             {
-                tab.media_error =
-                    Some("媒体播放进程提前结束，请检查音频输出设备或文件编码。".to_owned());
+                tab.media_error = Some(tr!("status.media_playback_ended"));
             }
             if let Some(frame) = frame {
                 tab.video_frame = Some(frame);
@@ -837,12 +1199,471 @@ impl Workspace {
         cx.notify();
     }
 
+    fn copy_selection(&mut self, _: &CopySelection, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_active_selection(window, cx);
+    }
+
+    fn select_all_viewer(
+        &mut self,
+        _: &SelectAllViewer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_all_active_viewer(window, cx);
+    }
+
+    fn select_all_active_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab_index) = self.active_tab else {
+            return;
+        };
+        let Some(tab) = self.tabs.get(tab_index) else {
+            return;
+        };
+        let viewer = tab.document.viewer;
+        if viewer == ViewerKind::Text {
+            if let Some(text_view) = tab.text_view.clone() {
+                let focus = text_view.read(cx).focus_handle().clone();
+                window.focus(&focus, cx);
+                text_view.update(cx, |state, cx| state.select_all(cx));
+            }
+            return;
+        }
+        let page = tab
+            .document
+            .pages
+            .iter()
+            .find(|page| page.page_number == tab.active_page)
+            .or_else(|| tab.document.pages.first());
+        let table_selection = match viewer {
+            ViewerKind::Table => page.and_then(|page| {
+                table_select_all(page, &tab.table_column_widths, &tab.table_row_heights)
+            }),
+            _ => None,
+        };
+        let object_count = match viewer {
+            ViewerKind::Pdf | ViewerKind::Office => tab
+                .page_objects
+                .as_ref()
+                .map_or(0, |page| page.objects().len()),
+            _ => 0,
+        };
+        let Some(tab) = self.tabs.get_mut(tab_index) else {
+            return;
+        };
+        match viewer {
+            ViewerKind::Table => {
+                tab.table_selection = table_selection;
+                tab.table_anchor = table_selection.map(|_| TableSelectionAnchor::All);
+            }
+            ViewerKind::Pdf | ViewerKind::Office => {
+                tab.selected_page_objects = (0..object_count).collect();
+                tab.page_marquee = None;
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn copy_active_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .active_tab
+            .and_then(|index| self.tabs.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let bundle = {
+            let app: &mut gpui_kit::App = cx.borrow_mut();
+            clipboard_bundle_for_tab(&tab, window, app)
+        };
+        match bundle {
+            Ok(bundle) => {
+                let kind = bundle.kind();
+                match write_bundle(&bundle, cx.borrow_mut()) {
+                    Ok(()) => {
+                        window.push_notification(
+                            Notification::success(copy_success_message(kind)),
+                            cx.borrow_mut(),
+                        );
+                    }
+                    Err(error) => {
+                        window.push_notification(
+                            Notification::error(tr!("copy.failed", error = error.to_string())),
+                            cx.borrow_mut(),
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                window.push_notification(
+                    Notification::error(tr!("copy.failed", error = error.to_string())),
+                    cx.borrow_mut(),
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    fn schedule_text_reveal(
+        &self,
+        text_view: Entity<TextViewState>,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        if range.start >= range.end {
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            for _ in 0..30 {
+                let revealed = text_view.update(cx, |state, cx| {
+                    state.reveal_range(range.clone(), cx).is_ok()
+                });
+                if revealed {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(12))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    fn begin_table_resize(&mut self, document_id: &DocumentId, origin: TableResizeOrigin) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        tab.table_dragging = false;
+        tab.table_resize_origin = Some(origin);
+    }
+
+    fn update_table_resize(
+        &mut self,
+        drag: &TableResizeDrag,
+        position: gpui_kit::Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.document_id == drag.document_id)
+        else {
+            return;
+        };
+        let Some(origin) = tab.table_resize_origin else {
+            return;
+        };
+        if origin.page_number != drag.page_number
+            || origin.axis != drag.axis
+            || origin.index != drag.index
+        {
+            return;
+        }
+        let current = f32::from(match drag.axis {
+            TableResizeAxis::Column => position.x,
+            TableResizeAxis::Row => position.y,
+        });
+        let size = match drag.axis {
+            TableResizeAxis::Column => {
+                clamp_table_column_width(origin.start_size + current - origin.start_position)
+            }
+            TableResizeAxis::Row => {
+                clamp_table_row_height(origin.start_size + current - origin.start_position)
+            }
+        };
+        let key = (drag.page_number, drag.index);
+        let sizes = match drag.axis {
+            TableResizeAxis::Column => &mut tab.table_column_widths,
+            TableResizeAxis::Row => &mut tab.table_row_heights,
+        };
+        let changed = sizes.get(&key).copied() != Some(size);
+        sizes.insert(key, size);
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn finish_table_resize(&mut self, document_id: &DocumentId, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        if tab.table_resize_origin.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn table_pointer_down(
+        &mut self,
+        document_id: &DocumentId,
+        x: f32,
+        y: f32,
+        additive: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        let geometry = {
+            let tab = &self.tabs[index];
+            let page = tab
+                .document
+                .pages
+                .iter()
+                .find(|page| page.page_number == tab.active_page)
+                .or_else(|| tab.document.pages.first());
+            table_hit_grid(page, &tab.table_column_widths, &tab.table_row_heights)
+        };
+        let Some(geometry) = geometry else {
+            return;
+        };
+        let Some(hit) = geometry.hit(x, y) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        let selection = (if additive {
+            if let Some(anchor) = tab.table_anchor {
+                geometry.extend_selection(anchor, hit)
+            } else {
+                tab.table_anchor = Some(hit.into());
+                geometry.select_hit(hit)
+            }
+        } else {
+            tab.table_anchor = Some(hit.into());
+            geometry.select_hit(hit)
+        })
+        .map(|selection| {
+            expand_table_selection_for_merges(
+                tab.document
+                    .pages
+                    .iter()
+                    .find(|page| page.page_number == tab.active_page)
+                    .or_else(|| tab.document.pages.first()),
+                selection,
+            )
+        });
+        tab.table_selection = selection;
+        tab.table_dragging = true;
+        cx.notify();
+    }
+
+    fn table_pointer_move(
+        &mut self,
+        document_id: &DocumentId,
+        x: f32,
+        y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .tabs
+            .iter()
+            .position(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        if !self.tabs[index].table_dragging {
+            return;
+        }
+        let geometry = {
+            let tab = &self.tabs[index];
+            let page = tab
+                .document
+                .pages
+                .iter()
+                .find(|page| page.page_number == tab.active_page)
+                .or_else(|| tab.document.pages.first());
+            table_hit_grid(page, &tab.table_column_widths, &tab.table_row_heights)
+        };
+        let Some(geometry) = geometry else {
+            return;
+        };
+        let Some(hit) = geometry.hit(x, y) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        let Some(anchor) = tab.table_anchor else {
+            return;
+        };
+        if let Some(selection) = geometry.extend_selection(anchor, hit).map(|selection| {
+            expand_table_selection_for_merges(
+                tab.document
+                    .pages
+                    .iter()
+                    .find(|page| page.page_number == tab.active_page)
+                    .or_else(|| tab.document.pages.first()),
+                selection,
+            )
+        }) {
+            tab.table_selection = Some(selection);
+            cx.notify();
+        }
+    }
+
+    fn table_pointer_up(&mut self, document_id: &DocumentId, cx: &mut Context<Self>) {
+        if let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| &tab.document_id == document_id)
+        {
+            tab.table_dragging = false;
+            cx.notify();
+        }
+    }
+
+    fn page_pointer_down(
+        &mut self,
+        document_id: &DocumentId,
+        x: f32,
+        y: f32,
+        additive: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        let x = x.clamp(0.0, 1.0);
+        let y = y.clamp(0.0, 1.0);
+        let hit = tab.page_objects.as_ref().and_then(|page| {
+            page.objects()
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, object)| object.bounds().contains(x, y))
+                .map(|(index, _)| index)
+        });
+        if let Some(index) = hit {
+            if additive {
+                if !tab.selected_page_objects.insert(index) {
+                    tab.selected_page_objects.remove(&index);
+                }
+            } else {
+                tab.selected_page_objects.clear();
+                tab.selected_page_objects.insert(index);
+            }
+            tab.page_marquee = None;
+        } else {
+            if !additive {
+                tab.selected_page_objects.clear();
+            }
+            tab.page_marquee = Some(PageMarquee {
+                start_x: x,
+                start_y: y,
+                current_x: x,
+                current_y: y,
+                additive,
+            });
+        }
+        cx.notify();
+    }
+
+    fn page_pointer_move(
+        &mut self,
+        document_id: &DocumentId,
+        x: f32,
+        y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        if let Some(marquee) = &mut tab.page_marquee {
+            marquee.current_x = x.clamp(0.0, 1.0);
+            marquee.current_y = y.clamp(0.0, 1.0);
+            cx.notify();
+        }
+    }
+
+    fn page_pointer_up(&mut self, document_id: &DocumentId, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        let Some(marquee) = tab.page_marquee.take() else {
+            return;
+        };
+        if marquee.is_drag()
+            && let Some(page) = tab.page_objects.as_ref()
+        {
+            let bounds = marquee.bounds();
+            if !marquee.additive {
+                tab.selected_page_objects.clear();
+            }
+            for (index, object) in page.objects().iter().enumerate() {
+                if object.bounds().intersects(bounds) {
+                    tab.selected_page_objects.insert(index);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn refresh_text_highlighters(&mut self) {
+        let dark = theme::is_dark();
+        for tab in &mut self.tabs {
+            if tab.text_view.is_some() && tab.text_theme_dark != dark {
+                let selected_line = tab
+                    .selected
+                    .as_ref()
+                    .map(|matched| matched.line_number as usize);
+                tab.text_highlighter = Some(make_text_highlighter(
+                    tab.syntax_mode,
+                    tab.text_search_spans.clone(),
+                    selected_line,
+                ));
+                tab.text_theme_dark = dark;
+            }
+        }
+    }
+
+    fn refresh_text_search_highlighters(&mut self) {
+        let query = self.active_query.clone();
+        for tab in &mut self.tabs {
+            if tab.text_view.is_none() {
+                continue;
+            }
+            let text = text_display_content(&tab.document);
+            tab.text_search_spans = search_spans_snapshot(query.as_ref(), &text);
+            let selected_line = tab
+                .selected
+                .as_ref()
+                .map(|matched| matched.line_number as usize);
+            tab.text_highlighter = Some(make_text_highlighter(
+                tab.syntax_mode,
+                tab.text_search_spans.clone(),
+                selected_line,
+            ));
+            tab.text_theme_dark = theme::is_dark();
+        }
+    }
+
     fn refresh_page_images(&mut self, cx: &mut Context<Self>) {
         for tab in &mut self.tabs {
-            tab.page_image = None;
             tab.render_error = None;
         }
-        self.start_page_render(self.active_tab, cx);
+        self.refresh_text_highlighters();
+        self.ensure_active_page_rendered(cx);
     }
 
     fn set_search_kind(&mut self, kind: SearchKind, cx: &mut Context<Self>) {
@@ -853,7 +1674,7 @@ impl Workspace {
     fn choose_image_query(&mut self, cx: &mut Context<Self>) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "Images",
+                tr!("dialog.images"),
                 &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
             )
             .pick_file()
@@ -866,7 +1687,7 @@ impl Workspace {
     fn choose_audio_query(&mut self, cx: &mut Context<Self>) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "Audio",
+                tr!("dialog.audio"),
                 &["mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "wma"],
             )
             .pick_file()
@@ -925,7 +1746,7 @@ impl Workspace {
 
     fn build_index(&mut self, _: &BuildIndex, _: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else {
-            self.index_phase = IndexPhase::Failed(i18n::NO_WORKSPACE.to_owned());
+            self.index_phase = IndexPhase::Failed(tr!("empty.no_workspace"));
             cx.notify();
             return;
         };
@@ -940,36 +1761,36 @@ impl Workspace {
         let index_path = workspace_index_path(&app_data_dir(), &root);
         let max_file_bytes = self.config.max_file_bytes;
         let persist_sensitive = self.config.privacy.persist_sensitive_content;
-        let ocr_languages = self.config.ocr.languages.clone();
-        let ocr_enabled = self.config.ocr.enabled;
-        let transcription_enabled = self.config.media.transcription;
+        let scanners = self.scanner_registry();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.index_cancel = Some(cancelled.clone());
         std::thread::Builder::new()
             .name("find-plus-index".to_owned())
             .spawn(move || {
-                let result = (|| {
-                    let mut index = WorkspaceIndex::open_or_recover_with_privacy(
-                        &index_path,
-                        ScannerRegistry::with_options(
-                            None,
-                            Some(ocr_languages),
-                            ocr_enabled,
-                            transcription_enabled,
-                        ),
-                        SensitiveFilePolicy::default().with_persist_sensitive(persist_sensitive),
-                    )
-                    .map_err(|error| error.to_string())?;
-                    let _report: SyncReport = index
-                        .sync(&root, max_file_bytes, &cancelled)
-                        .map_err(|error| error.to_string())?;
-                    let _ = PersistentVectorIndex::rebuild(
-                        index_path.join("vector-index.json"),
-                        &root,
-                        &cancelled,
-                    );
-                    index.stats().map_err(|error| error.to_string())
-                })();
+                let result = match WorkspaceIndex::open_or_recover_with_privacy(
+                    &index_path,
+                    scanners,
+                    SensitiveFilePolicy::default().with_persist_sensitive(persist_sensitive),
+                ) {
+                    Ok(mut index) => {
+                        let synced = index
+                            .sync(&root, max_file_bytes, &cancelled)
+                            .map_err(|error| error.to_string())
+                            .and_then(|_report: SyncReport| {
+                                let _ = PersistentVectorIndex::rebuild(
+                                    index_path.join("vector-index.json"),
+                                    &root,
+                                    &cancelled,
+                                );
+                                index.stats().map_err(|error| error.to_string())
+                            });
+                        match synced {
+                            Ok(stats) => IndexTaskOutcome::Ready(stats),
+                            Err(error) => IndexTaskOutcome::Failed(error),
+                        }
+                    }
+                    Err(error) => IndexTaskOutcome::Failed(error.to_string()),
+                };
                 let _ = sender.send(result);
             })
             .map_err(|error| error.to_string())
@@ -994,15 +1815,17 @@ impl Workspace {
         self.index_phase = IndexPhase::Building;
         let (sender, receiver) = std::sync::mpsc::channel();
         self.index_receiver = Some(receiver);
+        let scanners = self.scanner_registry();
         std::thread::Builder::new()
             .name("find-plus-index-open".to_owned())
             .spawn(move || {
-                let result = WorkspaceIndex::open_or_create(
-                    &index_path,
-                    ScannerRegistry::with_default_scanners(),
-                )
-                .and_then(|index| index.stats())
-                .map_err(|error| error.to_string());
+                let result = match WorkspaceIndex::open_or_create(&index_path, scanners)
+                    .and_then(|index| index.stats())
+                {
+                    Ok(stats) => IndexTaskOutcome::Ready(stats),
+                    Err(IndexError::RebuildRequired(_)) => IndexTaskOutcome::Stale,
+                    Err(error) => IndexTaskOutcome::Failed(error.to_string()),
+                };
                 let _ = sender.send(result);
             })
             .ok();
@@ -1029,19 +1852,22 @@ impl Workspace {
         let (sender, receiver) = std::sync::mpsc::channel();
         self.index_receiver = Some(receiver);
         let index_path = workspace_index_path(&app_data_dir(), &root);
+        let scanners = self.scanner_registry();
         std::thread::Builder::new()
             .name("find-plus-index-clear".to_owned())
             .spawn(move || {
-                let result = WorkspaceIndex::open_or_recover_with_privacy(
+                let result = match WorkspaceIndex::open_or_recover_with_privacy(
                     &index_path,
-                    ScannerRegistry::with_default_scanners(),
+                    scanners,
                     SensitiveFilePolicy::default(),
                 )
                 .and_then(|mut index| {
                     index.clear()?;
                     index.stats()
-                })
-                .map_err(|error| error.to_string());
+                }) {
+                    Ok(stats) => IndexTaskOutcome::Ready(stats),
+                    Err(error) => IndexTaskOutcome::Failed(error.to_string()),
+                };
                 let _ = sender.send(result);
             })
             .ok();
@@ -1053,11 +1879,11 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
             alert
-                .title("删除索引？")
-                .description("索引正文、OCR 文本和派生缓存将不再可检索。源文件不会被删除。")
+                .title(tr!("dialog.delete_index_title"))
+                .description(tr!("dialog.delete_index_description"))
                 .confirm()
-                .ok_text("删除")
-                .cancel_text(i18n::CANCEL)
+                .ok_text(tr!("common.delete"))
+                .cancel_text(tr!("common.cancel"))
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok({
                     let workspace = workspace.clone();
@@ -1107,13 +1933,19 @@ impl Workspace {
         }
         if let Some(receiver) = &self.index_receiver {
             match receiver.try_recv() {
-                Ok(Ok(stats)) => {
+                Ok(IndexTaskOutcome::Ready(stats)) => {
                     self.index_phase = IndexPhase::Ready(stats);
                     self.index_receiver = None;
                     self.index_cancel = None;
                     changed = true;
                 }
-                Ok(Err(error)) => {
+                Ok(IndexTaskOutcome::Stale) => {
+                    self.index_phase = IndexPhase::Stale;
+                    self.index_receiver = None;
+                    self.index_cancel = None;
+                    changed = true;
+                }
+                Ok(IndexTaskOutcome::Failed(error)) => {
                     self.index_phase = IndexPhase::Failed(error);
                     self.index_receiver = None;
                     self.index_cancel = None;
@@ -1121,8 +1953,7 @@ impl Workspace {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => pending = true,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.index_phase =
-                        IndexPhase::Failed("index worker stopped unexpectedly".to_owned());
+                    self.index_phase = IndexPhase::Failed(tr!("status.index_worker_stopped"));
                     self.index_receiver = None;
                     self.index_cancel = None;
                     changed = true;
@@ -1146,7 +1977,7 @@ impl Workspace {
                 Ok(Err(error)) => {
                     if self.active_query_id == Some(*query_id) {
                         self.warning_count += 1;
-                        self.config_error = Some(format!("索引查询失败: {error}"));
+                        self.config_error = Some(tr!("status.index_query_failed", error = error));
                     }
                     self.index_search_receiver = None;
                     self.index_search_cancel = None;
@@ -1205,7 +2036,7 @@ impl Workspace {
         let follow_document_theme = self.config.follow_document_theme;
         if let Some((document_id, page_number, receiver)) = &self.page_render_receiver {
             match receiver.try_recv() {
-                Ok(Ok(path)) => {
+                Ok(Ok(outcome)) => {
                     if let Some(tab) = self
                         .tabs
                         .iter_mut()
@@ -1224,14 +2055,27 @@ impl Workspace {
                                 Some(PageSource::TextLayer | PageSource::Converted)
                             );
                         let dark = theme::is_dark();
-                        match load_render_image(&path, adapt_to_theme && dark) {
+                        match load_render_image(&outcome.path, adapt_to_theme && dark) {
                             Some(frame) => {
                                 tab.page_image = Some((*page_number, dark, frame));
+                                tab.page_clipboard_image = std::fs::read(&outcome.path)
+                                    .ok()
+                                    .and_then(|bytes| ClipboardImage::from_png_bytes(&bytes).ok());
+                                tab.page_objects = outcome.objects;
+                                if let Some(page) = tab.page_objects.as_ref() {
+                                    let count = page.objects().len();
+                                    tab.selected_page_objects.retain(|index| *index < count);
+                                } else {
+                                    tab.selected_page_objects.clear();
+                                }
                                 tab.render_error = None;
                             }
                             None => {
-                                tab.render_error =
-                                    Some("页面图片解码失败，显示文本层。".to_owned());
+                                tab.page_image = None;
+                                tab.page_clipboard_image = None;
+                                tab.page_objects = None;
+                                tab.selected_page_objects.clear();
+                                tab.render_error = Some(tr!("status.image_decode_fallback"));
                             }
                         }
                     }
@@ -1245,6 +2089,11 @@ impl Workspace {
                         .find(|tab| &tab.document_id == document_id)
                         && tab.active_page == *page_number
                     {
+                        tab.page_image = None;
+                        tab.page_clipboard_image = None;
+                        tab.page_objects = None;
+                        tab.selected_page_objects.clear();
+                        tab.page_marquee = None;
                         tab.render_error = Some(error);
                     }
                     self.page_render_receiver = None;
@@ -1252,7 +2101,20 @@ impl Workspace {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => pending = true,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| &tab.document_id == document_id)
+                        && tab.active_page == *page_number
+                        && tab.page_image.is_none()
+                    {
+                        tab.page_clipboard_image = None;
+                        tab.page_objects = None;
+                        tab.selected_page_objects.clear();
+                        tab.render_error = Some(tr!("status.image_decode_fallback"));
+                    }
                     self.page_render_receiver = None;
+                    changed = true;
                 }
             }
         }
@@ -1271,17 +2133,17 @@ impl Workspace {
             SearchKind::ImageDescription | SearchKind::VideoDescription
         ) && self.capabilities.visual_model.available;
         if pattern.is_empty() && !similar_image && !similar_audio {
-            self.phase = SearchPhase::Failed(i18n::NO_QUERY.to_owned());
+            self.phase = SearchPhase::Failed(tr!("empty.no_query"));
             cx.notify();
             return;
         }
         if similar_image && self.query_media.is_none() {
-            self.phase = SearchPhase::Failed("选择一张示例图片后再搜索".to_owned());
+            self.phase = SearchPhase::Failed(tr!("status.sample_image_required"));
             cx.notify();
             return;
         }
         if similar_audio && self.query_media.is_none() {
-            self.phase = SearchPhase::Failed("选择一个示例音频后再搜索".to_owned());
+            self.phase = SearchPhase::Failed(tr!("status.sample_audio_required"));
             cx.notify();
             return;
         }
@@ -1292,10 +2154,16 @@ impl Workspace {
             return;
         }
 
-        let include = non_empty(self.include_input.read(cx).value().to_string());
-        let exclude = non_empty(self.exclude_input.read(cx).value().to_string());
+        let include = combine_search_rules(
+            non_empty(self.include_input.read(cx).value().to_string()),
+            &self.include_scopes,
+        );
+        let exclude = combine_search_rules(
+            non_empty(self.exclude_input.read(cx).value().to_string()),
+            &self.exclude_scopes,
+        );
         let Some(root) = self.root.clone() else {
-            self.phase = SearchPhase::Failed(i18n::NO_WORKSPACE.to_owned());
+            self.phase = SearchPhase::Failed(tr!("empty.no_workspace"));
             cx.notify();
             return;
         };
@@ -1324,6 +2192,7 @@ impl Workspace {
         self.cancel_active_search();
         self.reset_results();
         self.active_query = Some(query.clone());
+        self.refresh_text_search_highlighters();
 
         if similar_image {
             self.start_similar_image_search(query, cx);
@@ -1381,6 +2250,7 @@ impl Workspace {
         let limit = self.config.max_results;
         let max_file_bytes = self.config.max_file_bytes;
         let persist_sensitive = self.config.privacy.persist_sensitive_content;
+        let scanners = self.scanner_registry();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.index_search_cancel = Some(cancelled.clone());
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -1390,7 +2260,7 @@ impl Workspace {
             .spawn(move || {
                 let result = WorkspaceIndex::open_or_create_with_privacy(
                     &index_path,
-                    ScannerRegistry::with_default_scanners(),
+                    scanners,
                     SensitiveFilePolicy::default().with_persist_sensitive(persist_sensitive),
                 )
                 .and_then(|mut index| {
@@ -1748,11 +2618,13 @@ impl Workspace {
                 page_number: 1,
                 width: 0.0,
                 height: 0.0,
-                text: format!("{}: {}", i18n::VIEWER_UNAVAILABLE, path.display()),
+                text: format!("{}: {}", tr!("status.viewer_unavailable"), path.display()),
                 source: find_plus_core::PageSource::TextLayer,
+                table: None,
             }],
             media_segments: Vec::new(),
         });
+        let viewer = document.viewer;
         let active_page = match file_match.location {
             MatchLocation::PdfPage { page, .. } | MatchLocation::OfficePage { page, .. } => {
                 page.max(1)
@@ -1785,15 +2657,56 @@ impl Workspace {
         } else {
             (SyntaxMode::Plain, Arc::new(Vec::new()))
         };
+        let text_display = if viewer == ViewerKind::Text {
+            text_display_content(&document)
+        } else {
+            String::new()
+        };
+        let search_spans = if viewer == ViewerKind::Text {
+            search_spans_snapshot(self.active_query.as_ref(), &text_display)
+        } else {
+            Arc::new(Vec::new())
+        };
+        let text_view = (viewer == ViewerKind::Text).then(|| {
+            let source = markdown_code_block(&text_display);
+            cx.new(|cx| TextViewState::markdown(&source, cx))
+        });
+        let text_highlighter = text_view.as_ref().map(|_| {
+            make_text_highlighter(
+                syntax_mode,
+                search_spans.clone(),
+                Some(file_match.line_number as usize),
+            )
+        });
+        let initial_zoom = initial_page_zoom(
+            document.viewer,
+            document.pages.first(),
+            self.window_width,
+            self.sidebar_visible,
+            self.screen,
+        );
         if let Some(tab_index) = self.tabs.iter().position(|tab| tab.path == path) {
             let tab = &mut self.tabs[tab_index];
             tab.document = document;
             tab.selected = Some(file_match);
             tab.active_page = active_page;
-            tab.text_scroll.scroll_to_top_of_item(selected_line);
-            tab.page_scroll.scroll_to_top_of_item(selected_line);
+            tab.page_image = None;
+            tab.page_clipboard_image = None;
+            tab.page_objects = None;
+            tab.selected_page_objects.clear();
+            tab.page_marquee = None;
             tab.syntax_mode = syntax_mode;
             tab.syntax_spans = syntax_spans;
+            tab.text_search_spans = search_spans;
+            tab.text_view = text_view;
+            tab.text_highlighter = text_highlighter;
+            tab.text_theme_dark = theme::is_dark();
+            tab.table_selection = None;
+            tab.table_anchor = None;
+            tab.table_dragging = false;
+            tab.table_column_widths.clear();
+            tab.table_row_heights.clear();
+            tab.table_resize_origin = None;
             tab.media_position_ms = initial_media_position;
             tab.media_duration_ms = media_duration_ms;
             tab.media_playing = false;
@@ -1803,11 +2716,12 @@ impl Workspace {
             tab.media_error = None;
             self.active_tab = Some(tab_index);
             self.tabs_scroll.scroll_to_item(tab_index);
+            if let Some(text_view) = self.tabs[tab_index].text_view.clone() {
+                let range = line_byte_range(&text_display, selected_line);
+                self.schedule_text_reveal(text_view, range, cx);
+            }
         } else {
-            let text_scroll = ScrollHandle::new();
-            text_scroll.scroll_to_top_of_item(selected_line);
-            let page_scroll = ScrollHandle::new();
-            page_scroll.scroll_to_top_of_item(selected_line);
+            let text_view_for_reveal = text_view.clone();
             self.tabs.push(DocumentTab {
                 document_id: document_id.clone(),
                 path: path.to_path_buf(),
@@ -1815,13 +2729,25 @@ impl Workspace {
                 document,
                 selected: Some(file_match),
                 active_page,
-                zoom: 1.0,
+                zoom: initial_zoom,
                 page_image: None,
+                page_clipboard_image: None,
+                page_objects: None,
+                selected_page_objects: BTreeSet::new(),
+                page_marquee: None,
                 render_error: None,
-                text_scroll,
-                page_scroll,
                 syntax_mode,
                 syntax_spans,
+                text_search_spans: search_spans,
+                text_view,
+                text_highlighter,
+                text_theme_dark: theme::is_dark(),
+                table_selection: None,
+                table_anchor: None,
+                table_dragging: false,
+                table_column_widths: BTreeMap::new(),
+                table_row_heights: BTreeMap::new(),
+                table_resize_origin: None,
                 media_position_ms: initial_media_position,
                 media_duration_ms,
                 media_playing: false,
@@ -1832,6 +2758,10 @@ impl Workspace {
             });
             self.active_tab = Some(self.tabs.len() - 1);
             self.tabs_scroll.scroll_to_item(self.tabs.len() - 1);
+            if let Some(text_view) = text_view_for_reveal {
+                let range = line_byte_range(&text_display, selected_line);
+                self.schedule_text_reveal(text_view, range, cx);
+            }
         }
         self.screen = Screen::Search;
         self.start_page_render(self.active_tab, cx);
@@ -1859,28 +2789,54 @@ impl Workspace {
                     page_number: 1,
                     width: 0.0,
                     height: 0.0,
-                    text: i18n::VIEWER_UNAVAILABLE.to_owned(),
+                    text: tr!("status.viewer_unavailable"),
                     source: find_plus_core::PageSource::TextLayer,
+                    table: None,
                 }],
                 media_segments: Vec::new(),
             });
+        let viewer = document.viewer;
         let relative_path = file.relative_path.display().to_string();
-        let media_metadata = if matches!(file.viewer, ViewerKind::Audio | ViewerKind::Video) {
+        let media_metadata = if matches!(viewer, ViewerKind::Audio | ViewerKind::Video) {
             media::probe_media(&file.path)
         } else {
             MediaMetadata::default()
         };
         let media_duration_ms = media_duration(&document, media_metadata);
-        let media_seek = matches!(file.viewer, ViewerKind::Audio | ViewerKind::Video)
+        let media_seek = matches!(viewer, ViewerKind::Audio | ViewerKind::Video)
             .then(|| cx.new(|_| MediaSeekState::default()));
-        let image_frame = (file.viewer == ViewerKind::Image)
+        let image_frame = (viewer == ViewerKind::Image)
             .then(|| load_image_frame(&file.path))
             .flatten();
-        let (syntax_mode, syntax_spans) = if file.viewer == ViewerKind::Text {
+        let (syntax_mode, syntax_spans) = if viewer == ViewerKind::Text {
             syntax_snapshot(&file.path, &document)
         } else {
             (SyntaxMode::Plain, Arc::new(Vec::new()))
         };
+        let text_display = if viewer == ViewerKind::Text {
+            text_display_content(&document)
+        } else {
+            String::new()
+        };
+        let search_spans = if viewer == ViewerKind::Text {
+            search_spans_snapshot(self.active_query.as_ref(), &text_display)
+        } else {
+            Arc::new(Vec::new())
+        };
+        let text_view = (viewer == ViewerKind::Text).then(|| {
+            let source = markdown_code_block(&text_display);
+            cx.new(|cx| TextViewState::markdown(&source, cx))
+        });
+        let text_highlighter = text_view
+            .as_ref()
+            .map(|_| make_text_highlighter(syntax_mode, search_spans.clone(), None));
+        let initial_zoom = initial_page_zoom(
+            document.viewer,
+            document.pages.first(),
+            self.window_width,
+            self.sidebar_visible,
+            self.screen,
+        );
         if let Some(tab_index) = self.tabs.iter().position(|tab| tab.path == file.path) {
             self.active_tab = Some(tab_index);
             self.tabs_scroll.scroll_to_item(tab_index);
@@ -1892,13 +2848,25 @@ impl Workspace {
                 document,
                 selected: None,
                 active_page: 1,
-                zoom: 1.0,
+                zoom: initial_zoom,
                 page_image: None,
+                page_clipboard_image: None,
+                page_objects: None,
+                selected_page_objects: BTreeSet::new(),
+                page_marquee: None,
                 render_error: None,
-                text_scroll: ScrollHandle::new(),
-                page_scroll: ScrollHandle::new(),
                 syntax_mode,
                 syntax_spans,
+                text_search_spans: search_spans,
+                text_view,
+                text_highlighter,
+                text_theme_dark: theme::is_dark(),
+                table_selection: None,
+                table_anchor: None,
+                table_dragging: false,
+                table_column_widths: BTreeMap::new(),
+                table_row_heights: BTreeMap::new(),
+                table_resize_origin: None,
                 media_position_ms: 0,
                 media_duration_ms,
                 media_playing: false,
@@ -1951,6 +2919,104 @@ impl Workspace {
         cx.notify();
     }
 
+    fn set_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+        if self.config.language == language.code() {
+            return;
+        }
+        self.config.language = language.code().to_owned();
+        i18n::set_language(language);
+        #[cfg(not(feature = "test-support"))]
+        crate::shell_integration::install_in_background(language);
+        self.query_input.update(cx, |input, cx| {
+            input.set_placeholder(tr!("search.placeholder"), window, cx);
+        });
+        self.include_input.update(cx, |input, cx| {
+            input.set_placeholder(tr!("search.include_placeholder"), window, cx);
+        });
+        self.exclude_input.update(cx, |input, cx| {
+            input.set_placeholder(tr!("search.exclude_placeholder"), window, cx);
+        });
+        #[cfg(not(feature = "test-support"))]
+        self.save_config();
+        cx.notify();
+    }
+
+    fn mark_recognition_index_stale(&mut self) {
+        let Some(root) = self.root.as_ref() else {
+            return;
+        };
+        if !workspace_index_path(&app_data_dir(), root).exists() {
+            return;
+        }
+        if let Some(cancelled) = self.index_cancel.take() {
+            cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.index_receiver = None;
+        }
+        self.index_phase = IndexPhase::Stale;
+    }
+
+    fn set_ocr_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.config.ocr.enabled == enabled {
+            return;
+        }
+        self.config.ocr.enabled = enabled;
+        self.mark_recognition_index_stale();
+        #[cfg(not(feature = "test-support"))]
+        self.save_config();
+        cx.notify();
+    }
+
+    fn set_ocr_language_enabled(
+        &mut self,
+        language: OcrLanguage,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.config.ocr.languages.clone();
+        let mut selected = self.config.ocr.selected_languages();
+        if enabled {
+            if selected.contains(&language) {
+                return;
+            }
+            selected.push(language);
+        } else {
+            if selected.len() <= 1 || !selected.contains(&language) {
+                return;
+            }
+            selected.retain(|selected| *selected != language);
+        }
+        self.config.ocr.set_selected_languages(&selected);
+        if self.config.ocr.languages == previous {
+            return;
+        }
+        self.mark_recognition_index_stale();
+        #[cfg(not(feature = "test-support"))]
+        self.save_config();
+        cx.notify();
+    }
+
+    fn set_transcription_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.config.media.transcription == enabled {
+            return;
+        }
+        self.config.media.transcription = enabled;
+        self.mark_recognition_index_stale();
+        #[cfg(not(feature = "test-support"))]
+        self.save_config();
+        cx.notify();
+    }
+
+    fn set_speech_language(&mut self, language: SpeechLanguage, cx: &mut Context<Self>) {
+        if self.config.media.transcription_language == language {
+            return;
+        }
+        self.config.media.transcription_language = language;
+        self.mark_recognition_index_stale();
+        #[cfg(not(feature = "test-support"))]
+        self.save_config();
+        cx.notify();
+    }
+
     fn set_document_theme_follow(&mut self, follow: bool, cx: &mut Context<Self>) {
         self.config.follow_document_theme = follow;
         #[cfg(not(feature = "test-support"))]
@@ -1997,26 +3063,32 @@ impl Workspace {
             .sum::<usize>();
         let files = self.groups.len();
         if matches == 0 {
-            return i18n::NO_RESULTS.into();
+            return tr!("empty.no_results").into();
         }
 
         let suffix = match &self.phase {
-            SearchPhase::Running => format!(" · {}", i18n::SEARCHING),
-            SearchPhase::Finished(stats) if stats.truncated => " · truncated".to_owned(),
+            SearchPhase::Running => format!(" · {}", tr!("status.searching")),
+            SearchPhase::Finished(stats) if stats.truncated => {
+                format!(" · {}", tr!("status.truncated"))
+            }
             _ => String::new(),
         };
-        format!("{matches} results in {files} files{suffix}").into()
+        format!(
+            "{}{suffix}",
+            tr!("status.results_in_files", matches = matches, files = files)
+        )
+        .into()
     }
 
     fn empty_results_message(&self) -> SharedString {
         if self.root.is_none() {
-            return i18n::NO_WORKSPACE.into();
+            return tr!("empty.no_workspace").into();
         }
         match &self.phase {
-            SearchPhase::Idle => i18n::OPEN_RESULT_HINT.into(),
-            SearchPhase::Running => i18n::SEARCHING.into(),
-            SearchPhase::Finished(_) => i18n::NO_RESULTS.into(),
-            SearchPhase::Cancelled => i18n::CANCELLED.into(),
+            SearchPhase::Idle => tr!("empty.open_hint").into(),
+            SearchPhase::Running => tr!("status.searching").into(),
+            SearchPhase::Finished(_) => tr!("empty.no_results").into(),
+            SearchPhase::Cancelled => tr!("status.cancelled").into(),
             SearchPhase::Failed(message) => message.clone().into(),
         }
     }
@@ -2025,7 +3097,7 @@ impl Workspace {
         self.root
             .as_ref()
             .map(|path| path.display().to_string())
-            .unwrap_or_else(|| i18n::NO_WORKSPACE.to_owned())
+            .unwrap_or_else(|| tr!("empty.no_workspace"))
             .into()
     }
 
@@ -2034,6 +3106,8 @@ impl Workspace {
         let explorer_workspace = cx.entity().downgrade();
         let settings_workspace = cx.entity().downgrade();
         let theme_workspace = cx.entity().downgrade();
+        let language_menu_workspace = cx.entity().downgrade();
+        let current_language = Language::from_config(&self.config.language);
         div()
             .w(px(48.))
             .h_full()
@@ -2050,7 +3124,7 @@ impl Workspace {
                     .ghost()
                     .icon(IconName::Search)
                     .selected(self.screen == Screen::Search)
-                    .tooltip(i18n::SEARCH)
+                    .tooltip(tr!("search.title"))
                     .on_click(move |_, _, cx| {
                         let _ = search_workspace.update(cx, |this, cx| {
                             this.toggle_screen(Screen::Search, cx);
@@ -2062,7 +3136,7 @@ impl Workspace {
                     .ghost()
                     .icon(IconName::File)
                     .selected(self.screen == Screen::Explorer)
-                    .tooltip("资源管理器")
+                    .tooltip(tr!("nav.explorer"))
                     .on_click(move |_, _, cx| {
                         let _ = explorer_workspace.update(cx, |this, cx| {
                             this.toggle_screen(Screen::Explorer, cx);
@@ -2078,7 +3152,7 @@ impl Workspace {
                     } else {
                         IconName::Moon
                     })
-                    .tooltip("切换主题")
+                    .tooltip(tr!("tooltip.toggle_theme"))
                     .on_click(move |_, window, cx| {
                         let _ = theme_workspace.update(cx, |this, cx| {
                             this.toggle_theme(&ToggleTheme, window, cx);
@@ -2086,11 +3160,32 @@ impl Workspace {
                     }),
             )
             .child(
+                Button::new("activity-language")
+                    .ghost()
+                    .icon(IconName::Globe)
+                    .tooltip(tr!("tooltip.switch_language"))
+                    .dropdown_menu_with_anchor(Anchor::BottomLeft, move |mut menu, _, _cx| {
+                        for language in Language::ALL {
+                            let workspace = language_menu_workspace.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(language.native_name())
+                                    .checked(language == current_language)
+                                    .on_click(move |_, window, cx| {
+                                        let _ = workspace.update(cx, |this, cx| {
+                                            this.set_language(language, window, cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+            )
+            .child(
                 Button::new("activity-settings")
                     .ghost()
                     .icon(IconName::Settings)
                     .selected(self.screen == Screen::Settings)
-                    .tooltip("设置")
+                    .tooltip(tr!("nav.settings"))
                     .on_click(move |_, _, cx| {
                         let _ = settings_workspace.update(cx, |this, cx| {
                             this.toggle_screen(Screen::Settings, cx);
@@ -2098,6 +3193,361 @@ impl Workspace {
                     }),
             )
             .pb_2()
+    }
+
+    fn open_scope_picker(
+        &mut self,
+        target: ScopePickerTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tree = workspace_scope_tree(&self.explorer_files);
+        let selected = match target {
+            ScopePickerTarget::Include => self.include_scopes.clone(),
+            ScopePickerTarget::Exclude => self.exclude_scopes.clone(),
+        };
+        let workspace = cx.entity().downgrade();
+        let picker = cx.new(|cx| {
+            ScopePicker::new(
+                window,
+                cx,
+                target.description(),
+                tree,
+                selected,
+                move |selected, window, cx| {
+                    let _ = workspace.update(cx, |this, cx| {
+                        this.set_scope_selection(target, selected, window, cx);
+                    });
+                },
+            )
+        });
+        let initial_focus = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if initial_focus.replace(false) {
+                picker.update(cx, |picker, cx| picker.focus_filter(window, cx));
+            }
+            let content_picker = picker.clone();
+            let ok_picker = picker.clone();
+            dialog
+                .centered()
+                .overlay_closable(false)
+                .width(rems(36.).to_pixels(window.rem_size()))
+                .title(target.title())
+                .content(move |content, _, _| content.child(content_picker.clone()))
+                .on_ok(move |_, window, cx| {
+                    ok_picker.update(cx, |picker, cx| picker.commit(window, cx));
+                    true
+                })
+        });
+    }
+
+    fn set_scope_selection(
+        &mut self,
+        target: ScopePickerTarget,
+        selected: Vec<ScopeSelection>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            ScopePickerTarget::Include => self.include_scopes = selected,
+            ScopePickerTarget::Exclude => self.exclude_scopes = selected,
+        }
+        cx.notify();
+    }
+
+    fn remove_scope(
+        &mut self,
+        target: ScopePickerTarget,
+        relative_path: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let scopes = match target {
+            ScopePickerTarget::Include => &mut self.include_scopes,
+            ScopePickerTarget::Exclude => &mut self.exclude_scopes,
+        };
+        scopes.retain(|scope| scope.relative_path != relative_path);
+        cx.notify();
+    }
+
+    fn render_scope_group(
+        &self,
+        label: impl Into<SharedString>,
+        input_id: &'static str,
+        input: &Entity<InputState>,
+        scopes: &[ScopeSelection],
+        target: ScopePickerTarget,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let label = label.into();
+        let input_aria_label = label.clone();
+        let target_key = target.key();
+        let picker_button_id = format!("select-{target_key}-scopes");
+        let picker_tooltip = match target {
+            ScopePickerTarget::Include => tr!("scope.choose_include_tooltip"),
+            ScopePickerTarget::Exclude => tr!("scope.choose_exclude_tooltip"),
+        };
+        let picker_workspace = cx.entity().downgrade();
+        let selected_summary = self.render_scope_selected_summary(target, scopes, cx);
+
+        div()
+            .v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme::muted_foreground())
+                            .child(label),
+                    )
+                    .child(
+                        Button::new(picker_button_id)
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Folder)
+                            .label(tr!("scope.choose"))
+                            .tooltip(picker_tooltip)
+                            .on_click(move |_, window, cx| {
+                                let _ = picker_workspace.update(cx, |this, cx| {
+                                    this.open_scope_picker(target, window, cx);
+                                });
+                            }),
+                    ),
+            )
+            .child(
+                Input::new(input)
+                    .id(input_id)
+                    .aria_label(input_aria_label)
+                    .small()
+                    .cleanable(true)
+                    .bg(theme::input_background())
+                    .border_color(theme::input_border()),
+            )
+            .when_some(selected_summary, |this, summary| this.child(summary))
+            .into_any_element()
+    }
+
+    fn render_scope_selected_summary(
+        &self,
+        target: ScopePickerTarget,
+        scopes: &[ScopeSelection],
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if scopes.is_empty() {
+            return None;
+        }
+
+        let target_key = target.key();
+        let count_label = selected_scope_count_label(scopes.len());
+        let (inline_scopes, overflow_count) = inline_scope_selection_summary(scopes);
+        let inline_chips = inline_scopes
+            .iter()
+            .map(|scope| self.render_scope_token(target, scope, cx))
+            .collect::<Vec<_>>();
+
+        let popup_scopes = scopes.to_vec();
+        let popup_count_label = count_label.clone();
+        let popover_workspace = cx.entity().downgrade();
+        let popup_scroll = match target {
+            ScopePickerTarget::Include => self.include_scope_popup_scroll.clone(),
+            ScopePickerTarget::Exclude => self.exclude_scope_popup_scroll.clone(),
+        };
+        let trigger = Button::new(format!("{target_key}-scope-selected-trigger"))
+            .ghost()
+            .small()
+            .label(count_label.clone())
+            .dropdown_caret(true)
+            .tooltip(tr!("scope.view_selected_tooltip"));
+        let popover = Popover::new(format!("{target_key}-scope-popover"))
+            .trigger(trigger)
+            .content(move |_, _, _| {
+                let items = popup_scopes
+                    .iter()
+                    .map(|scope| {
+                        let workspace = popover_workspace.clone();
+                        let relative_path = scope.relative_path.clone();
+                        let display_path = scope.display_path();
+                        let remove_label = format!("{} {display_path}", tr!("scope.remove"));
+                        Button::new(format!("{target_key}-scope-popup-item-{relative_path}"))
+                            .ghost()
+                            .small()
+                            .w_full()
+                            .h(rems(2.25))
+                            .rounded_md()
+                            .tooltip(display_path.clone())
+                            .accessibility_label(remove_label)
+                            .on_click(move |_, _, cx| {
+                                let _ = workspace.update(cx, |this, cx| {
+                                    this.remove_scope(target, &relative_path, cx);
+                                });
+                            })
+                            .child(
+                                div()
+                                    .h_flex()
+                                    .w_full()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        Icon::new(scope_kind_icon(scope.is_directory))
+                                            .xsmall()
+                                            .text_color(theme::muted_foreground()),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .text_sm()
+                                            .text_color(theme::foreground())
+                                            .child(display_path),
+                                    )
+                                    .child(
+                                        Icon::new(IconName::Close)
+                                            .xsmall()
+                                            .text_color(theme::muted_foreground()),
+                                    ),
+                            )
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>();
+
+                div()
+                    .id(format!("{target_key}-scope-popup"))
+                    .observe()
+                    .aria_label(popup_count_label.clone())
+                    .w(rems(19.))
+                    .v_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(theme::muted_foreground())
+                            .child(popup_count_label.clone()),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .max_h(rems(14.))
+                            .child(
+                                div()
+                                    .id(format!("{target_key}-scope-popup-list"))
+                                    .w_full()
+                                    .max_h(rems(14.))
+                                    .track_scroll(&popup_scroll)
+                                    .overflow_y_scroll()
+                                    .child(div().v_flex().gap_1().pr_2().children(items)),
+                            )
+                            .child(
+                                div().absolute().inset_0().child(
+                                    Scrollbar::vertical(&popup_scroll)
+                                        .id(format!("{target_key}-scope-popup-scrollbar"))
+                                        .mode(ScrollbarMode::Always)
+                                        .viewport_from_layout(),
+                                ),
+                            ),
+                    )
+            });
+
+        Some(
+            div()
+                .id(format!("{target_key}-scope-selected-row"))
+                .observe()
+                .aria_label(count_label)
+                .h_flex()
+                .w_full()
+                .h(rems(2.25))
+                .items_center()
+                .gap_1()
+                .child(popover)
+                .child(
+                    div()
+                        .h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap_1()
+                        .overflow_hidden()
+                        .children(inline_chips),
+                )
+                .when(overflow_count > 0, |this| {
+                    this.child(
+                        div()
+                            .id(format!("{target_key}-scope-overflow"))
+                            .observe()
+                            .aria_label(format!("+{overflow_count}"))
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(theme::muted_foreground())
+                            .child(format!("+{overflow_count}")),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn render_scope_token(
+        &self,
+        target: ScopePickerTarget,
+        scope: &ScopeSelection,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let target_key = target.key();
+        let workspace = cx.entity().downgrade();
+        let relative_path = scope.relative_path.clone();
+        let display_path = scope.display_path();
+        let remove_label = format!("{} {display_path}", tr!("scope.remove"));
+        Button::new(format!("remove-{target_key}-scope-{relative_path}"))
+            .ghost()
+            .xsmall()
+            .h_6()
+            .flex_shrink_1()
+            .min_w_0()
+            .max_w(rems(12.))
+            .rounded_full()
+            .border_1()
+            .border_color(theme::panel_border())
+            .bg(theme::hover())
+            .tooltip(remove_label.clone())
+            .accessibility_label(remove_label)
+            .on_click(move |_, _, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.remove_scope(target, &relative_path, cx);
+                });
+            })
+            .child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Icon::new(scope_kind_icon(scope.is_directory))
+                            .xsmall()
+                            .text_color(theme::muted_foreground()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme::foreground())
+                            .child(display_path),
+                    )
+                    .child(
+                        Icon::new(IconName::Close)
+                            .xsmall()
+                            .text_color(theme::muted_foreground()),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_search_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2129,7 +3579,7 @@ impl Workspace {
                     .justify_between()
                     .text_sm()
                     .text_color(theme::foreground())
-                    .child(i18n::SEARCH)
+                    .child(tr!("search.title"))
                     .child(
                         div()
                             .h_flex()
@@ -2139,7 +3589,7 @@ impl Workspace {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Folder)
-                                    .tooltip(i18n::OPEN_FOLDER)
+                                    .tooltip(tr!("search.open_folder"))
                                     .on_click(move |_, window, cx| {
                                         let _ = open_workspace.update(cx, |this, cx| {
                                             this.open_folder(&OpenFolder, window, cx);
@@ -2152,7 +3602,7 @@ impl Workspace {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Close)
-                                        .tooltip("停止搜索")
+                                        .tooltip(tr!("search.stop"))
                                         .on_click({
                                             let workspace = summary_workspace.clone();
                                             move |_, window, cx| {
@@ -2187,7 +3637,7 @@ impl Workspace {
                 div().px_3().pb_2().child(
                     Input::new(&self.query_input)
                         .id("query-input")
-                        .aria_label(i18n::SEARCH)
+                        .aria_label(tr!("search.title"))
                         .cleanable(true)
                         .bg(theme::input_background())
                         .border_color(theme::input_border())
@@ -2202,45 +3652,24 @@ impl Workspace {
                 div()
                     .px_3()
                     .pb_2()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme::muted_foreground())
-                                    .child(i18n::INCLUDE),
-                            )
-                            .child(
-                                Input::new(&self.include_input)
-                                    .id("include-input")
-                                    .small()
-                                    .bg(theme::input_background())
-                                    .border_color(theme::input_border()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme::muted_foreground())
-                                    .child(i18n::EXCLUDE),
-                            )
-                            .child(
-                                Input::new(&self.exclude_input)
-                                    .id("exclude-input")
-                                    .small()
-                                    .bg(theme::input_background())
-                                    .border_color(theme::input_border()),
-                            ),
-                    ),
+                    .v_flex()
+                    .gap_3()
+                    .child(self.render_scope_group(
+                        tr!("search.include"),
+                        "include-input",
+                        &self.include_input,
+                        &self.include_scopes,
+                        ScopePickerTarget::Include,
+                        cx,
+                    ))
+                    .child(self.render_scope_group(
+                        tr!("search.exclude"),
+                        "exclude-input",
+                        &self.exclude_input,
+                        &self.exclude_scopes,
+                        ScopePickerTarget::Exclude,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -2276,7 +3705,7 @@ impl Workspace {
                                     .iter()
                                     .map(|row| {
                                         let height = match row {
-                                            ResultRow::File { .. } => 52.,
+                                            ResultRow::File { .. } => 32.,
                                             _ => 30.,
                                         };
                                         size(px(312.), px(height))
@@ -2305,9 +3734,10 @@ impl Workspace {
                                                     let Some(group) = groups.get(group) else {
                                                         return div().into_any_element();
                                                     };
+                                                    let file_name = file_name_label(&group.path);
                                                     div()
                                                         .w_full()
-                                                        .h(px(52.))
+                                                        .h(px(32.))
                                                         .px_2()
                                                         .flex()
                                                         .items_center()
@@ -2346,40 +3776,66 @@ impl Workspace {
                                                                     this.activate_row(index, cx);
                                                                 });
                                                         })
-                                                        .child(if group.expanded {
-                                                            "▾"
-                                                        } else {
-                                                            "▸"
-                                                        })
+                                                        .child(
+                                                            div()
+                                                                .w_3()
+                                                                .flex_shrink_0()
+                                                                .flex()
+                                                                .justify_center()
+                                                                .child(if group.expanded {
+                                                                    "▾"
+                                                                } else {
+                                                                    "▸"
+                                                                }),
+                                                        )
                                                         .child(file_format_badge(&group.path))
                                                         .child(
                                                             div()
                                                                 .flex_1()
                                                                 .min_w(px(0.))
-                                                                .v_flex()
-                                                                .gap_1()
+                                                                .h_flex()
+                                                                .items_center()
+                                                                .gap_2()
                                                                 .child(
                                                                     div()
-                                                                        .w_full()
+                                                                        .id(format!(
+                                                                            "result-file-name-{}",
+                                                                            group.document_id
+                                                                        ))
+                                                                        .observe()
+                                                                        .aria_label(file_name.clone())
+                                                                        .flex_shrink(1.)
                                                                         .truncate()
+                                                                        .whitespace_nowrap()
                                                                         .text_sm()
-                                                                        .child(file_name_label(
-                                                                            &group.path,
-                                                                        )),
+                                                                        .child(file_name),
                                                                 )
-                                                                .child(
-                                                                    div()
-                                                                        .w_full()
-                                                                        .truncate()
-                                                                        .text_xs()
-                                                                        .text_color(
-                                                                            theme::muted_foreground(),
+                                                                .when_some(
+                                                                    relative_parent_label(
+                                                                        &group.relative_path,
+                                                                    ),
+                                                                    |this, parent| {
+                                                                        this.child(
+                                                                            div()
+                                                                                .id(format!(
+                                                                                    "result-file-parent-{}",
+                                                                                    group.document_id
+                                                                                ))
+                                                                                .observe()
+                                                                                .aria_label(
+                                                                                    parent.clone(),
+                                                                                )
+                                                                                .min_w(px(0.))
+                                                                                .flex_1()
+                                                                                .truncate()
+                                                                                .whitespace_nowrap()
+                                                                                .text_xs()
+                                                                                .text_color(
+                                                                                    theme::muted_foreground(),
+                                                                                )
+                                                                                .child(parent),
                                                                         )
-                                                                        .child(
-                                                                            relative_parent_label(
-                                                                                &group.relative_path,
-                                                                            ),
-                                                                        ),
+                                                                    },
                                                                 ),
                                                         )
                                                         .child(
@@ -2408,11 +3864,25 @@ impl Workspace {
                                                     else {
                                                         return div().into_any_element();
                                                     };
+                                                    let match_id = match_element_id(
+                                                        &groups[group].document_id,
+                                                        file_match,
+                                                    );
+                                                    let preview_id = format!("{match_id}-preview");
+                                                    let thumbnail = (groups[group].viewer
+                                                        == ViewerKind::Image)
+                                                        .then(|| {
+                                                            img(groups[group].path.clone())
+                                                                .w(px(18.))
+                                                                .h(px(18.))
+                                                                .object_fit(ObjectFit::Cover)
+                                                                .rounded_sm()
+                                                                .into_any_element()
+                                                        });
                                                     div()
                                                         .w_full()
                                                         .h(px(30.))
-                                                        .pl_6()
-                                                        .pr_2()
+                                                        .px_2()
                                                         .flex()
                                                         .items_center()
                                                         .gap_2()
@@ -2428,10 +3898,7 @@ impl Workspace {
                                                                 hovered.bg(theme::hover())
                                                             })
                                                         })
-                                                        .id(match_element_id(
-                                                            &groups[group].document_id,
-                                                            file_match,
-                                                        ))
+                                                        .id(match_id)
                                                         .cursor_pointer()
                                                         .on_click(move |_, _, cx| {
                                                             let _ =
@@ -2439,6 +3906,7 @@ impl Workspace {
                                                                     this.activate_row(index, cx);
                                                                 });
                                                         })
+                                                        .child(div().w_3().flex_shrink_0())
                                                         .child(
                                                             div()
                                                                 .w_12()
@@ -2452,39 +3920,33 @@ impl Workspace {
                                                         )
                                                         .child(
                                                             div()
-                                                                .w_12()
-                                                                .flex_shrink_0()
-                                                                .text_color(
-                                                                    theme::muted_foreground(),
-                                                                )
-                                                                .child(file_extension_label(
-                                                                    &groups[group].path,
-                                                                )),
-                                                        )
-                                                        .when(
-                                                            groups[group].viewer
-                                                                == ViewerKind::Image,
-                                                            |this| {
-                                                                this.child(
-                                                                    img(groups[group].path.clone())
-                                                                        .w(px(18.))
-                                                                        .h(px(18.))
-                                                                        .object_fit(
-                                                                            ObjectFit::Cover,
-                                                                        )
-                                                                        .rounded_sm(),
-                                                                )
-                                                            },
-                                                        )
-                                                        .child(
-                                                            div()
                                                                 .min_w(px(0.))
+                                                                .flex_1()
                                                                 .flex()
-                                                                .truncate()
-                                                                .children(render_preview(
-                                                                    &file_match.preview,
-                                                                    &file_match.spans,
-                                                                )),
+                                                                .items_center()
+                                                                .gap_2()
+                                                                .when_some(
+                                                                    thumbnail,
+                                                                    |this, thumbnail| {
+                                                                        this.child(thumbnail)
+                                                                    },
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .id(preview_id)
+                                                                        .observe()
+                                                                        .min_w(px(0.))
+                                                                        .flex_1()
+                                                                        .flex()
+                                                                        .items_center()
+                                                                        .overflow_hidden()
+                                                                        .truncate()
+                                                                        .whitespace_nowrap()
+                                                                        .child(render_inline_highlight_text(
+                                                                            &file_match.preview,
+                                                                            &file_match.spans,
+                                                                        )),
+                                                                ),
                                                         )
                                                         .observe()
                                                         .into_any_element()
@@ -2514,6 +3976,8 @@ impl Workspace {
                 Button::new("match-case-toggle")
                     .xsmall()
                     .label("Aa")
+                    .accessibility_label(tr!("search.match_case"))
+                    .tooltip(tr!("search.match_case"))
                     .selected(self.match_case)
                     .on_click(move |_, _, cx| {
                         let _ = match_case.update(cx, |this, cx| {
@@ -2526,6 +3990,8 @@ impl Workspace {
                 Button::new("whole-word-toggle")
                     .xsmall()
                     .label("ab")
+                    .accessibility_label(tr!("search.whole_word"))
+                    .tooltip(tr!("search.whole_word"))
                     .selected(self.whole_word)
                     .on_click(move |_, _, cx| {
                         let _ = whole_word.update(cx, |this, cx| {
@@ -2538,6 +4004,8 @@ impl Workspace {
                 Button::new("regex-toggle")
                     .xsmall()
                     .label(".*")
+                    .accessibility_label(tr!("search.regex"))
+                    .tooltip(tr!("search.regex"))
                     .selected(self.regex)
                     .on_click(move |_, _, cx| {
                         let _ = regex.update(cx, |this, cx| {
@@ -2550,13 +4018,13 @@ impl Workspace {
 
     fn render_search_kinds(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let buttons = [
-            (SearchKind::Text, i18n::SEARCH_KINDS[0]),
-            (SearchKind::ImageDescription, i18n::SEARCH_KINDS[1]),
-            (SearchKind::SimilarImage, "相似"),
-            (SearchKind::AudioDescription, i18n::SEARCH_KINDS[2]),
-            (SearchKind::SimilarAudio, "相似"),
-            (SearchKind::VideoDescription, i18n::SEARCH_KINDS[3]),
-            (SearchKind::Hybrid, i18n::SEARCH_KINDS[4]),
+            (SearchKind::Text, tr!("search.kind.text")),
+            (SearchKind::ImageDescription, tr!("search.kind.image")),
+            (SearchKind::SimilarImage, tr!("search.kind.similar_image")),
+            (SearchKind::AudioDescription, tr!("search.kind.audio")),
+            (SearchKind::SimilarAudio, tr!("search.kind.similar_audio")),
+            (SearchKind::VideoDescription, tr!("search.kind.video")),
+            (SearchKind::Hybrid, tr!("search.kind.mixed")),
         ]
         .into_iter()
         .map(|(kind, label)| {
@@ -2583,8 +4051,7 @@ impl Workspace {
             QueryMedia::Image(path) | QueryMedia::Audio(path) | QueryMedia::Video(path) => path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .unwrap_or("示例媒体")
-                .to_owned(),
+                .map_or_else(|| tr!("search.sample_media"), str::to_owned),
         });
 
         div()
@@ -2608,9 +4075,9 @@ impl Workspace {
                                 Button::new("choose-image-query")
                                     .xsmall()
                                     .label(if audio_mode {
-                                        "选择示例音频"
+                                        tr!("search.choose_audio")
                                     } else {
-                                        "选择示例图片"
+                                        tr!("search.choose_image")
                                     })
                                     .on_click(move |_, _, cx| {
                                         let _ = choose_workspace.update(cx, |this, cx| {
@@ -2635,7 +4102,7 @@ impl Workspace {
                                     Button::new("clear-image-query")
                                         .ghost()
                                         .xsmall()
-                                        .label("清除")
+                                        .label(tr!("common.clear"))
                                         .on_click(move |_, _, cx| {
                                             let _ = clear_workspace.update(cx, |this, cx| {
                                                 this.query_media = None;
@@ -2652,23 +4119,24 @@ impl Workspace {
     fn render_index_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let workspace = cx.entity().downgrade();
         let (label, color) = match &self.index_phase {
-            IndexPhase::NotBuilt => (i18n::INDEX_NOT_BUILT.to_owned(), theme::muted_foreground()),
-            IndexPhase::Building => (i18n::INDEX_BUILDING.to_owned(), theme::warning()),
+            IndexPhase::NotBuilt => (tr!("status.index_not_built"), theme::muted_foreground()),
+            IndexPhase::Building => (tr!("status.index_building"), theme::warning()),
             IndexPhase::Ready(stats) => (
-                format!(
-                    "{} · {} docs · rev {}",
-                    i18n::INDEX_READY,
-                    stats.documents,
-                    stats.revision
+                tr!(
+                    "status.index_summary",
+                    state = tr!("status.index_ready"),
+                    documents = stats.documents,
+                    revision = stats.revision
                 ),
                 theme::success(),
             ),
+            IndexPhase::Stale => (tr!("status.index_stale"), theme::warning()),
             IndexPhase::Failed(error) => (error.clone(), theme::danger()),
         };
-        let build_label = if matches!(self.index_phase, IndexPhase::Ready(_)) {
-            i18n::REBUILD_INDEX
+        let build_label = if matches!(self.index_phase, IndexPhase::Ready(_) | IndexPhase::Stale) {
+            tr!("status.rebuild_index")
         } else {
-            i18n::BUILD_INDEX
+            tr!("status.build_index")
         };
 
         div()
@@ -2757,7 +4225,7 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Close)
-                            .tooltip("关闭标签页")
+                            .tooltip(tr!("tooltip.close_tab"))
                             .on_click(move |_, _, cx| {
                                 let _ = close_workspace.update(cx, |this, cx| {
                                     this.close_tab(index, cx);
@@ -2770,7 +4238,7 @@ impl Workspace {
                         let right_workspace = right_workspace.clone();
                         let all_workspace = all_workspace.clone();
                         menu.item(
-                            PopupMenuItem::new(i18n::CLOSE_LEFT)
+                            PopupMenuItem::new(tr!("tabs.close_left"))
                                 .disabled(index == 0)
                                 .on_click(move |_, _, cx| {
                                     let _ = left_workspace.update(cx, |this, cx| {
@@ -2779,7 +4247,7 @@ impl Workspace {
                                 }),
                         )
                         .item(
-                            PopupMenuItem::new(i18n::CLOSE_RIGHT)
+                            PopupMenuItem::new(tr!("tabs.close_right"))
                                 .disabled(index + 1 >= tab_count)
                                 .on_click(move |_, _, cx| {
                                     let _ = right_workspace.update(cx, |this, cx| {
@@ -2789,7 +4257,7 @@ impl Workspace {
                         )
                         .separator()
                         .item(
-                            PopupMenuItem::new(i18n::CLOSE_ALL).on_click(move |_, _, cx| {
+                            PopupMenuItem::new(tr!("tabs.close_all")).on_click(move |_, _, cx| {
                                 let _ = all_workspace.update(cx, |this, cx| {
                                     this.close_all_tabs(cx);
                                 });
@@ -2860,14 +4328,14 @@ impl Workspace {
                     .text_color(theme::foreground())
                     .child(i18n::APP_TITLE),
             )
-            .child(i18n::OPEN_RESULT_HINT)
+            .child(tr!("empty.open_hint"))
             .child(
                 div()
                     .h_flex()
                     .gap_2()
                     .text_xs()
-                    .child("Ctrl+Shift+F  搜索")
-                    .child("Ctrl+K Ctrl+O  打开文件夹"),
+                    .child(tr!("search.shortcut_search"))
+                    .child(tr!("search.shortcut_open_folder")),
             )
     }
 
@@ -2895,10 +4363,15 @@ impl Workspace {
         match tab.document.viewer {
             ViewerKind::Image => {
                 let selected = tab.selected.clone();
+                let copy_workspace = cx.entity().downgrade();
                 div()
                     .flex_1()
                     .min_h(px(0.))
                     .v_flex()
+                    .track_focus(&self.viewer_focus)
+                    .key_context("DocumentViewer")
+                    .on_action(cx.listener(Self::copy_selection))
+                    .on_action(cx.listener(Self::select_all_viewer))
                     .bg(theme::editor())
                     .child(
                         div()
@@ -2913,8 +4386,19 @@ impl Workspace {
                             .child(tab.relative_path.clone())
                             .child("OCR")
                             .when_some(selected, |this, selected| {
-                                this.child(format!("第 {} 行", selected.line_number))
-                            }),
+                                this.child(tr!("status.line_number", line = selected.line_number))
+                            })
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("copy-image")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Copy)
+                                    .tooltip(tr!("tooltip.copy_image"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.copy_active_selection(window, cx);
+                                    })),
+                            ),
                     )
                     .child(
                         div()
@@ -2923,6 +4407,13 @@ impl Workspace {
                             .flex_1()
                             .min_h(px(0.))
                             .p_6()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, window, cx| {
+                                    window.focus(&this.viewer_focus, cx);
+                                    cx.notify();
+                                }),
+                            )
                             .child(tab.image_frame.clone().map_or_else(
                                 || {
                                     img(tab.path.clone())
@@ -2938,6 +4429,16 @@ impl Workspace {
                                 },
                             )),
                     )
+                    .context_menu(move |menu, _, _| {
+                        let copy_workspace = copy_workspace.clone();
+                        menu.item(PopupMenuItem::new(tr!("copy.action")).on_click(
+                            move |_, window, cx| {
+                                let _ = copy_workspace.update(cx, |this, cx| {
+                                    this.copy_active_selection(window, cx);
+                                });
+                            },
+                        ))
+                    })
                     .into_any_element()
             }
             ViewerKind::Audio | ViewerKind::Video => {
@@ -2947,22 +4448,18 @@ impl Workspace {
             ViewerKind::Pdf | ViewerKind::Office => {
                 let page_number = page.map_or(1, |page| page.page_number);
                 let total_pages = tab.document.pages.len().max(1);
-                let paper_width = page
-                    .map_or(612.0, |page| page.width.max(1.0))
-                    .mul_add(1.2 * tab.zoom, 0.0)
-                    .clamp(360.0, 2400.0);
-                let paper_min_height = page
-                    .map_or(792.0, |page| page.height.max(1.0))
-                    .mul_add(1.2 * tab.zoom, 0.0)
-                    .clamp(480.0, 3200.0);
+                let (paper_width, paper_height) = page.map_or_else(
+                    || page_display_size(612.0, 792.0, tab.zoom),
+                    |page| page_display_size(page.width, page.height, tab.zoom),
+                );
                 let workspace_previous = cx.entity().downgrade();
                 let workspace_next = cx.entity().downgrade();
                 let workspace_zoom_out = cx.entity().downgrade();
                 let workspace_zoom_in = cx.entity().downgrade();
+                let copy_workspace = cx.entity().downgrade();
+                let select_workspace = cx.entity().downgrade();
                 let tab_index = self.active_tab;
                 let external_path = tab.path.clone();
-                let text = page.map(|page| page.text.clone()).unwrap_or_default();
-                let lines = render_page_lines(&text, &tab, page_number, highlight_query.as_ref());
                 let dark = theme::is_dark();
                 let has_rendered_image =
                     tab.page_image
@@ -2970,6 +4467,68 @@ impl Workspace {
                         .is_some_and(|(rendered_page, rendered_dark, _)| {
                             *rendered_page == page_number && *rendered_dark == dark
                         });
+                let object_overlays =
+                    render_page_selection_overlays(&tab, paper_width, paper_height);
+                let page_interaction: Option<gpui_kit::AnyElement> =
+                    has_rendered_image.then(|| {
+                        let pointer_prepaint = self.page_pointer.clone();
+                        let pointer_down = self.page_pointer.clone();
+                        let pointer_move = self.page_pointer.clone();
+                        let workspace_down = cx.entity().downgrade();
+                        let workspace_move = cx.entity().downgrade();
+                        let workspace_up = cx.entity().downgrade();
+                        let focus_down = self.viewer_focus.clone();
+                        let document_id_down = tab.document_id.clone();
+                        let document_id_move = tab.document_id.clone();
+                        let document_id_up = tab.document_id.clone();
+                        div()
+                            .id(format!(
+                                "page-object-layer-{}-{page_number}",
+                                tab.document_id
+                            ))
+                            .absolute()
+                            .left_0()
+                            .top_0()
+                            .size_full()
+                            .cursor_pointer()
+                            .on_prepaint(move |bounds, _, cx| {
+                                pointer_prepaint.update(cx, |state, _| state.bounds = bounds);
+                            })
+                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                                window.focus(&focus_down, cx);
+                                let Some((x, y)) =
+                                    pointer_normalized(&pointer_down, event.position, cx)
+                                else {
+                                    return;
+                                };
+                                let additive = event.modifiers.shift
+                                    || event.modifiers.control
+                                    || event.modifiers.platform;
+                                let _ = workspace_down.update(cx, |this, cx| {
+                                    this.page_pointer_down(&document_id_down, x, y, additive, cx);
+                                });
+                            })
+                            .on_mouse_move(move |event, _, cx| {
+                                if event.pressed_button != Some(MouseButton::Left) {
+                                    return;
+                                }
+                                let Some((x, y)) =
+                                    pointer_normalized(&pointer_move, event.position, cx)
+                                else {
+                                    return;
+                                };
+                                let _ = workspace_move.update(cx, |this, cx| {
+                                    this.page_pointer_move(&document_id_move, x, y, cx);
+                                });
+                            })
+                            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                                let _ = workspace_up.update(cx, |this, cx| {
+                                    this.page_pointer_up(&document_id_up, cx);
+                                });
+                            })
+                            .observe()
+                            .into_any_element()
+                    });
                 let paper_content: gpui_kit::AnyElement =
                     if let Some((rendered_page, rendered_dark, image)) = tab
                         .page_image
@@ -2985,31 +4544,49 @@ impl Workspace {
                                 tab.document_id
                             ))
                             .observe()
+                            .size_full()
                             .child(
                                 img(ImageSource::Render(image.clone()))
                                     .object_fit(ObjectFit::Contain)
-                                    .w_full(),
+                                    .size_full(),
                             )
+                            .into_any_element()
+                    } else if let Some(error) = tab.render_error.clone() {
+                        let text = page.map(|page| page.text.clone()).unwrap_or_default();
+                        let lines =
+                            render_page_lines(&text, &tab, page_number, highlight_query.as_ref());
+                        div()
+                            .v_flex()
+                            .child(
+                                div()
+                                    .pb_3()
+                                    .text_xs()
+                                    .text_color(theme::warning())
+                                    .child(tr!("status.page_render_fallback", error = error)),
+                            )
+                            .children(lines)
                             .into_any_element()
                     } else {
                         div()
-                            .v_flex()
-                            .when_some(tab.render_error.clone(), |this, error| {
-                                this.child(
-                                    div()
-                                        .pb_3()
-                                        .text_xs()
-                                        .text_color(theme::warning())
-                                        .child(format!("页面渲染不可用，显示文本层：{error}")),
-                                )
-                            })
-                            .children(lines)
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .text_color(theme::muted_foreground())
+                            .child(Spinner::new().xsmall())
+                            .child(tr!("status.page_rendering"))
                             .into_any_element()
                     };
                 div()
                     .flex_1()
+                    .min_w(px(0.))
                     .min_h(px(0.))
                     .v_flex()
+                    .track_focus(&self.viewer_focus)
+                    .key_context("DocumentViewer")
+                    .on_action(cx.listener(Self::copy_selection))
+                    .on_action(cx.listener(Self::select_all_viewer))
                     .child(
                         div()
                             .h(px(36.))
@@ -3063,16 +4640,32 @@ impl Workspace {
                                 },
                             ))
                             .child(div().flex_1())
+                            .when(!tab.selected_page_objects.is_empty(), |this| {
+                                this.child(div().id("page-selection-count").observe().child(tr!(
+                                    "viewer.selection_count",
+                                    count = tab.selected_page_objects.len()
+                                )))
+                            })
+                            .child(
+                                Button::new("copy-page-selection")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Copy)
+                                    .tooltip(tr!("tooltip.copy_selection"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.copy_active_selection(window, cx);
+                                    })),
+                            )
                             .child(if matches!(tab.document.viewer, ViewerKind::Pdf) {
-                                "PDF 页面"
+                                tr!("viewer.pdf_page")
                             } else {
-                                "Office 页面"
+                                tr!("viewer.office_page")
                             })
                             .child(
                                 Button::new("open-document-external")
                                     .ghost()
                                     .xsmall()
-                                    .label("系统打开")
+                                    .label(tr!("viewer.system_open"))
                                     .on_click(move |_, _, _| {
                                         let _ = open::that(&external_path);
                                     }),
@@ -3082,39 +4675,169 @@ impl Workspace {
                         div()
                             .id(format!("page-viewer-{}", tab.document_id))
                             .flex_1()
+                            .min_w(px(0.))
                             .min_h(px(0.))
-                            .track_scroll(&tab.page_scroll)
-                            .overflow_y_scrollbar()
+                            .w_full()
+                            .self_start()
+                            .overflow_scrollbar()
+                            .id(format!("page-scroll-{}-{page_number}", tab.document_id))
                             .p_6()
                             .child(
                                 div()
+                                    .id(format!("page-paper-{}", tab.document_id))
+                                    .observe()
                                     .mx_auto()
+                                    .relative()
                                     .w(px(paper_width))
-                                    .min_h(px(paper_min_height))
+                                    .when(
+                                        has_rendered_image || tab.render_error.is_none(),
+                                        |this| this.h(px(paper_height)),
+                                    )
+                                    .when(
+                                        !has_rendered_image && tab.render_error.is_some(),
+                                        |this| this.min_h(px(paper_height)).p_8(),
+                                    )
                                     .bg(theme::paper())
                                     .border_1()
                                     .border_color(theme::panel_border())
                                     .text_color(theme::paper_text())
-                                    .when(!has_rendered_image, |this| this.p_8())
                                     .font_family(theme::UI_FONT_FAMILY)
                                     .text_sm()
-                                    .child(paper_content),
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            window.focus(&this.viewer_focus, cx);
+                                        }),
+                                    )
+                                    .child(paper_content)
+                                    .children(object_overlays)
+                                    .when_some(page_interaction, |this, layer| this.child(layer)),
                             ),
                     )
+                    .context_menu(move |menu, _, _| {
+                        let copy_workspace = copy_workspace.clone();
+                        let select_workspace = select_workspace.clone();
+                        menu.item(PopupMenuItem::new(tr!("copy.action")).on_click(
+                            move |_, window, cx| {
+                                let _ = copy_workspace.update(cx, |this, cx| {
+                                    this.copy_active_selection(window, cx);
+                                });
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new(tr!("viewer.select_all")).on_click(
+                                move |_, window, cx| {
+                                    let _ = select_workspace.update(cx, |this, cx| {
+                                        this.select_all_active_viewer(window, cx);
+                                    });
+                                },
+                            ),
+                        )
+                    })
                     .into_any_element()
             }
             ViewerKind::Text => {
                 let text = page.map(|page| page.text.clone()).unwrap_or_default();
-                let lines = render_text_lines(&text, &tab, highlight_query.as_ref());
+                let copy_workspace = cx.entity().downgrade();
+                let select_workspace = cx.entity().downgrade();
                 div()
                     .flex_1()
                     .min_h(px(0.))
                     .id(format!("text-viewer-{}", tab.document_id))
-                    .track_scroll(&tab.text_scroll)
-                    .overflow_y_scrollbar()
-                    .font_family("monospace")
-                    .text_sm()
-                    .children(lines)
+                    .v_flex()
+                    .on_action(cx.listener(Self::copy_selection))
+                    .bg(theme::editor())
+                    .child(
+                        div()
+                            .h(px(36.))
+                            .px_3()
+                            .h_flex()
+                            .gap_3()
+                            .border_b_1()
+                            .border_color(theme::panel_border())
+                            .text_xs()
+                            .text_color(theme::muted_foreground())
+                            .child(tab.relative_path.clone())
+                            .when_some(
+                                tab.selected.as_ref().map(|selected| selected.line_number),
+                                |this, line| this.child(tr!("status.line_number", line = line)),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new("copy-text")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Copy)
+                                    .tooltip(tr!("tooltip.copy_text"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.copy_active_selection(window, cx);
+                                    })),
+                            ),
+                    )
+                    .child(if let Some(view) = tab.text_view.clone() {
+                        if let Some(highlighter) = tab.text_highlighter.clone() {
+                            div()
+                                .id(format!("text-viewer-content-{}", tab.document_id))
+                                .flex_1()
+                                .min_h(px(0.))
+                                .child(
+                                    TextView::new(&view)
+                                        .selectable(true)
+                                        .scrollable(true)
+                                        .shared_code_block_highlighter(highlighter)
+                                        .size_full()
+                                        .bg(theme::editor())
+                                        .text_color(theme::foreground()),
+                                )
+                                .observe()
+                                .into_any_element()
+                        } else {
+                            div()
+                                .id(format!("text-viewer-content-{}", tab.document_id))
+                                .flex_1()
+                                .min_h(px(0.))
+                                .child(
+                                    TextView::new(&view)
+                                        .selectable(true)
+                                        .scrollable(true)
+                                        .size_full()
+                                        .bg(theme::editor())
+                                        .text_color(theme::foreground()),
+                                )
+                                .observe()
+                                .into_any_element()
+                        }
+                    } else {
+                        let lines = render_text_lines(&text, &tab, highlight_query.as_ref());
+                        div()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scrollbar()
+                            .font_family("monospace")
+                            .text_sm()
+                            .children(lines)
+                            .into_any_element()
+                    })
+                    .context_menu(move |menu, _, _| {
+                        let copy_workspace = copy_workspace.clone();
+                        let select_workspace = select_workspace.clone();
+                        menu.item(PopupMenuItem::new(tr!("copy.action")).on_click(
+                            move |_, window, cx| {
+                                let _ = copy_workspace.update(cx, |this, cx| {
+                                    this.copy_active_selection(window, cx);
+                                });
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new(tr!("viewer.select_all")).on_click(
+                                move |_, window, cx| {
+                                    let _ = select_workspace.update(cx, |this, cx| {
+                                        this.select_all_active_viewer(window, cx);
+                                    });
+                                },
+                            ),
+                        )
+                    })
                     .into_any_element()
             }
             ViewerKind::Unsupported => div()
@@ -3123,7 +4846,7 @@ impl Workspace {
                 .items_center()
                 .justify_center()
                 .text_color(theme::muted_foreground())
-                .child(i18n::VIEWER_UNAVAILABLE)
+                .child(tr!("status.viewer_unavailable"))
                 .into_any_element(),
         }
     }
@@ -3137,9 +4860,9 @@ impl Workspace {
             }
         });
         let title = if matches!(tab.document.viewer, ViewerKind::Audio) {
-            "音频内容"
+            tr!("viewer.audio_content")
         } else {
-            "视频内容"
+            tr!("viewer.video_content")
         };
         let external_path = tab.path.clone();
         let duration_ms = tab.media_duration_ms;
@@ -3161,10 +4884,20 @@ impl Workspace {
         let segments = tab.document.media_segments.clone();
         let segment_document_id = tab.document_id.clone();
         let current_position = tab.media_position_ms;
+        let copy_workspace = cx.entity().downgrade();
         div()
             .flex_1()
             .min_h(px(0.))
             .v_flex()
+            .track_focus(&self.viewer_focus)
+            .key_context("DocumentViewer")
+            .on_action(cx.listener(Self::copy_selection))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.viewer_focus, cx);
+                }),
+            )
             .child(
                 div()
                     .h(px(36.))
@@ -3186,10 +4919,20 @@ impl Workspace {
                     })
                     .child(div().flex_1())
                     .child(
+                        Button::new("copy-media")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Copy)
+                            .tooltip(tr!("tooltip.copy_selection"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.copy_active_selection(window, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("open-media-external")
                             .ghost()
                             .xsmall()
-                            .label("系统播放器")
+                            .label(tr!("viewer.system_player"))
                             .on_click(move |_, _, _| {
                                 let _ = open::that(&external_path);
                             }),
@@ -3260,7 +5003,7 @@ impl Workspace {
                                         div()
                                             .text_xs()
                                             .font_family(theme::UI_FONT_FAMILY)
-                                            .child("本地音频播放"),
+                                            .child(tr!("viewer.local_audio_playback")),
                                     )
                                     .into_any_element()
                             })
@@ -3279,9 +5022,9 @@ impl Workspace {
                                     .child(
                                         Button::new("media-toggle")
                                             .label(if tab.media_playing {
-                                                "暂停"
+                                                tr!("common.pause")
                                             } else {
-                                                "播放"
+                                                tr!("common.play")
                                             })
                                             .on_click(move |_, _, cx| {
                                                 let document_id = toggle_document_id.clone();
@@ -3293,7 +5036,7 @@ impl Workspace {
                                     .child(
                                         Button::new("media-restart")
                                             .ghost()
-                                            .label("回到开头")
+                                            .label(tr!("common.restart"))
                                             .on_click(move |_, _, cx| {
                                                 let document_id = restart_document_id.clone();
                                                 let _ = restart_workspace.update(cx, |this, cx| {
@@ -3504,6 +5247,16 @@ impl Workspace {
                             })),
                     ),
             )
+            .context_menu(move |menu, _, _| {
+                let copy_workspace = copy_workspace.clone();
+                menu.item(
+                    PopupMenuItem::new(tr!("copy.action")).on_click(move |_, window, cx| {
+                        let _ = copy_workspace.update(cx, |this, cx| {
+                            this.copy_active_selection(window, cx);
+                        });
+                    }),
+                )
+            })
     }
 
     fn render_table_viewer(
@@ -3517,72 +5270,135 @@ impl Workspace {
         let total_pages = tab.document.pages.len().max(1);
         let workspace_previous = cx.entity().downgrade();
         let workspace_next = cx.entity().downgrade();
+        let copy_workspace = cx.entity().downgrade();
+        let select_workspace = cx.entity().downgrade();
         let tab_index = self.active_tab;
         let title = table_viewer_label(&tab.path);
-        let table = page.map_or("", |page| page.text.as_str());
-        let rows = table
-            .lines()
-            .take(4000)
-            .enumerate()
-            .map(|(row_index, line)| {
-                let spans = highlight_query
-                    .map(|query| query.highlight_spans(line))
-                    .unwrap_or_default();
-                let is_header = row_index == 0;
-                div()
-                    .h(px(24.))
-                    .h_flex()
-                    .items_center()
-                    .bg(if is_header {
-                        theme::selected_row()
-                    } else {
-                        theme::editor()
-                    })
-                    .border_b_1()
-                    .border_color(theme::panel_border())
-                    .when(is_header, |this| this.font_medium())
-                    .child(
-                        div()
-                            .w(px(56.))
-                            .px_2()
-                            .text_right()
-                            .text_xs()
-                            .text_color(theme::muted_foreground())
-                            .child((row_index + 1).to_string()),
-                    )
-                    .children({
-                        let mut cell_offset = 0_usize;
-                        line.split('\t')
-                            .map(|cell| {
-                                let cell_end = cell_offset.saturating_add(cell.len());
-                                let local_spans = spans
-                                    .iter()
-                                    .filter(|span| span.start < cell_end && span.end > cell_offset)
-                                    .map(|span| HighlightSpan {
-                                        start: span.start.saturating_sub(cell_offset),
-                                        end: span.end.min(cell_end).saturating_sub(cell_offset),
-                                    })
-                                    .collect::<Vec<_>>();
-                                cell_offset = cell_end.saturating_add(1);
-                                div()
-                                    .w(px(180.))
-                                    .min_w(px(180.))
-                                    .px_2()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .children(render_line_matches(cell, &local_spans))
-                                    .into_any_element()
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .into_any_element()
+        let structured = page.and_then(|page| page.table.as_ref());
+        let sheet_name = structured.map(|table| table.name().to_owned());
+        let geometry = table_hit_grid(page, &tab.table_column_widths, &tab.table_row_heights);
+        let table_size = geometry
+            .as_ref()
+            .map(|geometry| {
+                (
+                    geometry.column_edges.last().copied().unwrap_or(320.0),
+                    geometry.row_edges.last().copied().unwrap_or(160.0),
+                )
             })
-            .collect::<Vec<_>>();
+            .unwrap_or((320.0, 160.0));
+        let selection_overlay = geometry
+            .as_ref()
+            .and_then(|geometry| render_table_selection_overlay(tab, geometry));
+        let interaction_layer: Option<gpui_kit::AnyElement> = geometry.as_ref().map(|_| {
+            let pointer_prepaint = self.table_pointer.clone();
+            let pointer_down = self.table_pointer.clone();
+            let pointer_move = self.table_pointer.clone();
+            let workspace_down = cx.entity().downgrade();
+            let workspace_move = cx.entity().downgrade();
+            let workspace_up = cx.entity().downgrade();
+            let focus_down = self.viewer_focus.clone();
+            let document_id_down = tab.document_id.clone();
+            let document_id_move = tab.document_id.clone();
+            let document_id_up = tab.document_id.clone();
+            div()
+                .id(format!(
+                    "table-interaction-{}-{page_number}",
+                    tab.document_id
+                ))
+                .absolute()
+                .left_0()
+                .top_0()
+                .w(px(table_size.0))
+                .h(px(table_size.1))
+                .cursor_pointer()
+                .on_prepaint(move |bounds, _, cx| {
+                    pointer_prepaint.update(cx, |state, _| state.bounds = bounds);
+                })
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    window.focus(&focus_down, cx);
+                    let Some((x, y)) = pointer_local(&pointer_down, event.position, cx) else {
+                        return;
+                    };
+                    let additive = event.modifiers.shift
+                        || event.modifiers.control
+                        || event.modifiers.platform;
+                    let _ = workspace_down.update(cx, |this, cx| {
+                        this.table_pointer_down(&document_id_down, x, y, additive, cx);
+                    });
+                })
+                .on_mouse_move(move |event, _, cx| {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    let Some((x, y)) = pointer_local(&pointer_move, event.position, cx) else {
+                        return;
+                    };
+                    let _ = workspace_move.update(cx, |this, cx| {
+                        this.table_pointer_move(&document_id_move, x, y, cx);
+                    });
+                })
+                .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+                    let _ = workspace_up.update(cx, |this, cx| {
+                        this.table_pointer_up(&document_id_up, cx);
+                    });
+                })
+                .observe()
+                .into_any_element()
+        });
+        let mut overlays = Vec::new();
+        if let Some(selection_overlay) = selection_overlay {
+            overlays.push(selection_overlay);
+        }
+        if let Some(interaction_layer) = interaction_layer {
+            overlays.push(interaction_layer);
+        }
+        let content = if let Some(table) = structured {
+            let grid =
+                render_styled_table(table, &tab.document_id, geometry.as_ref(), highlight_query);
+            let resize_handles = geometry
+                .as_ref()
+                .map(|geometry| self.render_table_resize_handles(tab, page_number, geometry, cx))
+                .unwrap_or_default();
+            table_scroll_content(
+                tab,
+                page_number,
+                grid,
+                table_size,
+                TableScrollLayers {
+                    overlays,
+                    resize_handles,
+                    resize_workspace: cx.entity().downgrade(),
+                },
+            )
+        } else {
+            let rows = render_plain_table_rows(page, geometry.as_ref(), highlight_query);
+            table_scroll_content(
+                tab,
+                page_number,
+                div().children(rows).into_any_element(),
+                table_size,
+                TableScrollLayers {
+                    overlays,
+                    resize_handles: Vec::new(),
+                    resize_workspace: cx.entity().downgrade(),
+                },
+            )
+        };
+        let selection_count = tab
+            .table_selection
+            .zip(geometry.as_ref())
+            .map(|(selection, geometry)| selection_cell_count(selection, geometry))
+            .unwrap_or(0);
 
         div()
             .flex_1()
+            .min_w(px(0.))
             .min_h(px(0.))
             .v_flex()
+            .track_focus(&self.viewer_focus)
+            .key_context("DocumentViewer")
+            .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(Self::select_all_viewer))
             .bg(theme::editor())
             .child(
                 div()
@@ -3618,19 +5434,241 @@ impl Workspace {
                             }),
                     )
                     .child(title)
+                    .when_some(sheet_name, |this, name| {
+                        this.child(
+                            div()
+                                .px_2()
+                                .h(px(20.))
+                                .max_w(px(240.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .rounded_md()
+                                .bg(theme::selected_row())
+                                .text_color(theme::foreground())
+                                .child(name),
+                        )
+                    })
                     .child(div().flex_1())
+                    .when(selection_count > 0, |this| {
+                        this.child(
+                            div()
+                                .id("table-selection-count")
+                                .observe()
+                                .child(tr!("viewer.selection_count", count = selection_count)),
+                        )
+                    })
+                    .child(
+                        Button::new("copy-table-selection")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Copy)
+                            .tooltip(tr!("tooltip.copy_selection"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.copy_active_selection(window, cx);
+                            })),
+                    )
                     .child(tab.relative_path.clone()),
             )
-            .child(
-                div()
-                    .id(format!("table-viewer-{}", tab.document_id))
-                    .observe()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_x_scrollbar()
-                    .child(div().min_w_full().overflow_y_scrollbar().children(rows)),
-            )
+            .child(content)
+            .context_menu(move |menu, _, _| {
+                let copy_workspace = copy_workspace.clone();
+                let select_workspace = select_workspace.clone();
+                menu.item(
+                    PopupMenuItem::new(tr!("copy.action")).on_click(move |_, window, cx| {
+                        let _ = copy_workspace.update(cx, |this, cx| {
+                            this.copy_active_selection(window, cx);
+                        });
+                    }),
+                )
+                .item(PopupMenuItem::new(tr!("viewer.select_all")).on_click(
+                    move |_, window, cx| {
+                        let _ = select_workspace.update(cx, |this, cx| {
+                            this.select_all_active_viewer(window, cx);
+                        });
+                    },
+                ))
+            })
             .into_any_element()
+    }
+
+    fn render_table_resize_handles(
+        &self,
+        tab: &DocumentTab,
+        page_number: u32,
+        geometry: &TableHitGrid,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui_kit::AnyElement> {
+        let mut handles = Vec::new();
+        let active = tab
+            .table_resize_origin
+            .filter(|origin| origin.page_number == page_number);
+        let table_width = geometry.column_edges.last().copied().unwrap_or(0.0);
+        for (position, column_index) in geometry.column_indices.iter().copied().enumerate() {
+            let Some(&right_edge) = geometry.column_edges.get(position + 1) else {
+                continue;
+            };
+            let Some(width) = geometry.column_width_at(position) else {
+                continue;
+            };
+            let left = if position + 1 == geometry.column_indices.len() {
+                (right_edge - TABLE_RESIZE_HANDLE_SIZE).max(0.0)
+            } else {
+                right_edge - TABLE_RESIZE_HANDLE_SIZE / 2.0
+            }
+            .min((table_width - TABLE_RESIZE_HANDLE_SIZE).max(0.0));
+            let is_active = active.is_some_and(|origin| {
+                origin.axis == TableResizeAxis::Column && origin.index == column_index
+            });
+            let focus_up = self.viewer_focus.clone();
+            let focus_up_out = self.viewer_focus.clone();
+            let workspace_down = cx.entity().downgrade();
+            let workspace_up = cx.entity().downgrade();
+            let workspace_up_out = cx.entity().downgrade();
+            let document_id_down = tab.document_id.clone();
+            let document_id_up = tab.document_id.clone();
+            let document_id_up_out = tab.document_id.clone();
+            let drag = TableResizeDrag {
+                document_id: tab.document_id.clone(),
+                page_number,
+                axis: TableResizeAxis::Column,
+                index: column_index,
+            };
+            handles.push(
+                div()
+                    .id(format!(
+                        "table-column-resize-{}-{column_index}",
+                        tab.document_id
+                    ))
+                    .observe()
+                    .occlude()
+                    .cursor_col_resize()
+                    .aria_label(tr!("viewer.resize_column"))
+                    .absolute()
+                    .top_0()
+                    .left(px(left))
+                    .w(px(TABLE_RESIZE_HANDLE_SIZE))
+                    .h(px(TABLE_COLUMN_HEADER_HEIGHT))
+                    .when(is_active, |this| this.bg(theme::accent().opacity(0.28)))
+                    .when(!is_active, |this| {
+                        this.hover(|style| style.bg(theme::accent().opacity(0.16)))
+                    })
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        let document_id = document_id_down.clone();
+                        let origin = TableResizeOrigin {
+                            page_number,
+                            axis: TableResizeAxis::Column,
+                            index: column_index,
+                            start_position: f32::from(event.position.x),
+                            start_size: width,
+                        };
+                        let _ = workspace_down.update(cx, |this, _| {
+                            this.begin_table_resize(&document_id, origin);
+                        });
+                    })
+                    .on_drag(drag, |drag, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.new(|_| drag.clone())
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&focus_up, cx);
+                        let document_id = document_id_up.clone();
+                        let _ = workspace_up.update(cx, |this, cx| {
+                            this.finish_table_resize(&document_id, cx);
+                        });
+                    })
+                    .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&focus_up_out, cx);
+                        let document_id = document_id_up_out.clone();
+                        let _ = workspace_up_out.update(cx, |this, cx| {
+                            this.finish_table_resize(&document_id, cx);
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+
+        let table_height = geometry.row_edges.last().copied().unwrap_or(0.0);
+        for (position, row_index) in geometry.row_indices.iter().copied().enumerate() {
+            let Some(&bottom_edge) = geometry.row_edges.get(position + 1) else {
+                continue;
+            };
+            let Some(height) = geometry.row_height_at(position) else {
+                continue;
+            };
+            let top = if position + 1 == geometry.row_indices.len() {
+                (bottom_edge - TABLE_RESIZE_HANDLE_SIZE).max(0.0)
+            } else {
+                bottom_edge - TABLE_RESIZE_HANDLE_SIZE / 2.0
+            }
+            .min((table_height - TABLE_RESIZE_HANDLE_SIZE).max(0.0));
+            let is_active = active.is_some_and(|origin| {
+                origin.axis == TableResizeAxis::Row && origin.index == row_index
+            });
+            let focus_up = self.viewer_focus.clone();
+            let focus_up_out = self.viewer_focus.clone();
+            let workspace_down = cx.entity().downgrade();
+            let workspace_up = cx.entity().downgrade();
+            let workspace_up_out = cx.entity().downgrade();
+            let document_id_down = tab.document_id.clone();
+            let document_id_up = tab.document_id.clone();
+            let document_id_up_out = tab.document_id.clone();
+            let drag = TableResizeDrag {
+                document_id: tab.document_id.clone(),
+                page_number,
+                axis: TableResizeAxis::Row,
+                index: row_index,
+            };
+            handles.push(
+                div()
+                    .id(format!("table-row-resize-{}-{row_index}", tab.document_id))
+                    .observe()
+                    .occlude()
+                    .cursor_row_resize()
+                    .aria_label(tr!("viewer.resize_row"))
+                    .absolute()
+                    .left_0()
+                    .top(px(top))
+                    .w(px(geometry.row_header_width))
+                    .h(px(TABLE_RESIZE_HANDLE_SIZE))
+                    .when(is_active, |this| this.bg(theme::accent().opacity(0.28)))
+                    .when(!is_active, |this| {
+                        this.hover(|style| style.bg(theme::accent().opacity(0.16)))
+                    })
+                    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                        let document_id = document_id_down.clone();
+                        let origin = TableResizeOrigin {
+                            page_number,
+                            axis: TableResizeAxis::Row,
+                            index: row_index,
+                            start_position: f32::from(event.position.y),
+                            start_size: height,
+                        };
+                        let _ = workspace_down.update(cx, |this, _| {
+                            this.begin_table_resize(&document_id, origin);
+                        });
+                    })
+                    .on_drag(drag, |drag, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.new(|_| drag.clone())
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&focus_up, cx);
+                        let document_id = document_id_up.clone();
+                        let _ = workspace_up.update(cx, |this, cx| {
+                            this.finish_table_resize(&document_id, cx);
+                        });
+                    })
+                    .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&focus_up_out, cx);
+                        let document_id = document_id_up_out.clone();
+                        let _ = workspace_up_out.update(cx, |this, cx| {
+                            this.finish_table_resize(&document_id, cx);
+                        });
+                    })
+                    .into_any_element(),
+            );
+        }
+        handles
     }
 
     fn start_page_render(&mut self, tab_index: Option<usize>, cx: &mut Context<Self>) {
@@ -3648,7 +5686,6 @@ impl Workspace {
         let page_number = tab.active_page.max(1);
         let dpi = (144.0 * tab.zoom).round().clamp(72.0, 360.0) as u32;
         let viewer = tab.document.viewer;
-        tab.page_image = None;
         tab.render_error = None;
         let cache_dir = app_data_dir().join("cache").join("pages");
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -3657,13 +5694,27 @@ impl Workspace {
             .name("find-plus-pdf-page".to_owned())
             .spawn(move || {
                 let result = match viewer {
-                    ViewerKind::Pdf => render_pdf_page(&pdf_path, page_number, dpi, &cache_dir),
+                    ViewerKind::Pdf => render_pdf_page(&pdf_path, page_number, dpi, &cache_dir)
+                        .map_err(|error| error.to_string())
+                        .map(|path| PageRenderOutcome {
+                            objects: extract_pdf_page_objects(&path, page_number).ok(),
+                            path,
+                        }),
                     ViewerKind::Office => {
                         render_office_page(&pdf_path, page_number, dpi, &cache_dir)
+                            .map_err(|error| error.to_string())
+                            .map(|path| PageRenderOutcome {
+                                objects: extract_office_page_objects(
+                                    &pdf_path,
+                                    page_number,
+                                    &cache_dir,
+                                )
+                                .ok(),
+                                path,
+                            })
                     }
                     _ => unreachable!("page rendering is limited to PDF and Office"),
-                }
-                .map_err(|error| error.to_string());
+                };
                 let _ = sender.send(result);
             })
             .ok();
@@ -3685,9 +5736,18 @@ impl Workspace {
         };
         let should_render = matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office);
         if should_render {
-            tab.page_image = None;
             tab.render_error = None;
-            tab.page_scroll.scroll_to_top_of_item(0);
+            tab.page_image = None;
+            tab.page_clipboard_image = None;
+            tab.page_objects = None;
+            tab.selected_page_objects.clear();
+            tab.page_marquee = None;
+        }
+        if tab.document.viewer == ViewerKind::Table {
+            tab.table_selection = None;
+            tab.table_anchor = None;
+            tab.table_dragging = false;
+            tab.table_resize_origin = None;
         }
         if should_render {
             self.start_page_render(Some(tab_index), cx);
@@ -3704,7 +5764,6 @@ impl Workspace {
         };
         tab.zoom = (tab.zoom + delta).clamp(0.5, 3.0);
         if matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office) {
-            tab.page_image = None;
             tab.render_error = None;
             self.start_page_render(Some(tab_index), cx);
         }
@@ -3732,7 +5791,7 @@ impl Workspace {
             .root
             .as_ref()
             .map(|root| root.display().to_string())
-            .unwrap_or_else(|| i18n::NO_WORKSPACE.to_owned());
+            .unwrap_or_else(|| tr!("empty.no_workspace"));
 
         div()
             .w_full()
@@ -3749,13 +5808,13 @@ impl Workspace {
                     .justify_between()
                     .text_sm()
                     .text_color(theme::foreground())
-                    .child(i18n::EXPLORER)
+                    .child(tr!("nav.explorer"))
                     .child(
                         Button::new("explorer-open-folder")
                             .ghost()
                             .xsmall()
                             .icon(IconName::Folder)
-                            .tooltip(i18n::OPEN_FOLDER)
+                            .tooltip(tr!("search.open_folder"))
                             .on_click(move |_, window, cx| {
                                 let _ = open_workspace.update(cx, |this, cx| {
                                     this.open_folder(&OpenFolder, window, cx);
@@ -3783,7 +5842,7 @@ impl Workspace {
                                 .p_3()
                                 .text_sm()
                                 .text_color(theme::muted_foreground())
-                                .child(i18n::NO_WORKSPACE)
+                                .child(tr!("empty.no_workspace"))
                                 .into_any_element(),
                         ]
                     } else {
@@ -3829,12 +5888,12 @@ impl Workspace {
 
     fn render_settings_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let sections = [
-            (SettingsSection::Appearance, i18n::APPEARANCE),
-            (SettingsSection::Search, i18n::SEARCH_SETTINGS),
-            (SettingsSection::Index, i18n::INDEX),
-            (SettingsSection::Ocr, i18n::OCR),
-            (SettingsSection::Engines, i18n::ENGINES),
-            (SettingsSection::Privacy, i18n::PRIVACY),
+            (SettingsSection::Appearance, tr!("settings.appearance")),
+            (SettingsSection::Search, tr!("settings.search")),
+            (SettingsSection::Index, tr!("settings.index")),
+            (SettingsSection::Recognition, tr!("settings.recognition")),
+            (SettingsSection::Engines, tr!("settings.engines")),
+            (SettingsSection::Privacy, tr!("settings.privacy")),
         ];
         div()
             .w_full()
@@ -3850,7 +5909,7 @@ impl Workspace {
                     .h_flex()
                     .text_sm()
                     .text_color(theme::foreground())
-                    .child(i18n::SETTINGS),
+                    .child(tr!("nav.settings")),
             )
             .child(
                 div().p_2().v_flex().gap_1().children(
@@ -3886,23 +5945,29 @@ impl Workspace {
                 let workspace = cx.entity().downgrade();
                 let progress = state.progress();
                 let status = match state {
-                    ModelDownloadState::NotInstalled => {
-                        format!("未安装 · {}", format_bytes(category.total_bytes()))
-                    }
-                    ModelDownloadState::Downloading { bytes, total } => format!(
-                        "下载中 {:.0}% · {} / {}",
-                        (*bytes as f32 / *total as f32).clamp(0.0, 1.0) * 100.0,
-                        format_bytes(*bytes),
-                        format_bytes(*total)
+                    ModelDownloadState::NotInstalled => tr!(
+                        "model.not_installed",
+                        size = format_bytes(category.total_bytes())
                     ),
-                    ModelDownloadState::Installed => "已安装，可离线使用".to_owned(),
-                    ModelDownloadState::Failed(error) => format!("下载失败：{error}"),
+                    ModelDownloadState::Downloading { bytes, total } => tr!(
+                        "model.downloading_status",
+                        percent = format!(
+                            "{:.0}",
+                            (*bytes as f32 / *total as f32).clamp(0.0, 1.0) * 100.0
+                        ),
+                        downloaded = format_bytes(*bytes),
+                        total = format_bytes(*total)
+                    ),
+                    ModelDownloadState::Installed => tr!("model.installed_offline"),
+                    ModelDownloadState::Failed(error) => {
+                        tr!("model.download_failed", error = error)
+                    }
                 };
                 let button_label = match state {
-                    ModelDownloadState::NotInstalled => "下载",
-                    ModelDownloadState::Downloading { .. } => "下载中",
-                    ModelDownloadState::Installed => "已安装",
-                    ModelDownloadState::Failed(_) => "重试",
+                    ModelDownloadState::NotInstalled => tr!("common.download"),
+                    ModelDownloadState::Downloading { .. } => tr!("common.downloading"),
+                    ModelDownloadState::Installed => tr!("common.installed"),
+                    ModelDownloadState::Failed(_) => tr!("common.retry"),
                 };
                 let disabled = active_download
                     || matches!(
@@ -3983,26 +6048,32 @@ impl Workspace {
             })
             .collect::<Vec<_>>();
         settings_card(
-            "本地模型",
-            "按需要下载；自动选择可用下载线路，支持断点续传和 SHA-256 校验。",
+            tr!("settings.models"),
+            tr!("settings.models_description"),
             div().v_flex().gap_2().children(rows),
         )
     }
 
     fn render_settings_content(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, description) = match self.settings_section {
-            SettingsSection::Appearance => (i18n::APPEARANCE, "选择主题、界面密度和默认字号。"),
-            SettingsSection::Search => (
-                i18n::SEARCH_SETTINGS,
-                "配置搜索模式、结果行为和默认文件范围。",
+            SettingsSection::Appearance => (
+                tr!("settings.appearance"),
+                tr!("settings.appearance_description"),
             ),
-            SettingsSection::Index => (i18n::INDEX, "建立、暂停、重建或删除本地全文索引。"),
-            SettingsSection::Ocr => (i18n::OCR, "配置扫描版 PDF 与图片的本地文字识别。"),
+            SettingsSection::Search => (tr!("settings.search"), tr!("settings.search_description")),
+            SettingsSection::Index => (tr!("settings.index"), tr!("settings.index_description")),
+            SettingsSection::Recognition => (
+                tr!("settings.recognition"),
+                tr!("settings.recognition_description"),
+            ),
             SettingsSection::Engines => {
-                (i18n::ENGINES, "检查 PDF、Office、OCR、媒体和本地模型组件。")
+                (tr!("settings.engines"), tr!("settings.engines_description"))
             }
-            SettingsSection::Privacy => (i18n::PRIVACY, "控制敏感文件、索引正文和本地数据留存。"),
+            SettingsSection::Privacy => {
+                (tr!("settings.privacy"), tr!("settings.privacy_description"))
+            }
         };
+        let title_label = title.clone();
 
         div()
             .flex_1()
@@ -4024,7 +6095,7 @@ impl Workspace {
                             .text_color(theme::foreground())
                             .id("settings-page-title")
                             .observe()
-                            .aria_label(title)
+                            .aria_label(title_label)
                             .child(title),
                     )
                     .child(
@@ -4052,11 +6123,30 @@ impl Workspace {
     fn render_settings_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         match self.settings_section {
             SettingsSection::Appearance => {
+                let current_language = Language::from_config(&self.config.language);
+                let language_index = Language::ALL
+                    .iter()
+                    .position(|language| *language == current_language);
+                let language_options = Language::ALL.into_iter().map(|language| {
+                    Radio::new(format!("language-preference-{}", language.code()))
+                        .label(language.native_name())
+                        .checked(current_language == language)
+                });
+                let language_workspace = cx.entity().downgrade();
                 let document_theme_workspace = cx.entity().downgrade();
                 let sections = [
-                    (find_plus_core::ThemePreference::System, i18n::SYSTEM),
-                    (find_plus_core::ThemePreference::Light, i18n::LIGHT),
-                    (find_plus_core::ThemePreference::Dark, i18n::DARK),
+                    (
+                        find_plus_core::ThemePreference::System,
+                        tr!("settings.theme.system"),
+                    ),
+                    (
+                        find_plus_core::ThemePreference::Light,
+                        tr!("settings.theme.light"),
+                    ),
+                    (
+                        find_plus_core::ThemePreference::Dark,
+                        tr!("settings.theme.dark"),
+                    ),
                 ]
                 .into_iter()
                 .map(|(preference, label)| {
@@ -4078,16 +6168,31 @@ impl Workspace {
                     .v_flex()
                     .gap_4()
                     .child(settings_card(
-                        "主题",
-                        "自定义界面强调色与阅读背景。",
+                        tr!("settings.language"),
+                        tr!("settings.language_description"),
+                        RadioGroup::horizontal("language-preference-group")
+                            .selected_index(language_index)
+                            .children(language_options)
+                            .on_change(move |index, window, cx| {
+                                let Some(language) = Language::ALL.get(*index).copied() else {
+                                    return;
+                                };
+                                let _ = language_workspace.update(cx, |this, cx| {
+                                    this.set_language(language, window, cx);
+                                });
+                            }),
+                    ))
+                    .child(settings_card(
+                        tr!("settings.theme"),
+                        tr!("settings.theme_description"),
                         div().h_flex().gap_2().children(sections),
                     ))
                     .child(settings_card(
-                        "文档正文",
-                        "数字型页面可跟随亮色或暗色主题。",
+                        tr!("settings.document_body"),
+                        tr!("settings.document_body_description"),
                         setting_row(
-                            "跟随主题",
-                            "Word、PowerPoint 和 PDF 页面使用主题纸张与正文颜色；扫描件和照片保留原色。",
+                            tr!("settings.follow_theme"),
+                            tr!("settings.follow_theme_description"),
                             Switch::new("document-theme-follow")
                                 .checked(self.config.follow_document_theme)
                                 .on_change(move |value, _, cx| {
@@ -4098,12 +6203,12 @@ impl Workspace {
                         ),
                     ))
                     .child(settings_card(
-                        "界面密度",
-                        "结果列表采用紧凑密度，查看器保持舒适阅读。",
+                        tr!("settings.density"),
+                        tr!("settings.density_description"),
                         div()
                             .text_sm()
                             .text_color(theme::foreground())
-                            .child("紧凑"),
+                            .child(tr!("settings.compact")),
                     ))
                     .into_any_element()
             }
@@ -4116,14 +6221,14 @@ impl Workspace {
                     .v_flex()
                     .gap_4()
                     .child(settings_card(
-                        "搜索默认值",
-                        "新搜索沿用这些选项。",
+                        tr!("search.defaults"),
+                        tr!("search.defaults_description"),
                         div()
                             .v_flex()
                             .gap_3()
                             .child(setting_row(
-                                i18n::MATCH_CASE,
-                                "区分大写和小写。",
+                                tr!("search.match_case"),
+                                tr!("search.match_case_description"),
                                 Switch::new("default-match-case")
                                     .checked(self.config.search.match_case)
                                     .on_change(move |value, _, cx| {
@@ -4136,8 +6241,8 @@ impl Workspace {
                                     }),
                             ))
                             .child(setting_row(
-                                i18n::MATCH_WHOLE_WORD,
-                                "只匹配完整 Unicode 单词。",
+                                tr!("search.whole_word"),
+                                tr!("search.whole_word_description"),
                                 Switch::new("default-whole-word")
                                     .checked(self.config.search.whole_word)
                                     .on_change(move |value, _, cx| {
@@ -4150,8 +6255,8 @@ impl Workspace {
                                     }),
                             ))
                             .child(setting_row(
-                                i18n::USE_REGEX,
-                                "使用受限正则表达式。",
+                                tr!("search.regex"),
+                                tr!("search.regex_description"),
                                 Switch::new("default-regex")
                                     .checked(self.config.search.regex)
                                     .on_change(move |value, _, cx| {
@@ -4164,8 +6269,8 @@ impl Workspace {
                                     }),
                             ))
                             .child(setting_row(
-                                "按文件分组",
-                                "结果树按完整路径聚合命中。",
+                                tr!("search.group_by_file"),
+                                tr!("search.group_by_file_description"),
                                 Switch::new("default-group")
                                     .checked(self.config.search.group_by_file)
                                     .on_change(move |value, _, cx| {
@@ -4183,27 +6288,29 @@ impl Workspace {
                 let build_workspace = cx.entity().downgrade();
                 let pause_workspace = cx.entity().downgrade();
                 let clear_workspace = cx.entity().downgrade();
-                let build_label = if matches!(self.index_phase, IndexPhase::Ready(_)) {
-                    i18n::REBUILD_INDEX
-                } else {
-                    i18n::BUILD_INDEX
-                };
+                let build_label =
+                    if matches!(self.index_phase, IndexPhase::Ready(_) | IndexPhase::Stale) {
+                        tr!("status.rebuild_index")
+                    } else {
+                        tr!("status.build_index")
+                    };
                 let status = match &self.index_phase {
-                    IndexPhase::NotBuilt => i18n::INDEX_NOT_BUILT.to_owned(),
-                    IndexPhase::Building => i18n::INDEX_BUILDING.to_owned(),
-                    IndexPhase::Ready(stats) => format!(
-                        "{} 个文档 · 修订 {} · {:.1} MB",
-                        stats.documents,
-                        stats.revision,
-                        stats.index_bytes as f64 / 1_048_576.0
+                    IndexPhase::NotBuilt => tr!("status.index_not_built"),
+                    IndexPhase::Building => tr!("status.index_building"),
+                    IndexPhase::Ready(stats) => tr!(
+                        "settings.index_documents",
+                        documents = stats.documents,
+                        revision = stats.revision,
+                        size = format!("{:.1}", stats.index_bytes as f64 / 1_048_576.0)
                     ),
+                    IndexPhase::Stale => tr!("status.index_stale_description"),
                     IndexPhase::Failed(error) => error.clone(),
                 };
                 div()
                     .v_flex()
                     .gap_4()
                     .child(settings_card(
-                        i18n::INDEX,
+                        tr!("settings.index"),
                         &status,
                         div()
                             .h_flex()
@@ -4221,7 +6328,7 @@ impl Workspace {
                             .child(
                                 Button::new("settings-pause-index")
                                     .ghost()
-                                    .label(i18n::PAUSE_INDEX)
+                                    .label(tr!("status.pause_index"))
                                     .disabled(!matches!(self.index_phase, IndexPhase::Building))
                                     .on_click(move |_, window, cx| {
                                         let _ = pause_workspace.update(cx, |this, cx| {
@@ -4232,7 +6339,7 @@ impl Workspace {
                             .child(
                                 Button::new("settings-clear-index")
                                     .danger()
-                                    .label(i18n::CLEAR_INDEX)
+                                    .label(tr!("status.clear_index"))
                                     .disabled(matches!(
                                         self.index_phase,
                                         IndexPhase::Building | IndexPhase::NotBuilt
@@ -4246,47 +6353,122 @@ impl Workspace {
                     ))
                     .into_any_element()
             }
-            SettingsSection::Ocr => {
+            SettingsSection::Recognition => {
+                let index_building = matches!(self.index_phase, IndexPhase::Building);
+                let selected_ocr = self.config.ocr.selected_languages();
+                let ocr_options = OcrLanguage::ALL.into_iter().skip(1).map(|language| {
+                    let checked = selected_ocr.contains(&language);
+                    let workspace = cx.entity().downgrade();
+                    Checkbox::new(format!("ocr-language-{}", language.code()))
+                        .label(ocr_language_label(language))
+                        .checked(checked)
+                        .disabled(index_building || (checked && selected_ocr.len() == 1))
+                        .on_change(move |value, _, cx| {
+                            let _ = workspace.update(cx, |this, cx| {
+                                this.set_ocr_language_enabled(language, *value, cx);
+                            });
+                        })
+                });
                 let ocr_workspace = cx.entity().downgrade();
+                let current_speech = self.config.media.transcription_language;
+                let speech_index = SpeechLanguage::ALL
+                    .iter()
+                    .position(|language| *language == current_speech);
+                let speech_options = SpeechLanguage::ALL.into_iter().map(|language| {
+                    Radio::new(format!("speech-language-{}", language.code()))
+                        .label(speech_language_label(language))
+                        .checked(current_speech == language)
+                });
+                let transcription_workspace = cx.entity().downgrade();
+                let speech_language_workspace = cx.entity().downgrade();
                 div()
                     .v_flex()
                     .gap_4()
                     .child(settings_card(
-                        i18n::OCR,
-                        "OCR 在本机运行；缺少语言包时查看器仍可打开图片。",
+                        tr!("settings.visual_text"),
+                        tr!("settings.visual_text_description"),
                         div()
                             .v_flex()
                             .gap_3()
                             .child(setting_row(
-                                "启用 OCR",
-                                "扫描版 PDF 和图片参与关键字检索。",
+                                tr!("settings.enable_ocr"),
+                                tr!("settings.enable_ocr_description"),
                                 Switch::new("ocr-enabled")
                                     .checked(self.config.ocr.enabled)
                                     .on_change(move |value, _, cx| {
                                         let _ = ocr_workspace.update(cx, |this, cx| {
-                                            this.config.ocr.enabled = *value;
-                                            this.save_config();
-                                            cx.notify();
+                                            this.set_ocr_enabled(*value, cx);
                                         });
                                     }),
                             ))
                             .child(setting_row(
-                                "语言包",
-                                "Tesseract 语言标识，使用 + 组合。",
-                                div()
-                                    .text_sm()
-                                    .text_color(theme::foreground())
-                                    .child(self.config.ocr.languages.clone()),
+                                tr!("settings.ocr_languages"),
+                                tr!("settings.ocr_languages_description"),
+                                div().h_flex().flex_wrap().gap_4().children(ocr_options),
                             ))
                             .child(setting_row(
-                                "最高 DPI",
-                                "提高分辨率可改善小字识别，但会增加耗时。",
+                                tr!("settings.max_dpi"),
+                                tr!("settings.max_dpi_description"),
                                 div()
                                     .text_sm()
                                     .text_color(theme::foreground())
                                     .child(self.config.ocr.max_dpi.to_string()),
+                            ))
+                            .child(setting_row(
+                                tr!("settings.language_pack"),
+                                tr!("settings.language_pack_description"),
+                                div()
+                                    .text_sm()
+                                    .text_color(theme::muted_foreground())
+                                    .child(self.config.ocr.languages.clone()),
                             )),
                     ))
+                    .child(settings_card(
+                        tr!("settings.speech_search"),
+                        tr!("settings.speech_search_description"),
+                        div()
+                            .v_flex()
+                            .gap_3()
+                            .child(setting_row(
+                                tr!("settings.transcription"),
+                                tr!("settings.transcription_description"),
+                                Switch::new("transcription-enabled")
+                                    .checked(self.config.media.transcription)
+                                    .on_change(move |value, _, cx| {
+                                        let _ = transcription_workspace.update(cx, |this, cx| {
+                                            this.set_transcription_enabled(*value, cx);
+                                        });
+                                    }),
+                            ))
+                            .child(setting_row(
+                                tr!("settings.speech_languages"),
+                                tr!("settings.speech_languages_description"),
+                                RadioGroup::horizontal("speech-language-group")
+                                    .selected_index(speech_index)
+                                    .disabled(index_building)
+                                    .children(speech_options)
+                                    .on_change(move |index, _, cx| {
+                                        let Some(language) =
+                                            SpeechLanguage::ALL.get(*index).copied()
+                                        else {
+                                            return;
+                                        };
+                                        let _ = speech_language_workspace.update(cx, |this, cx| {
+                                            this.set_speech_language(language, cx);
+                                        });
+                                    }),
+                            )),
+                    ))
+                    .child(
+                        div()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(theme::warning())
+                            .p_3()
+                            .text_xs()
+                            .text_color(theme::warning())
+                            .child(tr!("settings.recognition_rebuild_notice")),
+                    )
                     .into_any_element()
             }
             SettingsSection::Engines => {
@@ -4304,8 +6486,8 @@ impl Workspace {
                     .gap_4()
                     .child(self.render_model_downloads(cx))
                     .child(settings_card(
-                        i18n::ENGINES,
-                        "本地组件状态。模型可从上方列表按需下载。",
+                        tr!("settings.engines"),
+                        tr!("settings.engines_card_description"),
                         div()
                             .v_flex()
                             .gap_2()
@@ -4365,9 +6547,9 @@ impl Workspace {
                                                 theme::danger()
                                             })
                                             .child(if engine.available {
-                                                i18n::AVAILABLE
+                                                tr!("status.available")
                                             } else {
-                                                i18n::UNAVAILABLE
+                                                tr!("status.unavailable")
                                             }),
                                     )
                                     .into_any_element()
@@ -4381,14 +6563,14 @@ impl Workspace {
                     .v_flex()
                     .gap_4()
                     .child(settings_card(
-                        i18n::PRIVACY,
-                        "查询正文、OCR 文本和媒体内容默认不离开本机。",
+                        tr!("settings.privacy"),
+                        tr!("settings.privacy_runs_locally"),
                         div()
                             .v_flex()
                             .gap_3()
                             .child(setting_row(
-                                "持久化敏感文件正文",
-                                "关闭时 .env、凭据和私钥只在内存中临时搜索。",
+                                tr!("settings.persist_sensitive"),
+                                tr!("settings.persist_sensitive_description"),
                                 Switch::new("persist-sensitive")
                                     .checked(self.config.privacy.persist_sensitive_content)
                                     .on_change(move |value, _, cx| {
@@ -4407,7 +6589,7 @@ impl Workspace {
                                     .p_3()
                                     .text_xs()
                                     .text_color(theme::warning())
-                                    .child("改变持久化策略后应重建索引，以移除旧正文片段。"),
+                                    .child(tr!("settings.rebuild_warning")),
                             ),
                     ))
                     .into_any_element()
@@ -4417,19 +6599,22 @@ impl Workspace {
 
     fn render_status_bar(&self, _cx: &mut Context<Self>) -> impl IntoElement {
         let status = match &self.phase {
-            SearchPhase::Idle => i18n::READY.to_owned(),
-            SearchPhase::Running => i18n::SEARCHING.to_owned(),
+            SearchPhase::Idle => tr!("status.ready"),
+            SearchPhase::Running => tr!("status.searching"),
             SearchPhase::Finished(stats) => format!("{:.0} ms", stats.elapsed.as_millis()),
-            SearchPhase::Cancelled => i18n::CANCELLED.to_owned(),
+            SearchPhase::Cancelled => tr!("status.cancelled"),
             SearchPhase::Failed(message) => message.clone(),
         };
         let index_status = match &self.index_phase {
-            IndexPhase::NotBuilt => i18n::INDEX_NOT_BUILT.to_owned(),
-            IndexPhase::Building => i18n::INDEX_BUILDING.to_owned(),
-            IndexPhase::Ready(stats) => {
-                format!("索引 rev {} · {} docs", stats.revision, stats.documents)
-            }
-            IndexPhase::Failed(error) => format!("索引错误: {error}"),
+            IndexPhase::NotBuilt => tr!("status.index_not_built"),
+            IndexPhase::Building => tr!("status.index_building"),
+            IndexPhase::Ready(stats) => tr!(
+                "status.index_revision",
+                revision = stats.revision,
+                documents = stats.documents
+            ),
+            IndexPhase::Stale => tr!("status.index_stale"),
+            IndexPhase::Failed(error) => tr!("status.index_error", error = error),
         };
         let result_count = self
             .groups
@@ -4449,9 +6634,9 @@ impl Workspace {
             .text_xs()
             .text_color(theme::muted_foreground())
             .child(status)
-            .child(format!("{result_count} 个结果"))
+            .child(tr!("status.results_count", count = result_count))
             .child(index_status)
-            .child(format!("{} {}", i18n::WARNINGS, self.warning_count))
+            .child(tr!("status.warnings", count = self.warning_count))
     }
 }
 
@@ -4461,6 +6646,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_col()
+            .key_context("Workspace")
             .bg(theme::editor())
             .text_color(theme::foreground())
             .on_action(cx.listener(Self::open_folder))
@@ -4562,7 +6748,7 @@ impl Render for Workspace {
                                             .ghost()
                                             .xsmall()
                                             .icon(IconName::WindowMinimize)
-                                            .tooltip("最小化")
+                                            .tooltip(tr!("window.minimize"))
                                             .when(cfg!(not(target_os = "windows")), |this| {
                                                 this.on_click(|_, window, _| {
                                                     window.minimize_window()
@@ -4589,9 +6775,9 @@ impl Render for Workspace {
                                                 IconName::WindowMaximize
                                             })
                                             .tooltip(if self.window_maximized {
-                                                "还原"
+                                                tr!("window.restore")
                                             } else {
-                                                "最大化"
+                                                tr!("window.maximize")
                                             })
                                             .when(cfg!(not(target_os = "windows")), |this| {
                                                 this.on_click(|_, window, _| window.zoom_window())
@@ -4612,7 +6798,7 @@ impl Render for Workspace {
                                             .ghost()
                                             .xsmall()
                                             .icon(IconName::WindowClose)
-                                            .tooltip("关闭")
+                                            .tooltip(tr!("window.close"))
                                             .when(cfg!(not(target_os = "windows")), |this| {
                                                 this.on_click(|_, window, _| window.remove_window())
                                             }),
@@ -4704,6 +6890,1062 @@ fn syntax_snapshot(
     (mode, Arc::new(syntax::highlight_lines(&limited, mode)))
 }
 
+fn text_display_content(document: &ExtractedDocument) -> String {
+    document
+        .pages
+        .first()
+        .map(|page| page.text.lines().take(5000).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default()
+}
+
+fn markdown_code_block(text: &str) -> String {
+    let text = text.trim_end_matches('\n');
+    let mut longest = 0_usize;
+    let mut current = 0_usize;
+    for character in text.chars() {
+        if character == '`' {
+            current += 1;
+            longest = longest.max(current);
+        } else {
+            current = 0;
+        }
+    }
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}\n{text}\n{fence}")
+}
+
+fn search_spans_snapshot(query: Option<&SearchQuery>, text: &str) -> Arc<Vec<Vec<HighlightSpan>>> {
+    let compiled = query.and_then(|query| CompiledQuery::compile(query.clone()).ok());
+    Arc::new(
+        text.split('\n')
+            .map(|line| {
+                compiled
+                    .as_ref()
+                    .map(|query| query.highlight_spans(line))
+                    .unwrap_or_default()
+            })
+            .collect(),
+    )
+}
+
+fn make_text_highlighter(
+    mode: SyntaxMode,
+    search_spans: Arc<Vec<Vec<HighlightSpan>>>,
+    selected_line: Option<usize>,
+) -> TextHighlighter {
+    Arc::new(move |block: &CodeBlock| {
+        let code = block.code();
+        let code = code.as_ref();
+        let syntax_lines = syntax::highlight_lines(code, mode);
+        let mut highlights = Vec::new();
+        let mut offset = 0_usize;
+        for (line_index, raw_line) in code.split('\n').enumerate() {
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            let start = offset;
+            let active_line = selected_line == Some(line_index + 1);
+            let syntax = syntax_lines
+                .get(line_index)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let search = search_spans
+                .get(line_index)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let mut boundaries = vec![0, line.len()];
+            boundaries.extend(
+                syntax
+                    .iter()
+                    .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
+            );
+            boundaries.extend(
+                search
+                    .iter()
+                    .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
+            );
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            for window in boundaries.windows(2) {
+                let (segment_start, segment_end) = (window[0], window[1]);
+                if segment_start >= segment_end
+                    || !line.is_char_boundary(segment_start)
+                    || !line.is_char_boundary(segment_end)
+                {
+                    continue;
+                }
+                let matched = search
+                    .iter()
+                    .any(|span| span.start < segment_end && span.end > segment_start);
+                let syntax_kind = syntax
+                    .iter()
+                    .rev()
+                    .find(|span| span.start <= segment_start && span.end >= segment_end)
+                    .map_or(SyntaxKind::Plain, |span| span.kind);
+                let style = if matched {
+                    HighlightStyle {
+                        color: Some(theme::current_match_text()),
+                        background_color: Some(theme::current_match()),
+                        font_weight: Some(gpui_kit::FontWeight::BOLD),
+                        ..Default::default()
+                    }
+                } else {
+                    HighlightStyle {
+                        color: Some(syntax_color(syntax_kind)),
+                        background_color: active_line.then(theme::current_match),
+                        font_weight: matches!(syntax_kind, SyntaxKind::Heading)
+                            .then_some(gpui_kit::FontWeight::BOLD),
+                        ..Default::default()
+                    }
+                };
+                highlights.push((start + segment_start..start + segment_end, style));
+            }
+            offset = offset.saturating_add(raw_line.len()).saturating_add(1);
+        }
+        highlights
+    })
+}
+
+fn line_byte_range(text: &str, zero_based_line: usize) -> Range<usize> {
+    let mut offset = 0_usize;
+    for (index, line) in text.split('\n').enumerate() {
+        let end = offset.saturating_add(line.len());
+        if index == zero_based_line {
+            return offset..end.max(offset.saturating_add(1).min(text.len()));
+        }
+        offset = end.saturating_add(1);
+    }
+    text.len()..text.len()
+}
+
+fn hsla_to_rgba(color: gpui_kit::Hsla) -> RgbaColor {
+    let rgba = color.to_rgb();
+    RgbaColor::new(
+        (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (rgba.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (rgba.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (rgba.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+fn document_text_body(tab: &DocumentTab) -> ClipboardTextBody {
+    let text = tab
+        .document
+        .pages
+        .first()
+        .map(|page| page.text.as_str())
+        .unwrap_or_default();
+    if text.is_empty() {
+        return ClipboardTextBody::default();
+    }
+    let font_family = if tab.syntax_mode.uses_monospace() {
+        theme::MONO_FONT_FAMILY
+    } else {
+        theme::UI_FONT_FAMILY
+    };
+    if text.lines().count() > 5000 {
+        return ClipboardTextBody::styled(text, font_family, 11.0);
+    }
+    let selected_line = match tab.selected.as_ref().map(|matched| matched.location) {
+        Some(MatchLocation::TextLine { line, .. }) => Some(line as usize),
+        _ => None,
+    };
+    let paragraphs = text
+        .lines()
+        .enumerate()
+        .map(|(line_index, line)| {
+            let syntax_spans = tab
+                .syntax_spans
+                .get(line_index)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let search_spans = tab
+                .text_search_spans
+                .get(line_index)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let mut boundaries = vec![0, line.len()];
+            boundaries.extend(
+                syntax_spans
+                    .iter()
+                    .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
+            );
+            boundaries.extend(
+                search_spans
+                    .iter()
+                    .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
+            );
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            let active_line = selected_line == Some(line_index + 1);
+            let runs = boundaries
+                .windows(2)
+                .filter_map(|range| {
+                    let (start, end) = (range[0], range[1]);
+                    if start >= end || !line.is_char_boundary(start) || !line.is_char_boundary(end)
+                    {
+                        return None;
+                    }
+                    let syntax_kind = syntax_spans
+                        .iter()
+                        .rev()
+                        .find(|span| span.start <= start && span.end >= end)
+                        .map_or(SyntaxKind::Plain, |span| span.kind);
+                    let matched = search_spans
+                        .iter()
+                        .any(|span| span.start < end && span.end > start);
+                    let mut run = ClipboardTextRun::new(&line[start..end])
+                        .with_font_family(font_family)
+                        .with_font_size_pt(11.0);
+                    if matched {
+                        run = run
+                            .color(hsla_to_rgba(theme::current_match_text()))
+                            .background(hsla_to_rgba(theme::current_match()))
+                            .bold();
+                    } else {
+                        run = run.color(hsla_to_rgba(syntax_color(syntax_kind)));
+                        if active_line {
+                            run = run.background(hsla_to_rgba(theme::current_match()));
+                        }
+                        if matches!(syntax_kind, SyntaxKind::Heading) {
+                            run = run.bold();
+                        }
+                    }
+                    Some(run)
+                })
+                .collect::<Vec<_>>();
+            if runs.is_empty() {
+                ClipboardTextParagraph::new([ClipboardTextRun::new("")
+                    .with_font_family(font_family)
+                    .with_font_size_pt(11.0)])
+            } else {
+                ClipboardTextParagraph::new(runs)
+            }
+        })
+        .collect::<Vec<_>>();
+    ClipboardTextBody::new(paragraphs)
+}
+
+fn table_hit_grid(
+    page: Option<&DocumentPage>,
+    column_overrides: &BTreeMap<(u32, u32), f32>,
+    row_overrides: &BTreeMap<(u32, u32), f32>,
+) -> Option<TableHitGrid> {
+    let page = page?;
+    if let Some(table) = page.table.as_ref() {
+        return structured_table_hit_grid(table, page.page_number, column_overrides, row_overrides);
+    }
+    plain_table_hit_grid(page, column_overrides, row_overrides)
+}
+
+fn structured_table_hit_grid(
+    table: &TablePage,
+    page_number: u32,
+    column_overrides: &BTreeMap<(u32, u32), f32>,
+    row_overrides: &BTreeMap<(u32, u32), f32>,
+) -> Option<TableHitGrid> {
+    let columns = table.columns();
+    let rows = table.rows();
+    if columns.is_empty() || rows.is_empty() {
+        return None;
+    }
+    let mut column_widths = columns
+        .iter()
+        .map(|column| clamp_table_column_width(column.width_px()))
+        .collect::<Vec<_>>();
+    let mut row_heights = rows
+        .iter()
+        .map(|row| clamp_table_row_height(row.height_px()))
+        .collect::<Vec<_>>();
+    let origin_row = table.origin_row();
+    let origin_column = table.origin_column();
+
+    for cell in table.cells() {
+        let font_size = table_cell_font_size(cell);
+        let line_height = table_text_line_height(font_size);
+        if let Some(row_position) = table_axis_position(cell.row(), origin_row, rows.len()) {
+            let row_span = usize::try_from(cell.row_span()).unwrap_or(1).max(1);
+            ensure_table_span_size(
+                &mut row_heights,
+                row_position,
+                row_span,
+                line_height + TABLE_CELL_VERTICAL_PADDING + 2.0,
+                TABLE_MAX_ROW_HEIGHT,
+            );
+        }
+        if cell.style().wraps_text() || cell.text().trim().is_empty() {
+            continue;
+        }
+        let required_width = table_text_width_px(cell.text(), font_size, cell.style().is_bold())
+            + TABLE_CELL_HORIZONTAL_PADDING
+            + 2.0;
+        if let Some(column_position) =
+            table_axis_position(cell.column(), origin_column, columns.len())
+        {
+            let column_span = usize::try_from(cell.column_span()).unwrap_or(1).max(1);
+            ensure_table_span_size(
+                &mut column_widths,
+                column_position,
+                column_span,
+                required_width,
+                TABLE_AUTO_COLUMN_WIDTH_MAX,
+            );
+        }
+    }
+    for (position, column) in columns.iter().enumerate() {
+        if let Some(width) = column_overrides.get(&(page_number, column.index())) {
+            column_widths[position] = clamp_table_column_width(*width);
+        }
+    }
+
+    for cell in table.cells() {
+        if !cell.style().wraps_text() || cell.text().trim().is_empty() {
+            continue;
+        }
+        let Some(column_position) =
+            table_axis_position(cell.column(), origin_column, columns.len())
+        else {
+            continue;
+        };
+        let column_span = usize::try_from(cell.column_span()).unwrap_or(1).max(1);
+        let column_end = column_position
+            .saturating_add(column_span)
+            .min(column_widths.len());
+        if column_end <= column_position {
+            continue;
+        }
+        let available_width = (column_widths[column_position..column_end]
+            .iter()
+            .sum::<f32>()
+            - TABLE_CELL_HORIZONTAL_PADDING)
+            .max(1.0);
+        let font_size = table_cell_font_size(cell);
+        let line_count = table_wrapped_line_count(
+            cell.text(),
+            available_width,
+            font_size,
+            cell.style().is_bold(),
+        );
+        let required_height = line_count as f32 * table_text_line_height(font_size)
+            + TABLE_CELL_VERTICAL_PADDING
+            + 2.0;
+        if let Some(row_position) = table_axis_position(cell.row(), origin_row, rows.len()) {
+            let row_span = usize::try_from(cell.row_span()).unwrap_or(1).max(1);
+            ensure_table_span_size(
+                &mut row_heights,
+                row_position,
+                row_span,
+                required_height,
+                TABLE_MAX_ROW_HEIGHT,
+            );
+        }
+    }
+    for (position, row) in rows.iter().enumerate() {
+        if let Some(height) = row_overrides.get(&(page_number, row.index())) {
+            row_heights[position] = clamp_table_row_height(*height);
+        }
+    }
+
+    Some(TableHitGrid {
+        column_edges: table_axis_edges(TABLE_ROW_HEADER_WIDTH, &column_widths),
+        row_edges: table_axis_edges(TABLE_COLUMN_HEADER_HEIGHT, &row_heights),
+        column_indices: columns.iter().map(|column| column.index()).collect(),
+        row_indices: rows.iter().map(|row| row.index()).collect(),
+        row_header_width: TABLE_ROW_HEADER_WIDTH,
+        column_header_height: TABLE_COLUMN_HEADER_HEIGHT,
+    })
+}
+
+fn plain_table_hit_grid(
+    page: &DocumentPage,
+    column_overrides: &BTreeMap<(u32, u32), f32>,
+    row_overrides: &BTreeMap<(u32, u32), f32>,
+) -> Option<TableHitGrid> {
+    let mut row_count = 0_usize;
+    let mut column_count = 1_usize;
+    let mut column_widths = Vec::<f32>::new();
+    for line in page.text.lines().take(4000) {
+        row_count += 1;
+        let fields = line.split('\t').collect::<Vec<_>>();
+        column_count = column_count.max(fields.len());
+        if column_widths.len() < fields.len() {
+            column_widths.resize(fields.len(), 180.0);
+        }
+        for (index, field) in fields.iter().enumerate() {
+            let required = table_text_width_px(field, TABLE_DEFAULT_FONT_SIZE_PX, false)
+                + TABLE_CELL_HORIZONTAL_PADDING
+                + 2.0;
+            column_widths[index] =
+                column_widths[index].max(required.min(TABLE_AUTO_COLUMN_WIDTH_MAX));
+        }
+    }
+    if row_count == 0 {
+        return None;
+    }
+    column_widths.resize(column_count, 180.0);
+    for (position, width) in column_widths.iter_mut().enumerate() {
+        let index = u32::try_from(position).unwrap_or(u32::MAX);
+        if let Some(override_width) = column_overrides.get(&(page.page_number, index)) {
+            *width = clamp_table_column_width(*override_width);
+        }
+    }
+    let mut row_heights = vec![24.0; row_count];
+    for (position, height) in row_heights.iter_mut().enumerate() {
+        let index = u32::try_from(position).unwrap_or(u32::MAX);
+        if let Some(override_height) = row_overrides.get(&(page.page_number, index)) {
+            *height = clamp_table_row_height(*override_height);
+        }
+    }
+    Some(TableHitGrid {
+        column_edges: table_axis_edges(TABLE_ROW_HEADER_WIDTH, &column_widths),
+        row_edges: table_axis_edges(0.0, &row_heights),
+        column_indices: (0..u32::try_from(column_count).unwrap_or(u32::MAX)).collect(),
+        row_indices: (0..u32::try_from(row_count).unwrap_or(u32::MAX)).collect(),
+        row_header_width: TABLE_ROW_HEADER_WIDTH,
+        column_header_height: 0.0,
+    })
+}
+
+fn table_axis_position(index: u32, origin: u32, length: usize) -> Option<usize> {
+    index
+        .checked_sub(origin)
+        .and_then(|position| usize::try_from(position).ok())
+        .filter(|position| *position < length)
+}
+
+fn table_axis_edges(start: f32, sizes: &[f32]) -> Vec<f32> {
+    let mut edges = Vec::with_capacity(sizes.len() + 1);
+    edges.push(start);
+    let mut cursor = start;
+    for size in sizes {
+        cursor += *size;
+        edges.push(cursor);
+    }
+    edges
+}
+
+fn ensure_table_span_size(
+    sizes: &mut [f32],
+    start: usize,
+    span: usize,
+    required: f32,
+    maximum: f32,
+) {
+    let end = start.saturating_add(span.max(1)).min(sizes.len());
+    if start >= end {
+        return;
+    }
+    let current = sizes[start..end].iter().sum::<f32>();
+    if current >= required {
+        return;
+    }
+    let last = end - 1;
+    let allowed = (maximum - sizes[last]).max(0.0);
+    sizes[last] += (required - current).min(allowed);
+}
+
+fn clamp_table_column_width(width: f32) -> f32 {
+    if width.is_finite() {
+        width.clamp(TABLE_MIN_COLUMN_WIDTH, TABLE_MAX_COLUMN_WIDTH)
+    } else {
+        TABLE_MIN_COLUMN_WIDTH
+    }
+}
+
+fn clamp_table_row_height(height: f32) -> f32 {
+    if height.is_finite() {
+        height.clamp(TABLE_MIN_ROW_HEIGHT, TABLE_MAX_ROW_HEIGHT)
+    } else {
+        TABLE_MIN_ROW_HEIGHT
+    }
+}
+
+fn table_cell_font_size(cell: &TableCell) -> f32 {
+    cell.style()
+        .font_size_px()
+        .unwrap_or(TABLE_DEFAULT_FONT_SIZE_PX)
+        .clamp(6.0, 96.0)
+}
+
+fn table_text_line_height(font_size_px: f32) -> f32 {
+    font_size_px * TABLE_TEXT_LINE_HEIGHT
+}
+
+fn table_text_width_px(text: &str, font_size_px: f32, bold: bool) -> f32 {
+    let width = text
+        .split('\n')
+        .map(|line| table_single_line_text_width_px(line, font_size_px))
+        .fold(0.0_f32, f32::max);
+    if bold { width * 1.04 } else { width }
+}
+
+fn table_single_line_text_width_px(line: &str, font_size_px: f32) -> f32 {
+    line.chars().map(table_character_width_factor).sum::<f32>() * font_size_px
+}
+
+fn table_character_width_factor(character: char) -> f32 {
+    if character.is_whitespace() {
+        0.32
+    } else if character.is_ascii_uppercase()
+        || matches!(character, 'M' | 'W' | '@' | '#' | '%' | '&')
+    {
+        0.72
+    } else if character.is_ascii() {
+        0.58
+    } else if table_is_wide_character(character) {
+        1.0
+    } else {
+        0.9
+    }
+}
+
+fn table_is_wide_character(character: char) -> bool {
+    matches!(
+        character as u32,
+        0x1100..=0x115F
+            | 0x2E80..=0xA4CF
+            | 0xAC00..=0xD7A3
+            | 0xF900..=0xFAFF
+            | 0xFE30..=0xFE6F
+            | 0xFF00..=0xFF60
+            | 0xFFE0..=0xFFE6
+            | 0x1F300..=0x1FAFF
+    )
+}
+
+fn table_wrapped_line_count(
+    text: &str,
+    available_width: f32,
+    font_size_px: f32,
+    bold: bool,
+) -> usize {
+    let bold_factor = if bold { 1.04 } else { 1.0 };
+    text.split('\n')
+        .map(|line| {
+            let width = table_single_line_text_width_px(line, font_size_px) * bold_factor;
+            if width <= available_width {
+                1
+            } else {
+                (width / available_width).ceil().max(1.0) as usize
+            }
+        })
+        .sum::<usize>()
+        .max(1)
+}
+
+fn table_page_with_geometry(table: &TablePage, geometry: &TableHitGrid) -> TablePage {
+    table
+        .clone()
+        .with_columns(
+            table
+                .columns()
+                .iter()
+                .enumerate()
+                .filter_map(|(position, column)| {
+                    geometry
+                        .column_width_at(position)
+                        .map(|width| TableColumn::new(column.index(), width))
+                })
+                .collect(),
+        )
+        .with_rows(
+            table
+                .rows()
+                .iter()
+                .enumerate()
+                .filter_map(|(position, row)| {
+                    geometry
+                        .row_height_at(position)
+                        .map(|height| TableRow::new(row.index(), height))
+                })
+                .collect(),
+        )
+}
+
+fn table_select_all(
+    page: &DocumentPage,
+    column_overrides: &BTreeMap<(u32, u32), f32>,
+    row_overrides: &BTreeMap<(u32, u32), f32>,
+) -> Option<TableSelection> {
+    if let Some(table) = page.table.as_ref() {
+        if table.rows().is_empty() || table.columns().is_empty() {
+            return None;
+        }
+        return Some(TableSelection::all(table));
+    }
+    let grid = table_hit_grid(Some(page), column_overrides, row_overrides)?;
+    grid.select_hit(TableHit::All)
+}
+
+fn expand_table_selection_for_merges(
+    page: Option<&DocumentPage>,
+    selection: TableSelection,
+) -> TableSelection {
+    let Some(table) = page.and_then(|page| page.table.as_ref()) else {
+        return selection;
+    };
+    let mut output = selection;
+    loop {
+        let mut changed = false;
+        for cell in table.cells() {
+            let cell_end_row = cell.row().saturating_add(cell.row_span().saturating_sub(1));
+            let cell_end_column = cell
+                .column()
+                .saturating_add(cell.column_span().saturating_sub(1));
+            let overlaps = cell.row() <= output.last_row()
+                && cell_end_row >= output.first_row()
+                && cell.column() <= output.last_column()
+                && cell_end_column >= output.first_column();
+            if !overlaps {
+                continue;
+            }
+            let first_row = output.first_row().min(cell.row());
+            let last_row = output.last_row().max(cell_end_row);
+            let first_column = output.first_column().min(cell.column());
+            let last_column = output.last_column().max(cell_end_column);
+            let expanded = TableSelection::between(first_row, first_column, last_row, last_column);
+            if expanded != output {
+                output = expanded;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    output
+}
+
+fn plain_table_clipboard(
+    page: &DocumentPage,
+    selection: Option<TableSelection>,
+) -> Result<ClipboardTable, ClipboardError> {
+    let rows = page.text.lines().take(4000).collect::<Vec<_>>();
+    if rows.is_empty() {
+        return Err(ClipboardError::EmptySelection);
+    }
+    let column_count = rows
+        .iter()
+        .map(|line| line.split('\t').count())
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let selection = selection.unwrap_or_else(|| {
+        TableSelection::between(
+            0,
+            0,
+            u32::try_from(rows.len() - 1).unwrap_or(0),
+            u32::try_from(column_count - 1).unwrap_or(0),
+        )
+    });
+    let first_row = usize::try_from(selection.first_row())
+        .unwrap_or(0)
+        .min(rows.len() - 1);
+    let last_row = usize::try_from(selection.last_row())
+        .unwrap_or(rows.len() - 1)
+        .min(rows.len() - 1);
+    let first_column = usize::try_from(selection.first_column())
+        .unwrap_or(0)
+        .min(column_count - 1);
+    let last_column = usize::try_from(selection.last_column())
+        .unwrap_or(column_count - 1)
+        .min(column_count - 1);
+    let row_count = last_row.saturating_sub(first_row).saturating_add(1);
+    let column_count = last_column.saturating_sub(first_column).saturating_add(1);
+    let columns = (0..column_count)
+        .map(|index| TableColumn::new(index as u32, 180.0))
+        .collect::<Vec<_>>();
+    let row_layout = (0..row_count)
+        .map(|index| TableRow::new(index as u32, 24.0))
+        .collect::<Vec<_>>();
+    let mut cells = Vec::new();
+    for relative_row in 0..row_count {
+        let line = rows[first_row + relative_row];
+        let fields = line.split('\t').collect::<Vec<_>>();
+        for relative_column in 0..column_count {
+            let text = fields
+                .get(first_column + relative_column)
+                .copied()
+                .unwrap_or_default();
+            if text.is_empty() {
+                continue;
+            }
+            cells.push(ClipboardTableCell::new(
+                relative_row as u32,
+                relative_column as u32,
+                text,
+                TableCellKind::Text,
+                TableCellStyle::default(),
+            ));
+        }
+    }
+    Ok(ClipboardTable::new(None)
+        .with_columns(columns)
+        .with_rows(row_layout)
+        .with_cells(cells))
+}
+
+fn table_bundle_for_tab(tab: &DocumentTab) -> Result<ClipboardBundle, ClipboardError> {
+    let page = tab
+        .document
+        .pages
+        .iter()
+        .find(|page| page.page_number == tab.active_page)
+        .or_else(|| tab.document.pages.first())
+        .ok_or(ClipboardError::EmptySelection)?;
+    let table = if let Some(table) = page.table.as_ref() {
+        let geometry = table_hit_grid(Some(page), &tab.table_column_widths, &tab.table_row_heights);
+        let effective = geometry
+            .as_ref()
+            .map(|geometry| table_page_with_geometry(table, geometry));
+        let source = effective.as_ref().unwrap_or(table);
+        let selection = tab
+            .table_selection
+            .unwrap_or_else(|| TableSelection::all(source));
+        ClipboardTable::from_table_page(source, selection)
+    } else {
+        plain_table_clipboard(page, tab.table_selection)?
+    };
+    ClipboardBundle::from_table(&table)
+}
+
+fn image_clipboard_bundle(path: &Path) -> Result<ClipboardBundle, ClipboardError> {
+    let is_svg = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"));
+    if is_svg {
+        let svg = std::fs::read_to_string(path)
+            .map_err(|error| ClipboardError::ImageEncoding(error.to_string()))?;
+        return Ok(ClipboardBundle::from_svg(svg));
+    }
+    let image = image::open(path)
+        .map_err(|error| ClipboardError::ImageEncoding(error.to_string()))?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    if u64::from(width).saturating_mul(u64::from(height)) > 40_000_000 {
+        return Err(ClipboardError::ImageEncoding(
+            "image is too large to place on the clipboard".to_owned(),
+        ));
+    }
+    ClipboardImage::from_rgba(width, height, image.into_raw()).map(ClipboardBundle::from_image)
+}
+
+fn clipboard_bundle_for_tab(
+    tab: &DocumentTab,
+    window: &mut Window,
+    app: &mut gpui_kit::App,
+) -> Result<ClipboardBundle, ClipboardError> {
+    match tab.document.viewer {
+        ViewerKind::Text => {
+            let selected = tab
+                .text_view
+                .as_ref()
+                .map(|view| view.read(app).selected_text())
+                .filter(|text| !text.is_empty())
+                .or_else(|| {
+                    let text = gpui_kit::base::TextSelection::selected_text(window, app);
+                    (!text.is_empty()).then_some(text)
+                });
+            if let Some(selected) = selected {
+                return Ok(ClipboardBundle::text(
+                    &selected,
+                    tab.syntax_mode.uses_monospace(),
+                ));
+            }
+            let body = document_text_body(tab);
+            if body.is_empty() {
+                Err(ClipboardError::EmptySelection)
+            } else {
+                Ok(ClipboardBundle::from_text_body(body))
+            }
+        }
+        ViewerKind::Table => table_bundle_for_tab(tab),
+        ViewerKind::Image => image_clipboard_bundle(&tab.path),
+        ViewerKind::Pdf | ViewerKind::Office => {
+            if let Some(page) = tab.page_objects.as_ref() {
+                let selected = tab
+                    .selected_page_objects
+                    .iter()
+                    .copied()
+                    .collect::<Vec<_>>();
+                page.clipboard_bundle(&selected, tab.page_clipboard_image.as_ref())
+            } else if let Some(image) = tab.page_clipboard_image.as_ref() {
+                Ok(ClipboardBundle::from_image(image.clone()))
+            } else {
+                let text = tab
+                    .document
+                    .pages
+                    .iter()
+                    .find(|page| page.page_number == tab.active_page)
+                    .or_else(|| tab.document.pages.first())
+                    .map(|page| page.text.clone())
+                    .unwrap_or_default();
+                (!text.is_empty())
+                    .then(|| ClipboardBundle::text(&text, false))
+                    .ok_or(ClipboardError::EmptySelection)
+            }
+        }
+        ViewerKind::Audio | ViewerKind::Video => {
+            let mut text = String::new();
+            if let Some(MatchLocation::MediaRange { start_ms, end_ms }) =
+                tab.selected.as_ref().map(|matched| matched.location)
+            {
+                for segment in &tab.document.media_segments {
+                    if segment.end_ms >= start_ms && segment.start_ms <= end_ms {
+                        if !text.is_empty() {
+                            text.push('\n');
+                        }
+                        text.push_str(&segment.text);
+                    }
+                }
+            }
+            if text.is_empty() {
+                text = tab
+                    .document
+                    .pages
+                    .first()
+                    .map(|page| page.text.clone())
+                    .unwrap_or_default();
+            }
+            if text.is_empty() {
+                text = tab.path.display().to_string();
+            }
+            Ok(ClipboardBundle::text(&text, false))
+        }
+        ViewerKind::Unsupported => Err(ClipboardError::EmptySelection),
+    }
+}
+
+fn copy_success_message(kind: ClipboardContentKind) -> String {
+    match kind {
+        ClipboardContentKind::Text => tr!("copy.success_text"),
+        ClipboardContentKind::Table => tr!("copy.success_table"),
+        ClipboardContentKind::Image => tr!("copy.success_image"),
+        ClipboardContentKind::Shape => tr!("copy.success_shape"),
+        ClipboardContentKind::Mixed => tr!("copy.success_mixed"),
+    }
+}
+
+fn render_table_selection_overlay(
+    tab: &DocumentTab,
+    geometry: &TableHitGrid,
+) -> Option<gpui_kit::AnyElement> {
+    let selection = tab.table_selection?;
+    let first_column = geometry
+        .column_indices
+        .iter()
+        .position(|index| *index == selection.first_column())?;
+    let last_column = geometry
+        .column_indices
+        .iter()
+        .position(|index| *index == selection.last_column())?;
+    let first_row = geometry
+        .row_indices
+        .iter()
+        .position(|index| *index == selection.first_row())?;
+    let last_row = geometry
+        .row_indices
+        .iter()
+        .position(|index| *index == selection.last_row())?;
+    let left = *geometry.column_edges.get(first_column)?;
+    let right = *geometry.column_edges.get(last_column + 1)?;
+    let top = *geometry.row_edges.get(first_row)?;
+    let bottom = *geometry.row_edges.get(last_row + 1)?;
+    Some(
+        div()
+            .id(format!("table-selection-{}", tab.document_id))
+            .observe()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px((right - left).max(1.0)))
+            .h(px((bottom - top).max(1.0)))
+            .bg(theme::accent().opacity(0.16))
+            .border_1()
+            .border_color(theme::accent())
+            .into_any_element(),
+    )
+}
+
+fn selection_cell_count(selection: TableSelection, geometry: &TableHitGrid) -> usize {
+    let Some(first_row) = geometry
+        .row_indices
+        .iter()
+        .position(|index| *index == selection.first_row())
+    else {
+        return 0;
+    };
+    let Some(last_row) = geometry
+        .row_indices
+        .iter()
+        .position(|index| *index == selection.last_row())
+    else {
+        return 0;
+    };
+    let Some(first_column) = geometry
+        .column_indices
+        .iter()
+        .position(|index| *index == selection.first_column())
+    else {
+        return 0;
+    };
+    let Some(last_column) = geometry
+        .column_indices
+        .iter()
+        .position(|index| *index == selection.last_column())
+    else {
+        return 0;
+    };
+    let rows = last_row.saturating_sub(first_row).saturating_add(1);
+    let columns = last_column.saturating_sub(first_column).saturating_add(1);
+    rows.saturating_mul(columns)
+}
+
+fn table_scroll_content(
+    tab: &DocumentTab,
+    page_number: u32,
+    content: gpui_kit::AnyElement,
+    table_size: (f32, f32),
+    layers: TableScrollLayers,
+) -> gpui_kit::AnyElement {
+    let TableScrollLayers {
+        overlays,
+        resize_handles,
+        resize_workspace,
+    } = layers;
+    div()
+        .id(format!("table-viewer-{}", tab.document_id))
+        .observe()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .v_flex()
+        .child(
+            div()
+                .id(format!(
+                    "table-scroll-area-{}-{page_number}",
+                    tab.document_id
+                ))
+                .observe()
+                .flex_1()
+                .min_h(px(0.))
+                .w_full()
+                .child(
+                    div()
+                        .size_full()
+                        .self_start()
+                        .overflow_scrollbar()
+                        .id(format!("table-scroll-{}-{page_number}", tab.document_id))
+                        .child(
+                            div().p_4().child(
+                                div()
+                                    .relative()
+                                    .w(px(table_size.0))
+                                    .h(px(table_size.1))
+                                    .child(content)
+                                    .children(overlays)
+                                    .children(resize_handles)
+                                    .on_drag_move(
+                                        move |event: &DragMoveEvent<TableResizeDrag>, _, cx| {
+                                            let drag = event.drag(cx).clone();
+                                            let _ = resize_workspace.update(cx, |this, cx| {
+                                                this.update_table_resize(
+                                                    &drag,
+                                                    event.event.position,
+                                                    cx,
+                                                );
+                                            });
+                                        },
+                                    ),
+                            ),
+                        ),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_page_selection_overlays(
+    tab: &DocumentTab,
+    paper_width: f32,
+    paper_height: f32,
+) -> Vec<gpui_kit::AnyElement> {
+    let mut overlays = Vec::new();
+    if let Some(page) = tab.page_objects.as_ref() {
+        for index in &tab.selected_page_objects {
+            let Some(object) = page.objects().get(*index) else {
+                continue;
+            };
+            let bounds = object.bounds();
+            overlays.push(
+                div()
+                    .id(format!("page-object-selection-{}-{index}", tab.document_id))
+                    .observe()
+                    .absolute()
+                    .left(px(bounds.x() * paper_width))
+                    .top(px(bounds.y() * paper_height))
+                    .w(px((bounds.width() * paper_width).max(1.0)))
+                    .h(px((bounds.height() * paper_height).max(1.0)))
+                    .bg(theme::accent().opacity(0.16))
+                    .border_1()
+                    .border_color(theme::accent())
+                    .rounded_sm()
+                    .into_any_element(),
+            );
+        }
+    }
+    if let Some(marquee) = tab.page_marquee {
+        let bounds = marquee.bounds();
+        overlays.push(
+            div()
+                .id(format!("page-marquee-{}", tab.document_id))
+                .observe()
+                .absolute()
+                .left(px(bounds.x() * paper_width))
+                .top(px(bounds.y() * paper_height))
+                .w(px((bounds.width() * paper_width).max(1.0)))
+                .h(px((bounds.height() * paper_height).max(1.0)))
+                .bg(theme::accent().opacity(0.08))
+                .border_1()
+                .border_color(theme::accent())
+                .into_any_element(),
+        );
+    }
+    overlays
+}
+
+fn pointer_local(
+    state: &Entity<ViewerPointerState>,
+    position: gpui_kit::Point<Pixels>,
+    cx: &gpui_kit::App,
+) -> Option<(f32, f32)> {
+    let bounds = state.read(cx).bounds;
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some((
+        f32::from(position.x - bounds.left()),
+        f32::from(position.y - bounds.top()),
+    ))
+}
+
+fn pointer_normalized(
+    state: &Entity<ViewerPointerState>,
+    position: gpui_kit::Point<Pixels>,
+    cx: &gpui_kit::App,
+) -> Option<(f32, f32)> {
+    let bounds = state.read(cx).bounds;
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some((
+        (f32::from(position.x - bounds.left()) / width).clamp(0.0, 1.0),
+        (f32::from(position.y - bounds.top()) / height).clamp(0.0, 1.0),
+    ))
+}
+
 fn media_duration(document: &ExtractedDocument, metadata: MediaMetadata) -> Option<u64> {
     metadata.duration_ms.or_else(|| {
         document
@@ -4753,43 +7995,16 @@ fn load_render_image(path: &Path, adapt_document: bool) -> Option<Arc<RenderImag
             theme::paper_text().into(),
         );
     }
-    Some(Arc::new(RenderImage::new([image::Frame::new(image)])))
-}
-
-fn render_preview(preview: &str, spans: &[HighlightSpan]) -> Vec<gpui_kit::AnyElement> {
-    let mut elements = Vec::new();
-    let mut cursor = 0;
-    for span in spans {
-        if span.start < cursor || span.end > preview.len() {
-            continue;
-        }
-        if span.start > cursor {
-            elements.push(
-                div()
-                    .child(preview[cursor..span.start].to_owned())
-                    .into_any_element(),
-            );
-        }
-        elements.push(
-            div()
-                .bg(theme::current_match())
-                .text_color(theme::current_match_text())
-                .child(preview[span.start..span.end].to_owned())
-                .into_any_element(),
-        );
-        cursor = span.end;
-    }
-    if cursor < preview.len() {
-        elements.push(div().child(preview[cursor..].to_owned()).into_any_element());
-    }
-    elements
+    Some(crate::render_image::from_rgba(image))
 }
 
 fn settings_card(
-    title: &str,
-    description: &str,
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
     control: impl IntoElement,
 ) -> gpui_kit::AnyElement {
+    let title = title.into();
+    let description = description.into();
     div()
         .v_flex()
         .gap_4()
@@ -4807,20 +8022,49 @@ fn settings_card(
                         .text_base()
                         .font_semibold()
                         .text_color(theme::foreground())
-                        .child(title.to_owned()),
+                        .child(title),
                 )
                 .child(
                     div()
                         .text_xs()
                         .text_color(theme::muted_foreground())
-                        .child(description.to_owned()),
+                        .child(description),
                 ),
         )
         .child(control)
         .into_any_element()
 }
 
-fn setting_row(label: &str, description: &str, control: impl IntoElement) -> gpui_kit::AnyElement {
+fn ocr_language_label(language: OcrLanguage) -> SharedString {
+    match language {
+        OcrLanguage::Auto => tr!("language.auto"),
+        OcrLanguage::SimplifiedChinese => tr!("language.simplified_chinese"),
+        OcrLanguage::TraditionalChinese => tr!("language.traditional_chinese"),
+        OcrLanguage::English => tr!("language.english"),
+        OcrLanguage::Spanish => tr!("language.spanish"),
+        OcrLanguage::Japanese => tr!("language.japanese"),
+    }
+    .into()
+}
+
+fn speech_language_label(language: SpeechLanguage) -> SharedString {
+    match language {
+        SpeechLanguage::Auto => tr!("language.auto_detect"),
+        SpeechLanguage::Chinese => tr!("language.chinese"),
+        SpeechLanguage::English => tr!("language.english"),
+        SpeechLanguage::Spanish => tr!("language.spanish"),
+        SpeechLanguage::Japanese => tr!("language.japanese"),
+    }
+    .into()
+}
+
+fn setting_row(
+    label: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: impl IntoElement,
+) -> gpui_kit::AnyElement {
+    let label = label.into();
+    let description = description.into();
     div()
         .h_flex()
         .gap_4()
@@ -4829,33 +8073,93 @@ fn setting_row(label: &str, description: &str, control: impl IntoElement) -> gpu
                 .flex_1()
                 .v_flex()
                 .gap_1()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme::foreground())
-                        .child(label.to_owned()),
-                )
+                .child(div().text_sm().text_color(theme::foreground()).child(label))
                 .child(
                     div()
                         .text_xs()
                         .text_color(theme::muted_foreground())
-                        .child(description.to_owned()),
+                        .child(description),
                 ),
         )
         .child(control)
         .into_any_element()
 }
 
-fn viewer_label(viewer: ViewerKind) -> &'static str {
+const PAGE_BASE_SCALE: f32 = 1.2;
+const PAGE_MIN_WIDTH: f32 = 320.0;
+const PAGE_MIN_HEIGHT: f32 = 180.0;
+const PAGE_MAX_WIDTH: f32 = 2400.0;
+const PAGE_MAX_HEIGHT: f32 = 3200.0;
+const ACTIVITY_BAR_WIDTH: f32 = 48.0;
+const PAGE_VIEWER_PADDING: f32 = 48.0;
+const PAGE_SCROLLBAR_ALLOWANCE: f32 = 16.0;
+
+fn sidebar_width_for_screen(screen: Screen) -> f32 {
+    match screen {
+        Screen::Search => 360.0,
+        Screen::Explorer => 300.0,
+        Screen::Settings => 240.0,
+    }
+}
+
+fn initial_page_zoom(
+    viewer: ViewerKind,
+    page: Option<&DocumentPage>,
+    window_width: f32,
+    sidebar_visible: bool,
+    screen: Screen,
+) -> f32 {
+    if !matches!(viewer, ViewerKind::Pdf | ViewerKind::Office) {
+        return 1.0;
+    }
+    let Some(page) = page else {
+        return 1.0;
+    };
+    let sidebar = if sidebar_visible {
+        sidebar_width_for_screen(screen)
+    } else {
+        0.0
+    };
+    let available = (window_width
+        - ACTIVITY_BAR_WIDTH
+        - sidebar
+        - PAGE_VIEWER_PADDING
+        - PAGE_SCROLLBAR_ALLOWANCE)
+        .max(240.0);
+    let page_width = page.width.max(1.0) * PAGE_BASE_SCALE;
+    let fit = (available / page_width).clamp(0.5, 1.0);
+    if fit >= 0.999 {
+        1.0
+    } else {
+        (fit * 20.0).floor() / 20.0
+    }
+}
+
+fn page_display_size(page_width: f32, page_height: f32, zoom: f32) -> (f32, f32) {
+    let zoom = zoom.clamp(0.5, 3.0);
+    let width = page_width.max(1.0) * PAGE_BASE_SCALE * zoom;
+    let height = page_height.max(1.0) * PAGE_BASE_SCALE * zoom;
+    let upscale = (PAGE_MIN_WIDTH / width)
+        .max(PAGE_MIN_HEIGHT / height)
+        .max(1.0);
+    let width = width * upscale;
+    let height = height * upscale;
+    let downscale = (PAGE_MAX_WIDTH / width)
+        .min(PAGE_MAX_HEIGHT / height)
+        .min(1.0);
+    (width * downscale, height * downscale)
+}
+
+fn viewer_label(viewer: ViewerKind) -> String {
     match viewer {
-        ViewerKind::Text => "文本",
-        ViewerKind::Pdf => "PDF",
-        ViewerKind::Office => "Office",
-        ViewerKind::Table => "表格",
-        ViewerKind::Image => "图片",
-        ViewerKind::Audio => "音频",
-        ViewerKind::Video => "视频",
-        ViewerKind::Unsupported => "不支持",
+        ViewerKind::Text => tr!("viewer.text"),
+        ViewerKind::Pdf => "PDF".to_owned(),
+        ViewerKind::Office => "Office".to_owned(),
+        ViewerKind::Table => tr!("viewer.table"),
+        ViewerKind::Image => tr!("viewer.image"),
+        ViewerKind::Audio => tr!("viewer.audio"),
+        ViewerKind::Video => tr!("viewer.video"),
+        ViewerKind::Unsupported => tr!("viewer.unsupported"),
     }
 }
 
@@ -4866,11 +8170,11 @@ fn file_name_label(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-fn relative_parent_label(relative_path: &str) -> String {
-    let parent = Path::new(relative_path).parent();
-    parent
+fn relative_parent_label(relative_path: &str) -> Option<String> {
+    Path::new(relative_path)
+        .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
-        .map_or_else(|| ".".to_owned(), |parent| parent.display().to_string())
+        .map(|parent| parent.display().to_string())
 }
 
 fn file_format_badge(path: &Path) -> gpui_kit::AnyElement {
@@ -4900,17 +8204,17 @@ fn file_extension_label(path: &Path) -> String {
         )
 }
 
-fn table_viewer_label(path: &Path) -> &'static str {
+fn table_viewer_label(path: &Path) -> String {
     match path
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("xls" | "xlsx" | "xlsm" | "xlsb") => "Excel 工作表",
-        Some("mdb" | "accdb") => "Access 数据表",
-        Some("mpp") => "Project 任务",
-        _ => "数据表",
+        Some("xls" | "xlsx" | "xlsm" | "xlsb") => tr!("viewer.excel_worksheet"),
+        Some("mdb" | "accdb") => tr!("viewer.access_table"),
+        Some("mpp") => tr!("viewer.project_tasks"),
+        _ => tr!("viewer.data_table"),
     }
 }
 
@@ -5006,9 +8310,7 @@ fn render_text_lines(
             div()
                 .p_3()
                 .text_color(theme::warning())
-                .child(format!(
-                    "仅显示前 {MAX_RENDERED_LINES} 行；可使用索引与片段继续定位。"
-                ))
+                .child(tr!("status.text_truncated", lines = MAX_RENDERED_LINES))
                 .into_any_element(),
         );
     }
@@ -5094,6 +8396,563 @@ fn syntax_color(kind: SyntaxKind) -> gpui_kit::Hsla {
         SyntaxKind::Punctuation => theme::syntax_punctuation(),
         SyntaxKind::Meta => theme::syntax_meta(),
     }
+}
+
+const TABLE_ROW_HEADER_WIDTH: f32 = 56.0;
+const TABLE_COLUMN_HEADER_HEIGHT: f32 = 28.0;
+const TABLE_MIN_COLUMN_WIDTH: f32 = 24.0;
+const TABLE_MAX_COLUMN_WIDTH: f32 = 800.0;
+const TABLE_AUTO_COLUMN_WIDTH_MAX: f32 = 480.0;
+const TABLE_MIN_ROW_HEIGHT: f32 = 16.0;
+const TABLE_MAX_ROW_HEIGHT: f32 = 400.0;
+const TABLE_DEFAULT_FONT_SIZE_PX: f32 = 14.0;
+const TABLE_TEXT_LINE_HEIGHT: f32 = 1.2;
+const TABLE_CELL_HORIZONTAL_PADDING: f32 = 16.0;
+const TABLE_CELL_VERTICAL_PADDING: f32 = 4.0;
+const TABLE_RESIZE_HANDLE_SIZE: f32 = 8.0;
+
+#[derive(Debug, Clone, Copy)]
+enum CellBorderSide {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+fn render_plain_table_rows(
+    page: Option<&DocumentPage>,
+    geometry: Option<&TableHitGrid>,
+    highlight_query: Option<&CompiledQuery>,
+) -> Vec<gpui_kit::AnyElement> {
+    let table = page.map_or("", |page| page.text.as_str());
+    let Some(geometry) = geometry else {
+        return Vec::new();
+    };
+    table
+        .lines()
+        .take(4000)
+        .enumerate()
+        .map(|(row_index, line)| {
+            let height = geometry.row_height_at(row_index).unwrap_or(24.0);
+            let spans = highlight_query
+                .map(|query| query.highlight_spans(line))
+                .unwrap_or_default();
+            let is_header = row_index == 0;
+            let fields = line.split('\t').collect::<Vec<_>>();
+            div()
+                .h(px(height))
+                .h_flex()
+                .items_center()
+                .bg(if is_header {
+                    theme::selected_row()
+                } else {
+                    theme::editor()
+                })
+                .border_b_1()
+                .border_color(theme::panel_border())
+                .when(is_header, |this| this.font_medium())
+                .child(
+                    div()
+                        .w(px(geometry.row_header_width))
+                        .px_2()
+                        .text_right()
+                        .text_xs()
+                        .text_color(theme::muted_foreground())
+                        .child((row_index + 1).to_string()),
+                )
+                .children({
+                    let mut cell_offset = 0_usize;
+                    (0..geometry.column_indices.len())
+                        .map(|position| {
+                            let cell = fields.get(position).copied().unwrap_or_default();
+                            let cell_end = cell_offset.saturating_add(cell.len());
+                            let local_spans = spans
+                                .iter()
+                                .filter(|span| span.start < cell_end && span.end > cell_offset)
+                                .map(|span| HighlightSpan {
+                                    start: span.start.saturating_sub(cell_offset),
+                                    end: span.end.min(cell_end).saturating_sub(cell_offset),
+                                })
+                                .collect::<Vec<_>>();
+                            cell_offset = cell_end.saturating_add(1);
+                            let width = geometry.column_width_at(position).unwrap_or(180.0);
+                            div()
+                                .w(px(width))
+                                .min_w(px(width))
+                                .px_2()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .line_height(relative(TABLE_TEXT_LINE_HEIGHT))
+                                .text_ellipsis()
+                                .children(render_line_matches(cell, &local_spans))
+                                .into_any_element()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .into_any_element()
+        })
+        .collect()
+}
+
+fn render_styled_table(
+    table: &TablePage,
+    document_id: &DocumentId,
+    geometry: Option<&TableHitGrid>,
+    highlight_query: Option<&CompiledQuery>,
+) -> gpui_kit::AnyElement {
+    let columns = table.columns();
+    let rows = table.rows();
+    let Some(geometry) = geometry else {
+        return render_empty_table();
+    };
+    if columns.is_empty() || rows.is_empty() {
+        return render_empty_table();
+    }
+
+    let column_edges = &geometry.column_edges;
+    let row_edges = &geometry.row_edges;
+    let table_width = column_edges
+        .last()
+        .copied()
+        .unwrap_or(TABLE_ROW_HEADER_WIDTH);
+    let table_height = row_edges
+        .last()
+        .copied()
+        .unwrap_or(TABLE_COLUMN_HEADER_HEIGHT);
+
+    let mut grid_lines = Vec::new();
+    for &x in column_edges.iter().skip(1) {
+        grid_lines.push(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(TABLE_COLUMN_HEADER_HEIGHT))
+                .w(px(1.))
+                .h(px((table_height - TABLE_COLUMN_HEADER_HEIGHT).max(0.)))
+                .bg(theme::panel_border())
+                .into_any_element(),
+        );
+    }
+    for &y in row_edges.iter().skip(1) {
+        grid_lines.push(
+            div()
+                .absolute()
+                .left(px(TABLE_ROW_HEADER_WIDTH))
+                .top(px(y))
+                .w(px((table_width - TABLE_ROW_HEADER_WIDTH).max(0.)))
+                .h(px(1.))
+                .bg(theme::panel_border())
+                .into_any_element(),
+        );
+    }
+
+    let mut cell_elements = Vec::with_capacity(table.cells().len());
+    for cell in table.cells() {
+        let Some(row_index) = geometry.row_position(cell.row()) else {
+            continue;
+        };
+        let Some(column_index) = geometry.column_position(cell.column()) else {
+            continue;
+        };
+        let row_end = row_index
+            .saturating_add(usize::try_from(cell.row_span()).unwrap_or(1))
+            .min(geometry.row_indices.len());
+        let column_end = column_index
+            .saturating_add(usize::try_from(cell.column_span()).unwrap_or(1))
+            .min(geometry.column_indices.len());
+        let Some(&x) = column_edges.get(column_index) else {
+            continue;
+        };
+        let Some(&right) = column_edges.get(column_end) else {
+            continue;
+        };
+        let Some(&y) = row_edges.get(row_index) else {
+            continue;
+        };
+        let Some(&bottom) = row_edges.get(row_end) else {
+            continue;
+        };
+        cell_elements.push(render_styled_table_cell(
+            cell,
+            document_id,
+            x,
+            y,
+            (right - x).max(TABLE_MIN_COLUMN_WIDTH),
+            (bottom - y).max(TABLE_MIN_ROW_HEIGHT),
+            highlight_query,
+        ));
+    }
+
+    let mut headers = Vec::new();
+    headers.push(
+        div()
+            .absolute()
+            .left(px(TABLE_ROW_HEADER_WIDTH))
+            .top_0()
+            .w(px((table_width - TABLE_ROW_HEADER_WIDTH).max(0.)))
+            .h(px(TABLE_COLUMN_HEADER_HEIGHT))
+            .bg(theme::sidebar())
+            .border_b_1()
+            .border_color(theme::panel_border())
+            .into_any_element(),
+    );
+    headers.push(
+        div()
+            .absolute()
+            .left_0()
+            .top(px(TABLE_COLUMN_HEADER_HEIGHT))
+            .w(px(TABLE_ROW_HEADER_WIDTH))
+            .h(px((table_height - TABLE_COLUMN_HEADER_HEIGHT).max(0.)))
+            .bg(theme::sidebar())
+            .border_r_1()
+            .border_color(theme::panel_border())
+            .into_any_element(),
+    );
+    headers.push(
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(px(TABLE_ROW_HEADER_WIDTH))
+            .h(px(TABLE_COLUMN_HEADER_HEIGHT))
+            .bg(theme::sidebar())
+            .border_r_1()
+            .border_b_1()
+            .border_color(theme::panel_border())
+            .into_any_element(),
+    );
+    for (position, column_index) in geometry.column_indices.iter().copied().enumerate() {
+        let Some(&left) = column_edges.get(position) else {
+            continue;
+        };
+        let Some(&right) = column_edges.get(position + 1) else {
+            continue;
+        };
+        headers.push(
+            div()
+                .id(format!("table-column-header-{document_id}-{column_index}"))
+                .observe()
+                .absolute()
+                .left(px(left))
+                .top_0()
+                .w(px(right - left))
+                .h(px(TABLE_COLUMN_HEADER_HEIGHT))
+                .h_flex()
+                .justify_center()
+                .border_r_1()
+                .border_color(theme::panel_border())
+                .text_xs()
+                .text_color(theme::muted_foreground())
+                .child(spreadsheet_column_label(column_index))
+                .into_any_element(),
+        );
+    }
+    for (position, row_index) in geometry.row_indices.iter().copied().enumerate() {
+        let Some(&top) = row_edges.get(position) else {
+            continue;
+        };
+        let Some(&bottom) = row_edges.get(position + 1) else {
+            continue;
+        };
+        headers.push(
+            div()
+                .id(format!("table-row-header-{document_id}-{row_index}"))
+                .observe()
+                .absolute()
+                .left_0()
+                .top(px(top))
+                .w(px(TABLE_ROW_HEADER_WIDTH))
+                .h(px(bottom - top))
+                .h_flex()
+                .justify_end()
+                .pr_2()
+                .border_b_1()
+                .border_color(theme::panel_border())
+                .text_xs()
+                .text_color(theme::muted_foreground())
+                .child((row_index + 1).to_string())
+                .into_any_element(),
+        );
+    }
+
+    div()
+        .id(format!("table-grid-{document_id}"))
+        .observe()
+        .relative()
+        .w(px(table_width))
+        .h(px(table_height))
+        .bg(theme::editor())
+        .children(grid_lines)
+        .children(cell_elements)
+        .children(headers)
+        .into_any_element()
+}
+
+fn render_empty_table() -> gpui_kit::AnyElement {
+    div()
+        .min_w(px(320.))
+        .min_h(px(160.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(theme::muted_foreground())
+        .child(tr!("viewer.empty_sheet"))
+        .into_any_element()
+}
+
+fn render_styled_table_cell(
+    cell: &TableCell,
+    document_id: &DocumentId,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    highlight_query: Option<&CompiledQuery>,
+) -> gpui_kit::AnyElement {
+    let style = cell.style();
+    let fill = style.fill();
+    let background = fill
+        .map(table_rgba_to_hsla)
+        .or_else(|| (cell.row_span() > 1 || cell.column_span() > 1).then(theme::editor));
+    let foreground = table_cell_text_color(style, fill);
+    let spans = highlight_query
+        .map(|query| query.highlight_spans(cell.text()))
+        .unwrap_or_default();
+    let horizontal = match style.horizontal_alignment() {
+        TableHorizontalAlignment::General => match cell.kind() {
+            TableCellKind::Number | TableCellKind::Date => TableHorizontalAlignment::Right,
+            TableCellKind::Boolean | TableCellKind::Error => TableHorizontalAlignment::Center,
+            TableCellKind::Text => TableHorizontalAlignment::Left,
+        },
+        alignment => alignment,
+    };
+    let vertical = style.vertical_alignment();
+    let borders = style.borders();
+    let content = div()
+        .w_full()
+        .min_w(px(0.))
+        .when(style.wraps_text(), |this| this.whitespace_normal())
+        .when(!style.wraps_text(), |this| {
+            this.whitespace_nowrap().text_ellipsis()
+        })
+        .line_height(relative(TABLE_TEXT_LINE_HEIGHT))
+        .when(
+            matches!(horizontal, TableHorizontalAlignment::Center),
+            |this| this.text_center(),
+        )
+        .when(
+            matches!(horizontal, TableHorizontalAlignment::Right),
+            |this| this.text_right(),
+        )
+        .when(
+            matches!(
+                horizontal,
+                TableHorizontalAlignment::Left
+                    | TableHorizontalAlignment::General
+                    | TableHorizontalAlignment::Justify
+                    | TableHorizontalAlignment::Distributed
+            ),
+            |this| this.text_left(),
+        )
+        .child(render_inline_highlight_text(cell.text(), &spans));
+    div()
+        .id(format!(
+            "table-cell-{document_id}-{}-{}",
+            cell.row(),
+            cell.column()
+        ))
+        .observe()
+        .aria_label(cell.text().to_owned())
+        .absolute()
+        .left(px(x))
+        .top(px(y))
+        .w(px(width))
+        .h(px(height))
+        .flex()
+        .px_2()
+        .py_0p5()
+        .overflow_hidden()
+        .when_some(background, |this, background| this.bg(background))
+        .text_color(foreground)
+        .font_family(theme::UI_FONT_FAMILY)
+        .text_size(px(style
+            .font_size_px()
+            .unwrap_or(TABLE_DEFAULT_FONT_SIZE_PX)))
+        .line_height(relative(TABLE_TEXT_LINE_HEIGHT))
+        .when(style.wraps_text(), |this| this.whitespace_normal())
+        .when(!style.wraps_text(), |this| this.text_ellipsis())
+        .when(style.is_bold(), |this| {
+            this.font_weight(gpui_kit::FontWeight::BOLD)
+        })
+        .when(style.is_italic(), |this| this.italic())
+        .when(style.is_underlined(), |this| this.underline())
+        .when(style.is_struck_through(), |this| this.line_through())
+        .when(
+            matches!(
+                horizontal,
+                TableHorizontalAlignment::Left
+                    | TableHorizontalAlignment::Justify
+                    | TableHorizontalAlignment::Distributed
+            ),
+            |this| this.justify_start(),
+        )
+        .when(
+            matches!(horizontal, TableHorizontalAlignment::Center),
+            |this| this.justify_center(),
+        )
+        .when(
+            matches!(horizontal, TableHorizontalAlignment::Right),
+            |this| this.justify_end(),
+        )
+        .when(
+            matches!(
+                vertical,
+                TableVerticalAlignment::Top
+                    | TableVerticalAlignment::Justify
+                    | TableVerticalAlignment::Distributed
+            ),
+            |this| this.items_start(),
+        )
+        .when(matches!(vertical, TableVerticalAlignment::Center), |this| {
+            this.items_center()
+        })
+        .when(matches!(vertical, TableVerticalAlignment::Bottom), |this| {
+            this.items_end()
+        })
+        .when_some(borders.left(), |this, border| {
+            this.child(border_overlay(border, CellBorderSide::Left))
+        })
+        .when_some(borders.right(), |this, border| {
+            this.child(border_overlay(border, CellBorderSide::Right))
+        })
+        .when_some(borders.top(), |this, border| {
+            this.child(border_overlay(border, CellBorderSide::Top))
+        })
+        .when_some(borders.bottom(), |this, border| {
+            this.child(border_overlay(border, CellBorderSide::Bottom))
+        })
+        .child(content)
+        .into_any_element()
+}
+
+fn render_inline_highlight_text(text: &str, spans: &[HighlightSpan]) -> gpui_kit::AnyElement {
+    let text = gpui_kit::SharedString::from(text.to_owned());
+    if spans.is_empty() {
+        return gpui_kit::StyledText::new(text).into_any_element();
+    }
+    let highlights = spans
+        .iter()
+        .filter(|span| {
+            span.start < span.end
+                && span.end <= text.len()
+                && text.is_char_boundary(span.start)
+                && text.is_char_boundary(span.end)
+        })
+        .map(|span| {
+            (
+                span.start..span.end,
+                gpui_kit::HighlightStyle {
+                    color: Some(theme::current_match_text()),
+                    background_color: Some(theme::current_match()),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    gpui_kit::StyledText::new(text)
+        .with_highlights(highlights)
+        .into_any_element()
+}
+
+fn border_overlay(border: TableBorder, side: CellBorderSide) -> gpui_kit::AnyElement {
+    let color = table_rgba_to_hsla(border.color());
+    let width = px(border.width_px().max(1.0));
+    match side {
+        CellBorderSide::Left => div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .w(width)
+            .h_full()
+            .bg(color)
+            .into_any_element(),
+        CellBorderSide::Right => div()
+            .absolute()
+            .right_0()
+            .top_0()
+            .w(width)
+            .h_full()
+            .bg(color)
+            .into_any_element(),
+        CellBorderSide::Top => div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .w_full()
+            .h(width)
+            .bg(color)
+            .into_any_element(),
+        CellBorderSide::Bottom => div()
+            .absolute()
+            .left_0()
+            .bottom_0()
+            .w_full()
+            .h(width)
+            .bg(color)
+            .into_any_element(),
+    }
+}
+
+fn table_rgba_to_hsla(color: RgbaColor) -> gpui_kit::Hsla {
+    gpui_kit::Rgba {
+        r: f32::from(color.red()) / 255.0,
+        g: f32::from(color.green()) / 255.0,
+        b: f32::from(color.blue()) / 255.0,
+        a: f32::from(color.alpha()) / 255.0,
+    }
+    .into()
+}
+
+fn table_cell_text_color(style: &TableCellStyle, fill: Option<RgbaColor>) -> gpui_kit::Hsla {
+    if let Some(color) = style.text_color() {
+        if fill.is_none() && color.is_neutral() {
+            return theme::foreground();
+        }
+        return table_rgba_to_hsla(color);
+    }
+    if let Some(fill) = fill {
+        return if table_relative_luma(fill) < 0.45 {
+            table_rgba_to_hsla(RgbaColor::rgb(250, 250, 250))
+        } else {
+            table_rgba_to_hsla(RgbaColor::rgb(20, 20, 20))
+        };
+    }
+    theme::foreground()
+}
+
+fn table_relative_luma(color: RgbaColor) -> f32 {
+    let channel = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.red()) + 0.7152 * channel(color.green()) + 0.0722 * channel(color.blue())
+}
+
+fn spreadsheet_column_label(index: u32) -> String {
+    let mut value = u64::from(index) + 1;
+    let mut label = Vec::new();
+    while value > 0 {
+        let remainder = (value - 1) % 26;
+        label.push(char::from(
+            b'A'.saturating_add(u8::try_from(remainder).unwrap_or_default()),
+        ));
+        value = (value - 1) / 26;
+    }
+    label.into_iter().rev().collect()
 }
 
 fn render_page_lines(
@@ -5194,5 +9053,145 @@ fn format_timecode(milliseconds: u64) -> String {
         format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
     } else {
         format!("{minutes:02}:{seconds:02}.{millis:03}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(width: f32, height: f32) -> DocumentPage {
+        DocumentPage {
+            page_number: 1,
+            width,
+            height,
+            text: String::new(),
+            source: PageSource::Converted,
+            table: None,
+        }
+    }
+
+    #[test]
+    fn page_display_size_preserves_source_aspect_ratio() {
+        let (width, height) = page_display_size(960.0, 540.0, 1.0);
+        assert!((width - 1152.0).abs() < 0.01);
+        assert!((height - 648.0).abs() < 0.01);
+
+        let (width, height) = page_display_size(450.0, 400.0, 1.0);
+        assert!((width - 540.0).abs() < 0.01);
+        assert!((height - 480.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn initial_zoom_fits_sixteen_by_nine_page_with_explorer_sidebar_open() {
+        let slide = page(960.0, 540.0);
+        let zoom = initial_page_zoom(
+            ViewerKind::Office,
+            Some(&slide),
+            1440.0,
+            true,
+            Screen::Explorer,
+        );
+        let (width, _) = page_display_size(slide.width, slide.height, zoom);
+
+        assert!((zoom - 0.85).abs() < 0.001);
+        assert!(width <= 1028.0);
+    }
+
+    #[test]
+    fn initial_zoom_keeps_portrait_word_page_at_full_scale() {
+        let document_page = page(595.0, 842.0);
+        let zoom = initial_page_zoom(
+            ViewerKind::Office,
+            Some(&document_page),
+            1440.0,
+            true,
+            Screen::Explorer,
+        );
+
+        assert_eq!(zoom, 1.0);
+    }
+
+    #[test]
+    fn table_viewer_does_not_compute_page_fit_zoom() {
+        let sheet = page(1200.0, 800.0);
+        assert_eq!(
+            initial_page_zoom(
+                ViewerKind::Table,
+                Some(&sheet),
+                1440.0,
+                true,
+                Screen::Explorer
+            ),
+            1.0
+        );
+    }
+
+    #[test]
+    fn table_geometry_auto_fits_text_and_applies_resize_overrides() {
+        let table = TablePage::new("Sheet")
+            .with_columns(vec![TableColumn::new(0, 48.0), TableColumn::new(1, 48.0)])
+            .with_rows(vec![TableRow::new(0, 17.0)])
+            .with_cells(vec![
+                TableCell::new(
+                    0,
+                    0,
+                    "EXCELNEEDLE",
+                    TableCellKind::Text,
+                    TableCellStyle::default().with_font_size_px(14.67),
+                ),
+                TableCell::new(
+                    0,
+                    1,
+                    "local spreadsheet search",
+                    TableCellKind::Text,
+                    TableCellStyle::default(),
+                ),
+            ]);
+        let mut document_page = page(1200.0, 800.0);
+        document_page.table = Some(table);
+
+        let geometry = table_hit_grid(Some(&document_page), &BTreeMap::new(), &BTreeMap::new())
+            .expect("table geometry");
+        let first_width = geometry.column_width_at(0).expect("first column");
+        let second_width = geometry.column_width_at(1).expect("second column");
+        let row_height = geometry.row_height_at(0).expect("first row");
+        assert!(first_width >= table_text_width_px("EXCELNEEDLE", 14.67, false));
+        assert!(second_width >= table_text_width_px("local spreadsheet search", 14.0, false));
+        assert!(row_height >= table_text_line_height(14.67));
+
+        let mut column_overrides = BTreeMap::new();
+        column_overrides.insert((1, 0), 240.0);
+        let mut row_overrides = BTreeMap::new();
+        row_overrides.insert((1, 0), 38.0);
+        let resized = table_hit_grid(Some(&document_page), &column_overrides, &row_overrides)
+            .expect("resized geometry");
+        assert!((resized.column_width_at(0).expect("column") - 240.0).abs() < 0.01);
+        assert!((resized.row_height_at(0).expect("row") - 38.0).abs() < 0.01);
+        let clipboard_table =
+            table_page_with_geometry(document_page.table.as_ref().expect("table"), &resized);
+        assert!((clipboard_table.columns()[0].width_px() - 240.0).abs() < 0.01);
+        assert!((clipboard_table.rows()[0].height_px() - 38.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn table_geometry_clamps_dragged_dimensions() {
+        let table = TablePage::new("Sheet")
+            .with_columns(vec![TableColumn::new(0, 80.0)])
+            .with_rows(vec![TableRow::new(0, 24.0)])
+            .with_cells(Vec::new());
+        let mut document_page = page(1200.0, 800.0);
+        document_page.table = Some(table);
+        let mut column_overrides = BTreeMap::new();
+        column_overrides.insert((1, 0), 1.0);
+        let mut row_overrides = BTreeMap::new();
+        row_overrides.insert((1, 0), 10_000.0);
+
+        let geometry = table_hit_grid(Some(&document_page), &column_overrides, &row_overrides)
+            .expect("clamped geometry");
+        assert!(
+            (geometry.column_width_at(0).expect("column") - TABLE_MIN_COLUMN_WIDTH).abs() < 0.01
+        );
+        assert!((geometry.row_height_at(0).expect("row") - TABLE_MAX_ROW_HEIGHT).abs() < 0.01);
     }
 }

@@ -98,11 +98,18 @@ impl FormatRegistry {
                             .any(|prefix| name.starts_with(prefix))
                 })
             })
-            .map(|definition| FormatInfo {
-                family: definition.family,
-                viewer: definition.family.viewer(),
-                requires_ocr: definition.family == FormatFamily::Image,
-                supports_embedded_assets: definition.family.supports_visual_search(),
+            .map(|definition| {
+                let viewer = match (definition.family, extension.as_deref()) {
+                    (FormatFamily::Word, Some("rtf"))
+                    | (FormatFamily::Presentation, Some("ppt")) => ViewerKind::Text,
+                    _ => definition.family.viewer(),
+                };
+                FormatInfo {
+                    family: definition.family,
+                    viewer,
+                    requires_ocr: definition.family == FormatFamily::Image,
+                    supports_embedded_assets: definition.family.supports_visual_search(),
+                }
             })
     }
 
@@ -438,6 +445,22 @@ mod tests {
                 .classify(Path::new(path))
                 .unwrap_or_else(|| panic!("{path} should be supported"));
             assert_eq!(info.viewer, ViewerKind::Table, "{path}");
+        }
+    }
+
+    #[test]
+    fn legacy_formats_without_layout_renderers_use_the_selectable_text_viewer() {
+        let registry = FormatRegistry;
+
+        for (path, family) in [
+            ("note.rtf", FormatFamily::Word),
+            ("legacy.ppt", FormatFamily::Presentation),
+        ] {
+            let info = registry
+                .classify(Path::new(path))
+                .unwrap_or_else(|| panic!("{path} should be supported"));
+            assert_eq!(info.family, family, "{path}");
+            assert_eq!(info.viewer, ViewerKind::Text, "{path}");
         }
     }
 }

@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use crate::table::TablePage;
+
 static NEXT_QUERY_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -372,6 +374,8 @@ pub struct DocumentPage {
     pub height: f32,
     pub text: String,
     pub source: PageSource,
+    #[serde(skip)]
+    pub table: Option<TablePage>,
 }
 
 /// Time range and text extracted from a media file.

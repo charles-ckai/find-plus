@@ -85,7 +85,7 @@ tar -C /path/to/models-parent -czf models-linux-x64.tar.gz models-linux-x64
 
 | 组件 | 版本 | 入口 | 用途 |
 |---|---|---|---|
-| Tesseract OCR | 5.5.0 | `bin/tesseract` | 图片、扫描 PDF 和视频关键帧文字识别，包含 `chi_sim`、`eng`、`osd` |
+| Tesseract OCR | 5.5.0 | `bin/tesseract` | 图片、扫描 PDF 和视频关键帧文字识别，包含 `chi_sim`、`chi_tra`、`eng`、`spa`、`jpn`、`osd` |
 | PDFium | 160.0.8193 | `lib/libpdfium.so` | PDF 页面和文字层访问 |
 | Noto Sans SC | Regular | `fonts/NotoSansSC-Regular.otf` | 中文富文本和 PDF 版面中的中文字形 |
 | FFmpeg | `N-129547-gf9808ae2ce-20261205`，LGPL | `bin/ffmpeg`、`bin/ffplay`、`bin/ffprobe` | 媒体探测、字幕提取、音轨读取和视频关键帧 |
@@ -100,7 +100,7 @@ tar -C /path/to/models-parent -czf models-linux-x64.tar.gz models-linux-x64
 
 ## 模型接入范围
 
-Rust 客户端已经能通过 `env.sh` 识别全部本地引擎和模型路径。PDF、Word、PowerPoint、Excel、Access、Project helper、OCR、字幕、媒体标签、视频关键帧 OCR，以及现有颜色/布局和能量包络相似度检索可直接离线运行。
+Rust 客户端已经能通过 `env.sh` 识别全部本地引擎和模型路径。PDF、Word、PowerPoint、Excel、Access、Project helper、OCR、字幕、媒体标签、视频关键帧 OCR，以及现有颜色/布局和能量包络相似度检索可直接离线运行。设置页的“内容识别”用复选框选择图像、扫描 PDF 和视频关键帧使用的简中、繁中、英文、西文或日文 OCR；多选时比较候选语言并按 TSV 置信度选择最佳结果。音频和视频音轨可把 Whisper 限定为中文、英文、西文、日文或自动检测。
 
 SigLIP 2 已接入文字到图片和视频帧搜索，中文查询“狗”可以命中狗图片和狗视频帧。Whisper 已接入无字幕音频和视频音轨的自动转写，搜索实际说出的词语会返回时间码。CLAP 权重和运行时会话可用，但声音事件搜索仍使用基础音频指纹，CLAP 的声音标签和文本相似排序尚未接入默认查询。
 
@@ -115,7 +115,7 @@ ffmpeg -version
 whisper-cli --version
 ```
 
-本机已验证 Tesseract 的 `chi_sim`、`eng`、`osd` 数据；`rwml` Word 页面预览；`betteroffice-pptx` 幻灯片渲染；`calamine` Excel 工作表；`jetdb` Access 表和查询；Project helper 对 `mpxj-rs` 任务表的输出；Tesseract 对渲染页的中英文 OCR；LGPL FFmpeg 对 MP4 的探测和关键帧提取；Whisper 对本地语音的自动转写；SigLIP 2 对中文“狗”查询的图片和视频帧匹配。
+本机已验证 Tesseract 的 `chi_sim`、`chi_tra`、`eng`、`spa`、`jpn` 和 `osd` 数据；`rwml` Word 页面预览；`betteroffice-pptx` 幻灯片渲染；`calamine` Excel 工作表；`jetdb` Access 表和查询；Project helper 对 `mpxj-rs` 任务表的输出；Tesseract 对渲染页的多语言 OCR；LGPL FFmpeg 对 MP4 的探测和关键帧提取；Whisper 对本地语音的自动转写；SigLIP 2 对中文“狗”查询的图片和视频帧匹配。
 
 完整哈希、文件大小和来源记录在 [`manifest.json`](manifest.json)。下载源压缩包保留在 `downloads/`，便于重新展开和校验。
 

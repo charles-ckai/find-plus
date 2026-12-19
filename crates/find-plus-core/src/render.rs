@@ -1,5 +1,6 @@
 //! Local PDF page rasterization adapter.
 
+use std::collections::HashSet;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
@@ -8,8 +9,12 @@ use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::page_objects::{self, PageObjectPage};
 use crate::runtime_paths::pdfium_library;
 use crate::scanner::office;
+
+const WORD_CONVERSION_CACHE_VERSION: &str = "v7";
+const PRESENTATION_CACHE_VERSION: &str = "v5";
 
 #[derive(Debug, Error)]
 pub enum RenderError {
@@ -178,9 +183,26 @@ fn render_word_page(
     dpi: u32,
     cache_dir: &Path,
 ) -> Result<PathBuf, RenderError> {
-    let converted = cache_dir.join(format!("word-{}.pdf", cache_key(document_path)));
+    let converted = ensure_word_pdf(document_path, cache_dir)?;
+    render_pdf_page(&converted, page_number, dpi, cache_dir)
+}
+
+fn ensure_word_pdf(document_path: &Path, cache_dir: &Path) -> Result<PathBuf, RenderError> {
+    let converted = cache_dir.join(format!(
+        "word-{WORD_CONVERSION_CACHE_VERSION}-{}.pdf",
+        cache_key(document_path)
+    ));
     if !converted.is_file() {
-        let bytes = std::fs::read(document_path)?;
+        let original_bytes = std::fs::read(document_path)?;
+        let is_docx = document_path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("docx"));
+        let bytes = if is_docx {
+            crate::docx::prepare_docx(&original_bytes).unwrap_or(original_bytes)
+        } else {
+            original_bytes
+        };
         let document = rwml::Document::open(&bytes)
             .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
         let fonts = office::font_files()?;
@@ -195,7 +217,7 @@ fn render_word_page(
         };
         write_atomic(&converted, &pdf)?;
     }
-    render_pdf_page(&converted, page_number, dpi, cache_dir)
+    Ok(converted)
 }
 
 fn render_presentation_page(
@@ -205,35 +227,24 @@ fn render_presentation_page(
     cache_dir: &Path,
 ) -> Result<PathBuf, RenderError> {
     let hasher = cache_key(document_path);
-    let output = cache_dir.join(format!("slide-{hasher}-{}-{dpi}.png", page_number.max(1)));
+    let output = cache_dir.join(format!(
+        "slide-{PRESENTATION_CACHE_VERSION}-{hasher}-{}-{dpi}.png",
+        page_number.max(1)
+    ));
     if output.is_file() {
         return Ok(output);
     }
 
-    let fonts = office::font_files()?;
-    let Some(font) = fonts.first() else {
+    let font_book = office::font_book()?;
+    if font_book.is_empty() {
         return Err(RenderError::OfficeEngineUnavailable(
-            "a CJK font is required for PowerPoint slide rendering".to_owned(),
+            "no local font is available for PowerPoint slide rendering".to_owned(),
         ));
-    };
+    }
     let bytes = std::fs::read(document_path)?;
     let mut presentation =
         Presentation::open(&bytes).map_err(|error| RenderError::OfficeRender(error.to_string()))?;
-    for family in [
-        "Noto Sans SC",
-        "Arial",
-        "Calibri",
-        "Microsoft YaHei",
-        "PingFang SC",
-    ] {
-        for bold in [false, true] {
-            for italic in [false, true] {
-                presentation
-                    .register_font(family, bold, italic, font)
-                    .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
-            }
-        }
-    }
+    register_presentation_fonts(&mut presentation, &font_book)?;
     let scale = (dpi.max(72) as f32 / 96.0).clamp(0.75, 3.75);
     let rendered = presentation
         .render_png(
@@ -248,6 +259,195 @@ fn render_presentation_page(
         .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
     write_atomic(&output, &rendered.bytes)?;
     Ok(output)
+}
+
+/// Extracts selectable text, table, image, and vector objects for one PDF page.
+pub fn extract_pdf_page_objects(
+    pdf_path: &Path,
+    page_number: u32,
+) -> Result<PageObjectPage, RenderError> {
+    let pdfium = open_pdfium()?;
+    let document = pdfium
+        .load_pdf_from_file(pdf_path, None)
+        .map_err(pdfium_error)?;
+    let pages = document.pages();
+    let last_page_index = pages.len().saturating_sub(1).max(0);
+    let requested_index = i32::try_from(page_number.saturating_sub(1)).unwrap_or(i32::MAX);
+    let page_index = requested_index.min(last_page_index);
+    let page = pages.get(page_index).map_err(pdfium_error)?;
+    page_objects::page_objects_from_pdf_page(&page, page_number).map_err(RenderError::Pdfium)
+}
+
+/// Extracts selectable page objects for one Word page or PowerPoint slide.
+pub fn extract_office_page_objects(
+    document_path: &Path,
+    page_number: u32,
+    cache_dir: &Path,
+) -> Result<PageObjectPage, RenderError> {
+    std::fs::create_dir_all(cache_dir)?;
+    match document_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("doc" | "docx") => {
+            let converted = ensure_word_pdf(document_path, cache_dir)?;
+            extract_pdf_page_objects(&converted, page_number)
+        }
+        Some("pptx") => {
+            let font_book = office::font_book()?;
+            if font_book.is_empty() {
+                return Err(RenderError::OfficeEngineUnavailable(
+                    "no local font is available for PowerPoint slide selection".to_owned(),
+                ));
+            }
+            let bytes = std::fs::read(document_path)?;
+            let mut presentation = Presentation::open(&bytes)
+                .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
+            register_presentation_fonts(&mut presentation, &font_book)?;
+            let slide_index = page_number.saturating_sub(1) as usize;
+            let rendered = presentation
+                .render_slide(slide_index)
+                .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
+            Ok(page_objects::page_objects_from_pptx_slide(
+                &presentation,
+                &rendered.display_list,
+                page_number,
+            ))
+        }
+        Some("rtf") => Err(RenderError::OfficeEngineUnavailable(
+            "RTF rich page-object selection is not available; the text view remains usable"
+                .to_owned(),
+        )),
+        Some("ppt") => Err(RenderError::OfficeEngineUnavailable(
+            "legacy PowerPoint object selection is not available; slide text remains searchable"
+                .to_owned(),
+        )),
+        Some(extension) => Err(RenderError::OfficeEngineUnavailable(format!(
+            "no page-object extractor is needed for .{extension}"
+        ))),
+        None => Err(RenderError::OfficeEngineUnavailable(
+            "document has no file extension".to_owned(),
+        )),
+    }
+}
+
+fn register_presentation_fonts(
+    presentation: &mut Presentation,
+    book: &[office::OfficeFontFace],
+) -> Result<(), RenderError> {
+    let mut registered = HashSet::new();
+    register_font_alias(
+        presentation,
+        book,
+        "Arial",
+        &["Liberation Sans", "Noto Sans SC", "Noto Sans CJK SC"],
+        &mut registered,
+    )?;
+    for (alias, preferred) in [
+        (
+            "Calibri",
+            &["Carlito", "Liberation Sans", "Noto Sans SC"][..],
+        ),
+        ("Aptos", &["Liberation Sans", "Noto Sans SC"][..]),
+        ("Aptos Display", &["Liberation Sans", "Noto Sans SC"][..]),
+        (
+            "Times New Roman",
+            &["Liberation Serif", "Noto Serif", "Liberation Sans"][..],
+        ),
+        (
+            "Courier New",
+            &["Liberation Mono", "DejaVu Sans Mono", "Liberation Sans"][..],
+        ),
+        ("Microsoft YaHei", &["Noto Sans SC", "Noto Sans CJK SC"][..]),
+        ("PingFang SC", &["Noto Sans SC", "Noto Sans CJK SC"][..]),
+    ] {
+        register_font_alias(presentation, book, alias, preferred, &mut registered)?;
+    }
+
+    let mut families = book
+        .iter()
+        .map(|face| face.family.as_str())
+        .collect::<Vec<_>>();
+    families.sort_unstable();
+    families.dedup();
+    for family in families {
+        for bold in [false, true] {
+            for italic in [false, true] {
+                let Some(bytes) = face_bytes(book, family, bold, italic) else {
+                    continue;
+                };
+                let key = (family.to_ascii_lowercase(), bold, italic);
+                if registered.insert(key) {
+                    presentation
+                        .register_font(family, bold, italic, bytes)
+                        .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
+                }
+            }
+        }
+    }
+
+    let mut fallbacks = HashSet::new();
+    for face in book {
+        if !face.family.to_ascii_lowercase().starts_with("noto") {
+            continue;
+        }
+        let key = (face.family.to_ascii_lowercase(), face.bold, face.italic);
+        if fallbacks.insert(key) {
+            presentation
+                .register_fallback_font(&face.family, face.bold, face.italic, &face.bytes)
+                .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+fn register_font_alias(
+    presentation: &mut Presentation,
+    book: &[office::OfficeFontFace],
+    alias: &str,
+    preferred_families: &[&str],
+    registered: &mut HashSet<(String, bool, bool)>,
+) -> Result<(), RenderError> {
+    let family = preferred_families
+        .iter()
+        .copied()
+        .find(|family| face_bytes(book, family, false, false).is_some());
+    let Some(family) = family else {
+        return Ok(());
+    };
+    for bold in [false, true] {
+        for italic in [false, true] {
+            let Some(bytes) = face_bytes(book, family, bold, italic) else {
+                continue;
+            };
+            let key = (alias.to_ascii_lowercase(), bold, italic);
+            if registered.insert(key) {
+                presentation
+                    .register_font(alias, bold, italic, bytes)
+                    .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn face_bytes<'a>(
+    book: &'a [office::OfficeFontFace],
+    family: &str,
+    bold: bool,
+    italic: bool,
+) -> Option<&'a [u8]> {
+    book.iter()
+        .find(|face| {
+            face.family.eq_ignore_ascii_case(family) && face.bold == bold && face.italic == italic
+        })
+        .or_else(|| {
+            book.iter()
+                .find(|face| face.family.eq_ignore_ascii_case(family) && !face.bold && !face.italic)
+        })
+        .map(|face| face.bytes.as_ref())
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), RenderError> {
@@ -287,6 +487,8 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+    use crate::clipboard::ClipboardImage;
+    use crate::page_objects::PageObjectKind;
 
     const WORD_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/word-source.docx");
     const PRESENTATION_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/slides.pptx");
@@ -354,15 +556,157 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pdf_page_objects_expose_selectable_text_and_vector_shape() {
+        if crate::runtime_paths::pdfium_library().is_none() {
+            return;
+        }
+        let directory = tempdir().expect("object workspace");
+        let pdf = directory.path().join("objects.pdf");
+        write_pdf_with_stream(
+            &pdf,
+            "BT /F1 12 Tf 72 720 Td (Selectable office element) Tj ET \
+             72 640 120 60 re f",
+        );
+
+        let page = extract_pdf_page_objects(&pdf, 1).expect("extract PDF objects");
+        let text_index = page
+            .objects()
+            .iter()
+            .position(|object| object.kind() == PageObjectKind::Text)
+            .expect("selectable text object");
+        let shape_index = page
+            .objects()
+            .iter()
+            .position(|object| object.kind() == PageObjectKind::Shape)
+            .expect("selectable vector shape");
+
+        let text_bundle = page
+            .clipboard_bundle(&[text_index], None)
+            .expect("text bundle");
+        assert!(
+            text_bundle
+                .plain_text()
+                .contains("Selectable office element")
+        );
+        assert!(
+            text_bundle
+                .html_fragment()
+                .contains("Selectable office element")
+        );
+
+        let shape_bundle = page
+            .clipboard_bundle(&[shape_index], None)
+            .expect("shape bundle");
+        assert!(shape_bundle.svg().is_some_and(|svg| svg.contains("<path")));
+    }
+
+    #[test]
+    fn pdf_annotations_are_selectable_page_objects() {
+        if crate::runtime_paths::pdfium_library().is_none() {
+            return;
+        }
+        let directory = tempdir().expect("annotation workspace");
+        let pdf = directory.path().join("annotated.pdf");
+        write_pdf_with_objects(
+            &pdf,
+            "BT /F1 12 Tf 72 720 Td (Body text) Tj ET",
+            "/Annots [6 0 R]",
+            &[
+                "<< /Type /Annot /Subtype /Text /Rect [100 500 180 550] /Contents (Annotation note) >>",
+            ],
+        );
+
+        let page = extract_pdf_page_objects(&pdf, 1).expect("extract annotated PDF objects");
+        let annotation_index = page
+            .objects()
+            .iter()
+            .position(|object| {
+                object.kind() == PageObjectKind::Annotation
+                    && matches!(
+                        object.content(),
+                        crate::page_objects::PageObjectContent::Text(body)
+                            if body.plain_text().contains("Annotation note")
+                    )
+            })
+            .expect("selectable annotation object");
+        let bitmap = ClipboardImage::from_rgba(100, 100, vec![255; 100 * 100 * 4]).expect("bitmap");
+        let bundle = page
+            .clipboard_bundle(&[annotation_index], Some(&bitmap))
+            .expect("annotation clipboard bundle");
+        assert!(bundle.plain_text().contains("Annotation note"));
+        assert!(bundle.image().is_some());
+    }
+
+    #[test]
+    fn word_fixture_page_objects_expose_selectable_word_text() {
+        if std::env::var_os("FIND_PLUS_OFFICE_FONT").is_none()
+            || crate::runtime_paths::pdfium_library().is_none()
+        {
+            return;
+        }
+        let directory = tempdir().expect("Word object workspace");
+        let path = directory.path().join("word.docx");
+        std::fs::write(&path, WORD_FIXTURE).expect("write Word fixture");
+
+        let page = extract_office_page_objects(&path, 1, &directory.path().join("cache"))
+            .expect("extract Word page objects");
+        assert!(!page.objects().is_empty());
+        assert!(page.objects().iter().any(|object| {
+            matches!(
+                object.content(),
+                crate::page_objects::PageObjectContent::Text(body)
+                    if body.plain_text().contains("WORDNEEDLE")
+            )
+        }));
+    }
+
+    #[test]
+    fn pptx_fixture_page_objects_expose_selectable_elements() {
+        if std::env::var_os("FIND_PLUS_OFFICE_FONT").is_none() {
+            return;
+        }
+        let directory = tempdir().expect("slide object workspace");
+        let path = directory.path().join("slides.pptx");
+        std::fs::write(&path, PRESENTATION_FIXTURE).expect("write presentation fixture");
+
+        let page = extract_office_page_objects(&path, 1, &directory.path().join("cache"))
+            .expect("extract slide page objects");
+        assert!(!page.objects().is_empty());
+        assert!(
+            page.objects()
+                .iter()
+                .all(|object| object.bounds().is_visible())
+        );
+        let selected = (0..page.objects().len()).collect::<Vec<_>>();
+        let bundle = page
+            .clipboard_bundle(&selected, None)
+            .expect("slide selection bundle");
+        assert!(!bundle.plain_text().is_empty() || !bundle.html_fragment().is_empty());
+    }
+
     fn write_minimal_pdf(path: &Path, text: &str) {
-        let stream = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
-        let objects = [
+        write_pdf_with_stream(path, &format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET"));
+    }
+
+    fn write_pdf_with_stream(path: &Path, stream: &str) {
+        write_pdf_with_objects(path, stream, "", &[]);
+    }
+
+    fn write_pdf_with_objects(path: &Path, stream: &str, page_extra: &str, extra_objects: &[&str]) {
+        let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_owned(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {page_extra} /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+            ),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
-            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            format!(
+                "<< /Length {} >>\nstream\n{stream}\nendstream",
+                stream.len()
+            ),
         ];
+        objects.extend(extra_objects.iter().map(|object| (*object).to_owned()));
         let mut bytes = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {

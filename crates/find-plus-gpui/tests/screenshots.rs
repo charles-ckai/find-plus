@@ -2,6 +2,7 @@
 
 //! Real offscreen screenshots for the end-to-end UI test suite.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,6 +25,20 @@ fn screenshot_context() -> HeadlessAppContext {
         Arc::new(Assets),
         gpui_kit::platform::current_headless_renderer,
     );
+    let font_path = std::env::var_os("FIND_PLUS_OFFICE_FONT")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .or_else(|| {
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../runtime/linux-x64/fonts/NotoSansSC-Regular.otf");
+            path.is_file().then_some(path)
+        });
+    if let Some(font_path) = font_path {
+        let bytes = std::fs::read(font_path).expect("read screenshot CJK font");
+        cx.text_system()
+            .add_fonts(vec![Cow::Owned(bytes)])
+            .expect("register screenshot CJK font");
+    }
     cx.update(|cx| {
         gpui_kit::init(cx);
         register_keybindings(cx);
@@ -498,9 +513,9 @@ fn generate_media_fixtures(root: &Path) -> (PathBuf, PathBuf) {
             .arg("-i")
             .arg("sine=frequency=660:duration=12")
             .arg("-c:v")
-            .arg("libx264")
-            .arg("-preset")
-            .arg("ultrafast")
+            .arg("mpeg4")
+            .arg("-q:v")
+            .arg("4")
             .arg("-pix_fmt")
             .arg("yuv420p")
             .arg("-c:a")
@@ -878,6 +893,24 @@ fn pdf_office_and_ocr_results_open_layout_and_location() {
             .try_find(page_image_id.clone())
             .is_some_and(|image| image.visible())
     });
+    let (word_bounds, paper_bounds) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                window.find(page_image_id.clone()).bounds(),
+                window.find("page-paper-word.docx").bounds(),
+            )
+        })
+        .expect("read Word page bounds");
+    assert!((f32::from(paper_bounds.size.width) - f32::from(word_bounds.size.width)).abs() <= 2.0);
+    assert!(
+        (f32::from(paper_bounds.size.height) - f32::from(word_bounds.size.height)).abs() <= 2.0
+    );
+    let word_ratio = f32::from(word_bounds.size.width) / f32::from(word_bounds.size.height);
+    assert!(
+        (word_ratio - 11_906.0 / 16_838.0).abs() < 0.03,
+        "Word page ratio should stay A4 portrait, got {word_ratio}"
+    );
     settle(&mut cx, handle, Duration::from_millis(800));
     capture(&mut cx, handle, "22-word-rich-layout.png");
     cx.update_window(handle, |_, window, cx| {
@@ -894,6 +927,36 @@ fn pdf_office_and_ocr_results_open_layout_and_location() {
         window.click("activity-theme", cx);
     })
     .expect("restore dark theme after Word");
+    wait_until(&mut cx, handle, Duration::from_secs(30), |window| {
+        window
+            .try_find("rendered-page-image-word.docx-1")
+            .is_some_and(|image| image.visible())
+    });
+    let word_page_top = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("page-paper-word.docx").bounds().origin.y
+        })
+        .expect("read Word paper top before scroll");
+    cx.update_window(handle, |_, window, cx| {
+        window.scroll(
+            "page-paper-word.docx",
+            ScrollDelta::Pixels(point(px(0.), px(-240.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .expect("scroll Word page");
+    let word_page_top_after_scroll = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("page-paper-word.docx").bounds().origin.y
+        })
+        .expect("read Word paper top after scroll");
+    assert!(
+        word_page_top_after_scroll < word_page_top - px(100.),
+        "Word page should scroll vertically: before={word_page_top:?}, after={word_page_top_after_scroll:?}"
+    );
 
     open_search_result(
         &mut cx,
@@ -908,6 +971,24 @@ fn pdf_office_and_ocr_results_open_layout_and_location() {
             .try_find(page_image_id.clone())
             .is_some_and(|image| image.visible())
     });
+    let (slide_bounds, paper_bounds) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                window.find(page_image_id.clone()).bounds(),
+                window.find("page-paper-deck.pptx").bounds(),
+            )
+        })
+        .expect("read slide bounds");
+    assert!((f32::from(paper_bounds.size.width) - f32::from(slide_bounds.size.width)).abs() <= 2.0);
+    assert!(
+        (f32::from(paper_bounds.size.height) - f32::from(slide_bounds.size.height)).abs() <= 2.0
+    );
+    let slide_ratio = f32::from(slide_bounds.size.width) / f32::from(slide_bounds.size.height);
+    assert!(
+        (slide_ratio - 16.0 / 9.0).abs() < 0.03,
+        "PowerPoint page ratio should stay 16:9, got {slide_ratio}"
+    );
     settle(&mut cx, handle, Duration::from_millis(800));
     capture(&mut cx, handle, "23-powerpoint-slide-layout.png");
     cx.update_window(handle, |_, window, cx| {
@@ -970,7 +1051,30 @@ fn common_and_gpui_image_formats_open_in_the_viewer() {
             assert!(window.find("image-viewer-image").visible());
         })
         .expect("verify image viewer");
-        capture(&mut cx, handle, screenshot);
+        let captured = capture(&mut cx, handle, screenshot);
+        if name == "photo.png" {
+            let center = cx
+                .update_window(handle, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.find("image-viewer-image").bounds().center()
+                })
+                .expect("read image viewer center");
+            let captured_image = image::open(&captured).expect("open captured PNG viewer");
+            let scale = captured_image.width() as f32 / WINDOW_WIDTH;
+            let x = (f32::from(center.x) * scale)
+                .round()
+                .clamp(0.0, captured_image.width().saturating_sub(1) as f32)
+                as u32;
+            let y = (f32::from(center.y) * scale)
+                .round()
+                .clamp(0.0, captured_image.height().saturating_sub(1) as f32)
+                as u32;
+            let pixel = captured_image.to_rgba8().get_pixel(x, y).0;
+            assert!(
+                u16::from(pixel[2]) > u16::from(pixel[0]) + 40,
+                "PNG preview should keep the blue center pixel, got {pixel:?}"
+            );
+        }
     }
 }
 
@@ -1374,7 +1478,7 @@ fn settings_pages_render_in_dark_and_light_themes() {
     for (section, expected_title, screenshot) in [
         ("Search", "搜索", "42-settings-search.png"),
         ("Index", "索引", "43-settings-index.png"),
-        ("Ocr", "OCR", "44-settings-ocr.png"),
+        ("Recognition", "内容识别", "44-settings-recognition.png"),
         ("Engines", "文档引擎", "45-settings-engines.png"),
         ("Privacy", "隐私", "46-settings-privacy.png"),
     ] {
@@ -1453,6 +1557,37 @@ fn excel_access_and_project_use_lightweight_table_viewers() {
         "result-match-workbook.xlsx-office-1-2",
         "document-tab-workbook.xlsx",
     );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("table-viewer-workbook.xlsx").visible());
+        assert_eq!(
+            window.find("table-cell-workbook.xlsx-0-0").label(),
+            Some("Category")
+        );
+        assert_eq!(
+            window.find("table-cell-workbook.xlsx-1-0").label(),
+            Some("EXCELNEEDLE")
+        );
+        assert_eq!(
+            window.find("table-cell-workbook.xlsx-1-1").label(),
+            Some("42")
+        );
+        assert!(window.find("table-column-header-workbook.xlsx-0").visible());
+        assert!(window.find("table-row-header-workbook.xlsx-1").visible());
+        assert!(
+            window
+                .find("table-cell-workbook.xlsx-0-2")
+                .bounds()
+                .size
+                .width
+                > window
+                    .find("table-cell-workbook.xlsx-0-1")
+                    .bounds()
+                    .size
+                    .width
+        );
+    })
+    .expect("verify structured workbook viewer");
     capture(&mut cx, handle, "61-excel-table-view.png");
 
     if workspace_directory.path().join("database.accdb").is_file() {
@@ -1476,6 +1611,138 @@ fn excel_access_and_project_use_lightweight_table_viewers() {
         );
         capture(&mut cx, handle, "63-project-task-view.png");
     }
+}
+
+#[test]
+fn viewer_selection_and_copy_controls_are_visible() {
+    let workspace_directory = tempfile::tempdir().expect("selection workspace");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    std::fs::copy(
+        fixtures.join("excel-source.xlsx"),
+        workspace_directory.path().join("workbook.xlsx"),
+    )
+    .expect("copy workbook fixture");
+    std::fs::write(
+        workspace_directory.path().join("notes.txt"),
+        "Selectable text sample\n\
+         Every visible element can be selected and copied.\n\
+         Text, tables, images, shapes, charts and composite objects share one workflow.\n",
+    )
+    .expect("write text fixture");
+    let has_office_font = std::env::var_os("FIND_PLUS_OFFICE_FONT").is_some();
+    if has_office_font {
+        std::fs::copy(
+            fixtures.join("slides.pptx"),
+            workspace_directory.path().join("deck.pptx"),
+        )
+        .expect("copy presentation fixture");
+    }
+
+    let mut cx = screenshot_context();
+    let (handle, workspace) = open_workspace(&mut cx);
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
+        });
+    });
+    open_explorer(&mut cx, handle);
+
+    open_explorer_file(&mut cx, handle, "workbook.xlsx");
+    wait_until(&mut cx, handle, Duration::from_secs(10), |window| {
+        window
+            .try_find("table-interaction-workbook.xlsx-1")
+            .is_some_and(|layer| layer.visible())
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.click_at(
+            "table-interaction-workbook.xlsx-1",
+            point(px(70.), px(40.)),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find("table-selection-workbook.xlsx").visible());
+        assert!(window.find("copy-table-selection").visible());
+    })
+    .expect("select a spreadsheet cell");
+    capture(&mut cx, handle, "67-table-cell-selection.png");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let initial_width = window
+            .find("table-cell-workbook.xlsx-0-2")
+            .bounds()
+            .size
+            .width;
+        let initial_height = window
+            .find("table-cell-workbook.xlsx-1-0")
+            .bounds()
+            .size
+            .height;
+
+        let column_start = window
+            .find("table-column-resize-workbook.xlsx-2")
+            .bounds()
+            .center();
+        window.drag(column_start, column_start + point(px(56.), px(0.)), cx);
+        let row_start = window
+            .find("table-row-resize-workbook.xlsx-1")
+            .bounds()
+            .center();
+        window.drag(row_start, row_start + point(px(0.), px(20.)), cx);
+        window.render_frame(cx);
+
+        assert!(
+            window
+                .find("table-cell-workbook.xlsx-0-2")
+                .bounds()
+                .size
+                .width
+                > initial_width + px(40.)
+        );
+        assert!(
+            window
+                .find("table-cell-workbook.xlsx-1-0")
+                .bounds()
+                .size
+                .height
+                > initial_height + px(14.)
+        );
+        assert!(window.find("table-selection-workbook.xlsx").visible());
+    })
+    .expect("resize spreadsheet column and row");
+    capture(&mut cx, handle, "70-excel-resized-columns-and-rows.png");
+
+    if has_office_font {
+        open_explorer_file(&mut cx, handle, "deck.pptx");
+        wait_until(&mut cx, handle, Duration::from_secs(30), |window| {
+            window
+                .try_find("page-object-layer-deck.pptx-1")
+                .is_some_and(|layer| layer.visible())
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.press("secondary-a", cx);
+            window.render_frame(cx);
+            assert!(window.find("page-selection-count").visible());
+            assert!(window.find("copy-page-selection").visible());
+        })
+        .expect("select every slide element");
+        capture(&mut cx, handle, "68-powerpoint-object-selection.png");
+    }
+
+    open_explorer_file(&mut cx, handle, "notes.txt");
+    wait_until(&mut cx, handle, Duration::from_secs(10), |window| {
+        window
+            .try_find("text-viewer-content-notes.txt")
+            .is_some_and(|viewer| viewer.visible())
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.click("text-viewer-content-notes.txt", cx);
+        window.press("secondary-a", cx);
+        window.render_frame(cx);
+        assert!(window.find("copy-text").visible());
+    })
+    .expect("select all text");
+    capture(&mut cx, handle, "69-text-selection-and-copy.png");
 }
 
 #[test]

@@ -61,7 +61,10 @@ $requiredRuntimeFiles = @(
     "lib\pdfium.dll",
     "lib\onnxruntime.dll",
     "share\tessdata\chi_sim.traineddata",
+    "share\tessdata\chi_tra.traineddata",
     "share\tessdata\eng.traineddata",
+    "share\tessdata\jpn.traineddata",
+    "share\tessdata\spa.traineddata",
     "fonts\NotoSansCJKsc-Regular.otf",
     "bin\vcruntime140.dll",
     "FFMPEG-SOURCE-OFFER.txt"

@@ -12,17 +12,34 @@ use super::{ScanError, Scanner, ocr, office};
 #[derive(Debug, Clone)]
 pub struct DocumentScanner {
     ocr_enabled: bool,
+    ocr_executable: Option<String>,
+    ocr_languages: Option<String>,
 }
 
 impl Default for DocumentScanner {
     fn default() -> Self {
-        Self { ocr_enabled: true }
+        Self::new(true)
     }
 }
 
 impl DocumentScanner {
     pub fn new(ocr_enabled: bool) -> Self {
-        Self { ocr_enabled }
+        Self {
+            ocr_enabled,
+            ocr_executable: None,
+            ocr_languages: None,
+        }
+    }
+
+    /// Applies the same OCR process and language data used by image scanning.
+    pub fn with_ocr_options(
+        mut self,
+        tesseract_executable: Option<String>,
+        tesseract_languages: Option<String>,
+    ) -> Self {
+        self.ocr_executable = tesseract_executable;
+        self.ocr_languages = tesseract_languages;
+        self
     }
 }
 
@@ -59,7 +76,12 @@ impl Scanner for DocumentScanner {
             .classify(path)
             .ok_or_else(|| ScanError::unsupported(path))?;
         let pages = match info.family {
-            FormatFamily::Pdf => extract_pdf_pages(path, self.ocr_enabled)?,
+            FormatFamily::Pdf => extract_pdf_pages(
+                path,
+                self.ocr_enabled,
+                self.ocr_executable.as_deref(),
+                self.ocr_languages.as_deref(),
+            )?,
             FormatFamily::Word
             | FormatFamily::Presentation
             | FormatFamily::Spreadsheet
@@ -83,7 +105,12 @@ impl Scanner for DocumentScanner {
     }
 }
 
-fn extract_pdf_pages(path: &Path, ocr_enabled: bool) -> Result<Vec<DocumentPage>, ScanError> {
+fn extract_pdf_pages(
+    path: &Path,
+    ocr_enabled: bool,
+    tesseract_executable: Option<&str>,
+    tesseract_languages: Option<&str>,
+) -> Result<Vec<DocumentPage>, ScanError> {
     let page_sizes = pdf_page_sizes(path).unwrap_or_default();
     let result = std::panic::catch_unwind(|| pdf_extract::extract_text_by_pages(path));
     let pages = match result {
@@ -118,16 +145,22 @@ fn extract_pdf_pages(path: &Path, ocr_enabled: bool) -> Result<Vec<DocumentPage>
             height: page_sizes.get(index).map_or(792.0, |(_, height)| *height),
             text,
             source: PageSource::TextLayer,
+            table: None,
         })
         .collect::<Vec<_>>();
     Ok(if ocr_enabled {
-        ocr_low_text_pdf_pages(path, pages)
+        ocr_low_text_pdf_pages(path, pages, tesseract_executable, tesseract_languages)
     } else {
         pages
     })
 }
 
-fn ocr_low_text_pdf_pages(path: &Path, mut pages: Vec<DocumentPage>) -> Vec<DocumentPage> {
+fn ocr_low_text_pdf_pages(
+    path: &Path,
+    mut pages: Vec<DocumentPage>,
+    tesseract_executable: Option<&str>,
+    tesseract_languages: Option<&str>,
+) -> Vec<DocumentPage> {
     let force_all =
         std::env::var("FIND_PLUS_PDF_OCR_MODE").is_ok_and(|mode| mode.eq_ignore_ascii_case("all"));
     let Ok(temporary) = tempfile::tempdir() else {
@@ -137,8 +170,12 @@ fn ocr_low_text_pdf_pages(path: &Path, mut pages: Vec<DocumentPage>) -> Vec<Docu
         .ok()
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(200);
-    let tesseract = ocr::executable();
-    let languages = ocr::languages();
+    let tesseract = tesseract_executable
+        .map(str::to_owned)
+        .unwrap_or_else(ocr::executable);
+    let languages = tesseract_languages
+        .map(str::to_owned)
+        .unwrap_or_else(ocr::languages);
     let render_dir = temporary.path().join("render");
 
     for page in &mut pages {

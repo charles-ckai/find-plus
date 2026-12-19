@@ -179,7 +179,7 @@ fn spawn_frame_reader(
                 ) else {
                     break;
                 };
-                let frame = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
+                let frame = crate::render_image::from_rgba(buffer);
                 if sender.try_send(frame).is_err() {
                     // Keep decoding and discard stale frames when the UI is behind.
                 }

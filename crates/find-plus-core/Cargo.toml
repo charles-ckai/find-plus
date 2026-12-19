@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 betteroffice-pptx.workspace = true
+ooxml-drawingml.workspace = true
 calamine.workspace = true
 dirs.workspace = true
 encoding_rs.workspace = true
@@ -19,7 +20,9 @@ lofty.workspace = true
 ort.workspace = true
 pdf-extract.workspace = true
 pdfium-render.workspace = true
+quick-xml.workspace = true
 regex.workspace = true
+roxmltree.workspace = true
 rust-pptx.workspace = true
 rwml.workspace = true
 serde.workspace = true
@@ -30,3 +33,4 @@ tantivy.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokenizers.workspace = true
+zip.workspace = true

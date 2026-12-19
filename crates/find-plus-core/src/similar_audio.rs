@@ -16,9 +16,12 @@ use thiserror::Error;
 
 use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{FileMatch, HitKind, Match, MatchLocation, QueryMedia, SearchQuery, ViewerKind};
+use crate::query::PathFilters;
 
 #[derive(Debug, Error)]
 pub enum SimilarAudioError {
+    #[error(transparent)]
+    Query(#[from] crate::SearchError),
     #[error("query audio could not be decoded: {0}")]
     QueryAudio(String),
     #[error("workspace traversal failed: {0}")]
@@ -49,6 +52,7 @@ pub fn search_similar_audio(
         }
     };
     let (query_fingerprint, _) = fingerprint(query_audio).map_err(SimilarAudioError::QueryAudio)?;
+    let filters = PathFilters::compile(query.include(), query.exclude())?;
     let mut hits = Vec::new();
     let walker = WalkBuilder::new(query.root())
         .hidden(false)
@@ -79,6 +83,14 @@ pub fn search_similar_audio(
         {
             continue;
         }
+        let relative_path = entry
+            .path()
+            .strip_prefix(query.root())
+            .map_err(|error| SimilarAudioError::Walk(error.to_string()))?
+            .to_path_buf();
+        if !filters.allows_path(&relative_path) {
+            continue;
+        }
         let Ok((candidate, analyzed_ms)) = fingerprint(entry.path()) else {
             continue;
         };
@@ -86,11 +98,6 @@ pub fn search_similar_audio(
         if score < 0.90 {
             continue;
         }
-        let relative_path = entry
-            .path()
-            .strip_prefix(query.root())
-            .map_err(|error| SimilarAudioError::Walk(error.to_string()))?
-            .to_path_buf();
         hits.push(SimilarAudioHit {
             path: entry.path().to_path_buf(),
             relative_path,
@@ -298,5 +305,39 @@ mod tests {
 
         assert_eq!(results[0].path, matching_path);
         assert!(results.iter().all(|result| result.path != different_path));
+    }
+
+    #[test]
+    fn similar_audio_search_respects_include_and_exclude_rules() {
+        // Arrange
+        let directory = tempdir().expect("workspace");
+        let keep = directory.path().join("keep");
+        let skip = directory.path().join("skip");
+        std::fs::create_dir_all(&keep).expect("keep folder");
+        std::fs::create_dir_all(&skip).expect("skip folder");
+        let query_path = directory.path().join("query.wav");
+        let matching_path = keep.join("matching.wav");
+        let excluded_path = keep.join("excluded.wav");
+        let skipped_path = skip.join("matching.wav");
+        write_wav(&query_path, 440.0);
+        write_wav(&matching_path, 440.0);
+        write_wav(&excluded_path, 440.0);
+        write_wav(&skipped_path, 440.0);
+
+        let query = SearchQuery::new(directory.path().to_path_buf(), "")
+            .with_kind(SearchKind::SimilarAudio)
+            .with_query_media(Some(QueryMedia::Audio(query_path)))
+            .with_include(Some("keep/**".into()))
+            .with_exclude(Some("keep/excluded.wav".into()));
+
+        // Act
+        let results =
+            search_similar_audio(&query, 10, &Arc::new(AtomicBool::new(false))).expect("search");
+
+        // Assert
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].path, matching_path);
+        assert!(results.iter().all(|result| result.path != excluded_path));
+        assert!(results.iter().all(|result| result.path != skipped_path));
     }
 }

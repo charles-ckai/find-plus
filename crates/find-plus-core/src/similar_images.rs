@@ -9,9 +9,12 @@ use thiserror::Error;
 
 use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{FileMatch, HitKind, Match, MatchLocation, Rect, SearchQuery, ViewerKind};
+use crate::query::PathFilters;
 
 #[derive(Debug, Error)]
 pub enum SimilarImageError {
+    #[error(transparent)]
+    Query(#[from] crate::SearchError),
     #[error("query image could not be read: {0}")]
     QueryImage(String),
     #[error("workspace traversal failed: {0}")]
@@ -43,6 +46,7 @@ pub fn search_similar_images(
     };
     let query_vector = fingerprint(query_image)
         .map_err(|error| SimilarImageError::QueryImage(error.to_string()))?;
+    let filters = PathFilters::compile(query.include(), query.exclude())?;
     let mut hits = Vec::new();
     let walker = WalkBuilder::new(query.root())
         .hidden(false)
@@ -71,6 +75,14 @@ pub fn search_similar_images(
         if info.family != FormatFamily::Image || entry.path() == query_image {
             continue;
         }
+        let relative_path = entry
+            .path()
+            .strip_prefix(query.root())
+            .map_err(|error| SimilarImageError::Walk(error.to_string()))?
+            .to_path_buf();
+        if !filters.allows_path(&relative_path) {
+            continue;
+        }
         let Ok(candidate) = fingerprint(entry.path()) else {
             continue;
         };
@@ -78,11 +90,6 @@ pub fn search_similar_images(
         if score < 0.25 {
             continue;
         }
-        let relative_path = entry
-            .path()
-            .strip_prefix(query.root())
-            .map_err(|error| SimilarImageError::Walk(error.to_string()))?
-            .to_path_buf();
         hits.push(SimilarImageHit {
             path: entry.path().to_path_buf(),
             relative_path,
@@ -193,5 +200,39 @@ mod tests {
 
         assert_eq!(results[0].path, red_path);
         assert!(results.iter().all(|result| result.path != blue_path));
+    }
+
+    #[test]
+    fn similar_image_search_respects_include_and_exclude_rules() {
+        // Arrange
+        let directory = tempdir().expect("workspace");
+        let keep = directory.path().join("keep");
+        let skip = directory.path().join("skip");
+        std::fs::create_dir_all(&keep).expect("keep folder");
+        std::fs::create_dir_all(&skip).expect("skip folder");
+        let query_path = directory.path().join("query.png");
+        let matching_path = keep.join("matching.png");
+        let excluded_path = keep.join("excluded.png");
+        let skipped_path = skip.join("matching.png");
+        write_solid(&query_path, [230, 20, 20]);
+        write_solid(&matching_path, [200, 30, 30]);
+        write_solid(&excluded_path, [190, 35, 35]);
+        write_solid(&skipped_path, [180, 40, 40]);
+
+        let query = SearchQuery::new(directory.path().to_path_buf(), "")
+            .with_kind(SearchKind::SimilarImage)
+            .with_query_media(Some(crate::model::QueryMedia::Image(query_path)))
+            .with_include(Some("keep/**".into()))
+            .with_exclude(Some("keep/excluded.png".into()));
+
+        // Act
+        let results =
+            search_similar_images(&query, 10, &Arc::new(AtomicBool::new(false))).expect("search");
+
+        // Assert
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].path, matching_path);
+        assert!(results.iter().all(|result| result.path != excluded_path));
+        assert!(results.iter().all(|result| result.path != skipped_path));
     }
 }
