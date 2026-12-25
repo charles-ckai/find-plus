@@ -109,6 +109,21 @@ pub trait Scanner: Send + Sync {
         cancelled: &Arc<AtomicBool>,
     ) -> Result<Option<ExtractedDocument>, ScanError>;
 
+    /// Extracts only the metadata needed to open a document preview.
+    ///
+    /// Indexing and search continue to use [`Scanner::extract`]. Viewers can
+    /// override this method when expensive search-oriented work, such as OCR,
+    /// is not required to show the first page.
+    fn extract_preview(
+        &self,
+        path: &Path,
+        relative_path: &Path,
+        max_file_bytes: u64,
+        cancelled: &Arc<AtomicBool>,
+    ) -> Result<Option<ExtractedDocument>, ScanError> {
+        self.extract(path, relative_path, max_file_bytes, cancelled)
+    }
+
     fn scan(
         &self,
         path: &Path,
@@ -131,6 +146,23 @@ pub(crate) fn match_document(
     document: &ExtractedDocument,
     query: &CompiledQuery,
 ) -> Option<FileMatch> {
+    if query.requires_all_terms() {
+        let texts = document
+            .pages
+            .iter()
+            .map(|page| page.text.as_str())
+            .chain(
+                document
+                    .media_segments
+                    .iter()
+                    .map(|segment| segment.text.as_str()),
+            )
+            .collect::<Vec<_>>();
+        if !query.contains_all_terms(&texts) {
+            return None;
+        }
+    }
+
     let mut matches = Vec::new();
     for page in &document.pages {
         let mut page_matches = query.matches_in_text(&page.text, 1);
@@ -307,5 +339,19 @@ impl ScannerRegistry {
             return Ok(None);
         };
         scanner.extract(path, relative_path, max_file_bytes, cancelled)
+    }
+
+    /// Extracts the lightweight metadata needed to render a document preview.
+    pub fn extract_preview(
+        &self,
+        path: &Path,
+        relative_path: &Path,
+        max_file_bytes: u64,
+        cancelled: &Arc<AtomicBool>,
+    ) -> Result<Option<ExtractedDocument>, ScanError> {
+        let Some(scanner) = self.scanner_for(path) else {
+            return Ok(None);
+        };
+        scanner.extract_preview(path, relative_path, max_file_bytes, cancelled)
     }
 }

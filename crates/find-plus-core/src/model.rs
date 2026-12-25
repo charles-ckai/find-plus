@@ -73,6 +73,7 @@ impl fmt::Display for AssetId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MatchMode {
     Literal,
+    Tokenized,
     Regex,
 }
 
@@ -378,6 +379,83 @@ pub struct DocumentPage {
     pub table: Option<TablePage>,
 }
 
+/// One heading in a document's logical outline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentHeading {
+    title: String,
+    page: u32,
+    level: u8,
+    children: Vec<DocumentHeading>,
+}
+
+impl DocumentHeading {
+    pub fn new(title: impl Into<String>, page: u32, level: u8) -> Self {
+        Self {
+            title: title.into(),
+            page: page.max(1),
+            level: level.clamp(1, 9),
+            children: Vec::new(),
+        }
+    }
+
+    pub fn with_children(mut self, children: Vec<DocumentHeading>) -> Self {
+        self.children = children;
+        self
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn page(&self) -> u32 {
+        self.page
+    }
+
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+
+    pub fn children(&self) -> &[DocumentHeading] {
+        &self.children
+    }
+
+    fn push_child(&mut self, child: DocumentHeading) {
+        self.children.push(child);
+    }
+}
+
+pub(crate) fn nest_document_headings(
+    headings: impl IntoIterator<Item = DocumentHeading>,
+) -> Vec<DocumentHeading> {
+    let mut roots = Vec::new();
+    let mut stack = Vec::<DocumentHeading>::new();
+
+    for heading in headings {
+        while stack
+            .last()
+            .is_some_and(|parent| parent.level() >= heading.level())
+        {
+            let completed = stack.pop().expect("stack is non-empty");
+            if let Some(parent) = stack.last_mut() {
+                parent.push_child(completed);
+            } else {
+                roots.push(completed);
+            }
+        }
+        stack.push(heading);
+    }
+
+    while let Some(completed) = stack.pop() {
+        if let Some(parent) = stack.last_mut() {
+            parent.push_child(completed);
+        } else {
+            roots.push(completed);
+        }
+    }
+
+    roots
+}
+
 /// Time range and text extracted from a media file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MediaSegment {
@@ -396,5 +474,35 @@ pub struct ExtractedDocument {
     pub relative_path: PathBuf,
     pub viewer: ViewerKind,
     pub pages: Vec<DocumentPage>,
+    #[serde(default)]
+    pub outline: Vec<DocumentHeading>,
     pub media_segments: Vec<MediaSegment>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_outline_nests_by_level_and_keeps_pages() {
+        let outline = nest_document_headings([
+            DocumentHeading::new("Chapter 1", 1, 1),
+            DocumentHeading::new("Section 1.1", 2, 2),
+            DocumentHeading::new("Subsection 1.1.1", 2, 3),
+            DocumentHeading::new("Section 1.2", 3, 2),
+            DocumentHeading::new("Chapter 2", 4, 1),
+        ]);
+
+        assert_eq!(outline.len(), 2);
+        assert_eq!(outline[0].title(), "Chapter 1");
+        assert_eq!(outline[0].children().len(), 2);
+        assert_eq!(outline[0].children()[0].title(), "Section 1.1");
+        assert_eq!(
+            outline[0].children()[0].children()[0].title(),
+            "Subsection 1.1.1"
+        );
+        assert_eq!(outline[0].children()[1].page(), 3);
+        assert_eq!(outline[1].title(), "Chapter 2");
+        assert_eq!(outline[1].page(), 4);
+    }
 }

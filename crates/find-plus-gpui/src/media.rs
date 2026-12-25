@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -16,6 +17,23 @@ pub(crate) const VIDEO_FRAME_HEIGHT: u32 = 540;
 const VIDEO_FRAME_BYTES: usize = (VIDEO_FRAME_WIDTH * VIDEO_FRAME_HEIGHT * 4) as usize;
 const VIDEO_FPS: u64 = 15;
 
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn hidden_command(program: impl AsRef<OsStr>) -> Command {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut command = Command::new(program);
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new(program)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct MediaMetadata {
     pub(crate) duration_ms: Option<u64>,
@@ -25,7 +43,7 @@ pub(crate) struct MediaMetadata {
 
 pub(crate) fn probe_media(path: &Path) -> MediaMetadata {
     let executable = ffmpeg_executable();
-    let Ok(output) = Command::new(executable)
+    let Ok(output) = hidden_command(executable)
         .arg("-hide_banner")
         .arg("-i")
         .arg(path)
@@ -71,7 +89,7 @@ impl MediaPlayback {
         let position = format!("{:.3}", position_ms as f64 / 1_000.0);
         let mut processes = Vec::new();
         let frame_receiver = if is_video {
-            let mut child = Command::new(&executable)
+            let mut child = hidden_command(&executable)
                 .arg("-v")
                 .arg("error")
                 .arg("-re")
@@ -204,7 +222,7 @@ fn ffplay_executable() -> std::path::PathBuf {
 }
 
 fn start_audio_playback(path: &Path, position: &str) -> std::io::Result<Child> {
-    let playback = Command::new(ffplay_executable())
+    let playback = hidden_command(ffplay_executable())
         .arg("-loglevel")
         .arg("error")
         .arg("-nodisp")
@@ -222,7 +240,7 @@ fn start_audio_playback(path: &Path, position: &str) -> std::io::Result<Child> {
         return playback;
     }
 
-    Command::new(ffmpeg_executable())
+    hidden_command(ffmpeg_executable())
         .arg("-v")
         .arg("error")
         .arg("-ss")

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{DocumentId, DocumentPage, ExtractedDocument, PageSource};
-use crate::render::{pdf_page_sizes, render_pdf_page};
+use crate::render::{extract_pdf_outline, pdf_page_sizes, pdf_preview_metadata, render_pdf_page};
 
 use super::{ScanError, Scanner, ocr, office};
 
@@ -75,13 +75,16 @@ impl Scanner for DocumentScanner {
         let info = FormatRegistry
             .classify(path)
             .ok_or_else(|| ScanError::unsupported(path))?;
-        let pages = match info.family {
-            FormatFamily::Pdf => extract_pdf_pages(
-                path,
-                self.ocr_enabled,
-                self.ocr_executable.as_deref(),
-                self.ocr_languages.as_deref(),
-            )?,
+        let (pages, outline) = match info.family {
+            FormatFamily::Pdf => {
+                let pages = extract_pdf_pages(
+                    path,
+                    self.ocr_enabled,
+                    self.ocr_executable.as_deref(),
+                    self.ocr_languages.as_deref(),
+                )?;
+                (pages, extract_pdf_outline(path))
+            }
             FormatFamily::Word
             | FormatFamily::Presentation
             | FormatFamily::Spreadsheet
@@ -100,6 +103,60 @@ impl Scanner for DocumentScanner {
             relative_path: relative_path.to_path_buf(),
             viewer: info.viewer,
             pages,
+            outline,
+            media_segments: Vec::new(),
+        }))
+    }
+
+    fn extract_preview(
+        &self,
+        path: &Path,
+        relative_path: &Path,
+        max_file_bytes: u64,
+        cancelled: &Arc<AtomicBool>,
+    ) -> Result<Option<ExtractedDocument>, ScanError> {
+        let metadata = std::fs::metadata(path).map_err(|error| ScanError::io(path, error))?;
+        if metadata.len() > max_file_bytes {
+            return Err(ScanError::too_large(path));
+        }
+        let info = FormatRegistry
+            .classify(path)
+            .ok_or_else(|| ScanError::unsupported(path))?;
+        if info.family != FormatFamily::Pdf {
+            return self.extract(path, relative_path, max_file_bytes, cancelled);
+        }
+
+        // Viewer metadata only needs page count and dimensions. Running text
+        // extraction and OCR for every page before the first page is visible
+        // makes large and scanned PDFs appear stalled.
+        let metadata = match pdf_preview_metadata(path) {
+            Ok(metadata) if !metadata.page_sizes.is_empty() => metadata,
+            _ => return self.extract(path, relative_path, max_file_bytes, cancelled),
+        };
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let pages = metadata
+            .page_sizes
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, (width, height))| DocumentPage {
+                page_number: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                width,
+                height,
+                text: String::new(),
+                source: PageSource::TextLayer,
+                table: None,
+            })
+            .collect();
+        Ok(Some(ExtractedDocument {
+            document_id: DocumentId::from_relative_path(relative_path),
+            path: path.to_path_buf(),
+            relative_path: relative_path.to_path_buf(),
+            viewer: info.viewer,
+            pages,
+            outline: metadata.outline,
             media_segments: Vec::new(),
         }))
     }
@@ -235,6 +292,34 @@ mod tests {
 
         assert_eq!(document.pages.len(), 1);
         assert!(document.pages[0].text.contains("needle in pdf"));
+    }
+
+    #[test]
+    fn pdf_preview_keeps_page_geometry_without_eager_text_or_ocr() {
+        if crate::runtime_paths::pdfium_library().is_none() {
+            return;
+        }
+        let directory = tempdir().expect("workspace");
+        let path = directory.path().join("sample.pdf");
+        write_minimal_text_pdf(&path, "needle in pdf");
+
+        let document = DocumentScanner::default()
+            .extract_preview(
+                &path,
+                Path::new("sample.pdf"),
+                16 * 1024 * 1024,
+                &Arc::new(AtomicBool::new(false)),
+            )
+            .expect("extract preview")
+            .expect("document");
+
+        assert_eq!(document.pages.len(), 1);
+        let page = &document.pages[0];
+        assert_eq!((page.width, page.height), (612.0, 792.0));
+        assert!(
+            page.text.is_empty(),
+            "preview loading must not run full-document text extraction or OCR"
+        );
     }
 
     #[test]

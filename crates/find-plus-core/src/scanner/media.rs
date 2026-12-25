@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,6 +10,7 @@ use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{
     DocumentId, DocumentPage, ExtractedDocument, HitKind, MediaSegment, PageSource, ViewerKind,
 };
+use crate::process::hidden_command;
 use crate::runtime_paths::configured_executable;
 
 use super::{ScanError, Scanner, ocr};
@@ -109,6 +109,7 @@ impl Scanner for MediaScanner {
                     source: PageSource::TextLayer,
                     table: None,
                 }],
+                outline: Vec::new(),
                 media_segments: segments,
             }));
         }
@@ -190,6 +191,7 @@ impl Scanner for MediaScanner {
             relative_path: relative_path.to_path_buf(),
             viewer: info.viewer,
             pages: Vec::new(),
+            outline: Vec::new(),
             media_segments: segments,
         }))
     }
@@ -229,7 +231,7 @@ fn transcribe_media_with_tools(
         return Vec::new();
     };
     let audio_path = temporary.path().join("audio.wav");
-    let output = Command::new(ffmpeg)
+    let output = hidden_command(ffmpeg)
         .arg("-v")
         .arg("error")
         .arg("-i")
@@ -247,7 +249,7 @@ fn transcribe_media_with_tools(
         return Vec::new();
     }
     let transcript_prefix = temporary.path().join("transcript");
-    let output = Command::new(whisper)
+    let output = hidden_command(whisper)
         .arg("-m")
         .arg(model)
         .arg("-f")
@@ -301,7 +303,7 @@ fn transcribe_media_with_tools(
 
 fn embedded_subtitles(path: &Path) -> Option<String> {
     let executable = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
-    let mut command = Command::new(executable);
+    let mut command = hidden_command(executable);
     command
         .arg("-v")
         .arg("error")
@@ -312,11 +314,6 @@ fn embedded_subtitles(path: &Path) -> Option<String> {
         .arg("-f")
         .arg("srt")
         .arg("-");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
     let output = command.output().ok()?;
     output
         .status
@@ -344,7 +341,7 @@ fn video_frame_ocr(
         .clamp(1, 3_600);
     let ffmpeg = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
     let output_pattern = temporary.path().join("frame-%06d.jpg");
-    let mut command = Command::new(ffmpeg);
+    let mut command = hidden_command(ffmpeg);
     command
         .arg("-v")
         .arg("error")
@@ -357,11 +354,6 @@ fn video_frame_ocr(
         .arg("-q:v")
         .arg("3")
         .arg(&output_pattern);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
     let Ok(output) = command.output() else {
         return Vec::new();
     };
@@ -412,7 +404,7 @@ fn ocr_available(explicit_executable: Option<&str>) -> bool {
     let executable = explicit_executable
         .map(str::to_owned)
         .unwrap_or_else(ocr::executable);
-    Command::new(executable)
+    hidden_command(executable)
         .arg("--version")
         .output()
         .is_ok_and(|output| output.status.success())

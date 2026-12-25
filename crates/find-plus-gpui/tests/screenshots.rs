@@ -338,13 +338,14 @@ fn open_explorer_file(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHa
     cx.update_window(handle, |_, window, cx| {
         window.click(format!("explorer-{name}"), cx);
         window.render_frame(cx);
-        window.render_frame(cx);
-        assert!(
-            window.try_find(format!("document-tab-{name}")).is_some(),
-            "{name} tab should be registered"
-        );
+        assert!(window.try_find(format!("document-tab-{name}")).is_some());
     })
     .expect("open explorer file");
+    let tab_id = format!("document-tab-{name}");
+    let loading_id = format!("document-loading-{name}");
+    wait_until(cx, handle, Duration::from_secs(20), move |window| {
+        window.try_find(tab_id.clone()).is_some() && window.try_find(loading_id.clone()).is_none()
+    });
 }
 
 fn runtime_tool(variable: &str, fallback: &str) -> String {
@@ -695,16 +696,21 @@ fn titlebar_controls_and_sidebar_collapse_are_visible() {
         assert!(window.try_find("activity-search").is_some());
         assert!(window.try_find("activity-explorer").is_some());
         assert!(window.try_find("activity-settings").is_some());
-        let minimize = window.find("window-minimize");
-        let maximize = window.find("window-maximize");
-        let close = window.find("window-close");
-        assert!(minimize.visible());
-        assert!(maximize.visible());
-        assert!(close.visible());
-        assert!(minimize.bounds().top() < px(40.));
-        assert!(maximize.bounds().top() < px(40.));
-        assert!(close.bounds().top() < px(40.));
-        assert!(close.bounds().right() > px(WINDOW_WIDTH - 48.));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let minimize = window.find("window-minimize");
+            let maximize = window.find("window-maximize");
+            let close = window.find("window-close");
+            assert!(minimize.visible());
+            assert!(maximize.visible());
+            assert!(close.visible());
+            assert!(minimize.bounds().top() < px(40.));
+            assert!(maximize.bounds().top() < px(40.));
+            assert!(close.bounds().top() < px(40.));
+            assert!(close.bounds().right() > px(WINDOW_WIDTH - 48.));
+        }
+        #[cfg(target_os = "macos")]
+        assert!(window.try_find("custom-title-bar").is_none());
     })
     .expect("inspect workspace");
 
@@ -768,6 +774,11 @@ fn text_result_opens_at_the_match_and_highlights_the_keyword() {
         assert!(window.find("document-tab-notes.txt").visible());
     })
     .expect("open match");
+    wait_until(&mut cx, handle, Duration::from_secs(10), |window| {
+        window
+            .try_find("text-viewer-content-notes.txt")
+            .is_some_and(|viewer| viewer.visible())
+    });
     capture(&mut cx, handle, "05-text-result-located-and-selected.png");
 }
 
@@ -957,6 +968,19 @@ fn pdf_office_and_ocr_results_open_layout_and_location() {
         word_page_top_after_scroll < word_page_top - px(100.),
         "Word page should scroll vertically: before={word_page_top:?}, after={word_page_top_after_scroll:?}"
     );
+    cx.update_window(handle, |_, window, cx| {
+        window.double_click("result-match-word.docx-office-1-1", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("document-loading-word.docx").is_none(),
+            "an already-open Word document must not reload"
+        );
+        assert!(window.find("rendered-page-image-word.docx-1").visible());
+    })
+    .expect("reveal the existing Word tab");
+    wait_until(&mut cx, handle, Duration::from_secs(5), move |window| {
+        window.find("page-paper-word.docx").bounds().origin.y > word_page_top_after_scroll + px(40.)
+    });
 
     open_search_result(
         &mut cx,
@@ -1818,22 +1842,23 @@ fn overflowing_tabs_scroll_and_support_context_menu_commands() {
         open_explorer_file(&mut cx, handle, name);
     }
     cx.update_window(handle, |_, window, cx| {
-        window.scroll(
-            "tab-bar",
-            ScrollDelta::Pixels(point(px(10000.), px(0.))),
-            cx,
-        );
+        let active_tab = "document-tab-sample.vbproj";
+        window.scroll("tab-bar", ScrollDelta::Pixels(point(px(0.), px(60.))), cx);
         window.render_frame(cx);
-        window.click("document-tab-sample.rs", cx);
+        let after_first = window.find(active_tab).bounds().left();
+        window.scroll("tab-bar", ScrollDelta::Pixels(point(px(0.), px(60.))), cx);
         window.render_frame(cx);
-        assert!(!window.find("document-tab-sample.vbproj").visible());
-        window.scroll(
-            "tab-bar",
-            ScrollDelta::Pixels(point(px(-10000.), px(0.))),
-            cx,
-        );
+        let after_second = window.find(active_tab).bounds().left();
+        assert!(after_second > after_first);
+        window.scroll("tab-bar", ScrollDelta::Pixels(point(px(0.), px(-60.))), cx);
         window.render_frame(cx);
-        assert!(window.find("document-tab-sample.vbproj").visible());
+        let after_third = window.find(active_tab).bounds().left();
+        assert!(after_third < after_second);
+        window.scroll("tab-bar", ScrollDelta::Pixels(point(px(0.), px(-60.))), cx);
+        window.render_frame(cx);
+        let after_fourth = window.find(active_tab).bounds().left();
+        assert!(after_fourth < after_third);
+        assert!(window.find(active_tab).visible());
     })
     .expect("scroll tabs");
     capture(&mut cx, handle, "15-tabs-overflow-horizontal-scrolled.png");

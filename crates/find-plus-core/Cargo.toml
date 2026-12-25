@@ -13,6 +13,7 @@ dirs.workspace = true
 encoding_rs.workspace = true
 fontique.workspace = true
 globset.workspace = true
+icu_segmenter.workspace = true
 image.workspace = true
 ignore.workspace = true
 jetdb.workspace = true

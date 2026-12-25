@@ -6,107 +6,92 @@ use std::path::Path;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
 #[cfg(unix)]
 use std::path::PathBuf;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
 use crate::i18n::{self, Language};
 
-/// Installs the current executable's file-browser integration on a background thread.
-pub fn install_in_background(language: Language) {
-    let Ok(executable) = std::env::current_exe() else {
-        return;
-    };
-    let label = i18n::open_with_find(language);
-    let description = i18n::open_with_find_description(language);
+/// Applies the file-browser integration state on a background thread.
+pub fn apply_in_background(enabled: bool, language: Language) {
     let _ = std::thread::Builder::new()
         .name("find-plus-shell-integration".to_owned())
         .spawn(move || {
-            let _ = install(&executable, &label, &description);
+            let _ = apply(enabled, language);
         });
 }
 
+/// Enables or removes the current executable's file-browser integration.
+pub fn apply(enabled: bool, language: Language) -> Result<(), String> {
+    if !enabled {
+        return uninstall();
+    }
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("failed to locate find+ executable: {error}"))?;
+    let label = i18n::open_with_find(language);
+    let description = i18n::open_with_find_description(language);
+    install(&executable, &label, &description)
+}
+
+#[cfg(target_os = "windows")]
 fn install(executable: &Path, label: &str, description: &str) -> Result<(), String> {
+    find_plus_shell::registration::install(executable, label, description)
+}
+
+#[cfg(target_os = "macos")]
+fn install(executable: &Path, label: &str, _description: &str) -> Result<(), String> {
+    install_macos(executable, label)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn install(executable: &Path, label: &str, description: &str) -> Result<(), String> {
+    install_linux(executable, label, description)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn install(_executable: &Path, _label: &str, _description: &str) -> Result<(), String> {
+    Ok(())
+}
+
+fn uninstall() -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        return install_windows(executable, label);
+        return find_plus_shell::registration::uninstall();
     }
     #[cfg(target_os = "macos")]
     {
-        return install_macos(executable, label);
+        return uninstall_macos();
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        return install_linux(executable, label, description);
+        return uninstall_linux();
     }
     #[allow(unreachable_code)]
     Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn install_windows(executable: &Path, label: &str) -> Result<(), String> {
-    let executable = executable.to_string_lossy();
-    let quoted_executable = format!("\"{executable}\"");
-    let icon = format!("{quoted_executable},0");
-    let entries = [
-        (
-            r"HKCU\Software\Classes\Directory\shell\FindPlus.OpenFolder",
-            format!("{quoted_executable} \"%1\""),
-        ),
-        (
-            r"HKCU\Software\Classes\Drive\shell\FindPlus.OpenFolder",
-            format!("{quoted_executable} \"%1\""),
-        ),
-        (
-            r"HKCU\Software\Classes\Directory\Background\shell\FindPlus.OpenFolder",
-            format!("{quoted_executable} \"%V\""),
-        ),
-    ];
-
-    for (key, command) in entries {
-        run_reg(&["add", key, "/ve", "/t", "REG_SZ", "/d", label, "/f"])?;
-        run_reg(&["add", key, "/v", "Icon", "/t", "REG_SZ", "/d", &icon, "/f"])?;
-        run_reg(&[
-            "add",
-            &format!(r"{key}\command"),
-            "/ve",
-            "/t",
-            "REG_SZ",
-            "/d",
-            &command,
-            "/f",
-        ])?;
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "windows")]
-fn run_reg(arguments: &[&str]) -> Result<(), String> {
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    let output = Command::new("reg.exe")
-        .args(arguments)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|error| error.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-    }
 }
 
 #[cfg(target_os = "macos")]
 fn install_macos(executable: &Path, label: &str) -> Result<(), String> {
     let home = home_directory()?;
     write_macos_bundle(&home, executable, label)?;
+    flush_macos_services();
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn uninstall_macos() -> Result<(), String> {
+    let home = home_directory()?;
+    remove_macos_bundle(&home)?;
+    flush_macos_services();
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn flush_macos_services() {
     let _ = Command::new("/System/Library/CoreServices/pbs")
         .arg("-flush")
         .status();
-    Ok(())
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -130,6 +115,31 @@ fn write_macos_bundle(home: &Path, executable: &Path, label: &str) -> Result<(),
     write_file(&contents.join("Info.plist"), &macos_service_info(label))?;
     write_file(&contents.join("document.wflow"), macos_workflow())?;
     write_executable(&launcher, &macos_launcher(executable))
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn remove_macos_bundle(home: &Path) -> Result<(), String> {
+    let mut first_error = None;
+    for language in Language::ALL {
+        let label = i18n::open_with_find(language);
+        if let Err(error) = remove_dir_if_exists(
+            &home
+                .join("Library/Services")
+                .join(format!("{label}.workflow")),
+        ) {
+            first_error.get_or_insert(error);
+        }
+    }
+    let launcher = home
+        .join("Library/Application Support/find+")
+        .join("open-with-find-plus.sh");
+    if let Err(error) = remove_file_if_exists(&launcher) {
+        first_error.get_or_insert(error);
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -316,15 +326,26 @@ fn home_directory() -> Result<PathBuf, String> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn install_linux(executable: &Path, label: &str, description: &str) -> Result<(), String> {
-    let data_root = std::env::var_os("XDG_DATA_HOME")
+    let data_root = linux_data_root()?;
+    write_linux_integration(&data_root, executable, label, description)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn uninstall_linux() -> Result<(), String> {
+    let data_root = linux_data_root()?;
+    remove_linux_integration(&data_root)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_data_root() -> Result<PathBuf, String> {
+    std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .map(|home| home.join(".local/share"))
         })
-        .ok_or_else(|| "neither XDG_DATA_HOME nor HOME is set".to_owned())?;
-    write_linux_integration(&data_root, executable, label, description)
+        .ok_or_else(|| "neither XDG_DATA_HOME nor HOME is set".to_owned())
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -357,6 +378,33 @@ fn write_linux_integration(
 
     let nemo = data_root.join("nemo/actions/find-plus-open-folder.nemo_action");
     write_file(&nemo, &nemo_action(executable, label, description))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn remove_linux_integration(data_root: &Path) -> Result<(), String> {
+    let mut first_error = None;
+    for language in Language::ALL {
+        let label = i18n::open_with_find(language);
+        let nautilus = data_root
+            .join("nautilus/scripts")
+            .join(format!("{label}.sh"));
+        if let Err(error) = remove_file_if_exists(&nautilus) {
+            first_error.get_or_insert(error);
+        }
+    }
+    for path in [
+        data_root.join("kio/servicemenus/find-plus-open-folder.desktop"),
+        data_root.join("kservices5/ServiceMenus/find-plus-open-folder.desktop"),
+        data_root.join("nemo/actions/find-plus-open-folder.nemo_action"),
+    ] {
+        if let Err(error) = remove_file_if_exists(&path) {
+            first_error.get_or_insert(error);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -471,6 +519,24 @@ fn write_executable(path: &Path, content: &str) -> Result<(), String> {
     fs::set_permissions(path, permissions).map_err(|error| error.to_string())
 }
 
+#[cfg(unix)]
+fn remove_file_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn remove_dir_if_exists(path: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -500,6 +566,30 @@ mod tests {
         assert!(workflow.contains("com.apple.Automator.fileSystemObject.folder"));
         assert!(workflow.contains("<integer>1</integer>"));
         assert!(launcher.contains("/Applications/find+.app/Contents/MacOS/find-plus"));
+    }
+
+    #[test]
+    fn macos_integration_can_be_removed() {
+        let home = tempfile::tempdir().expect("home");
+        let executable = Path::new("/Applications/find+.app/Contents/MacOS/find-plus");
+        let label = i18n::open_with_find(Language::English);
+        write_macos_bundle(home.path(), executable, &label).expect("write macOS integration");
+
+        remove_macos_bundle(home.path()).expect("remove macOS integration");
+
+        assert!(
+            !home
+                .path()
+                .join("Library/Services")
+                .join(format!("{label}.workflow"))
+                .exists()
+        );
+        assert!(
+            !home
+                .path()
+                .join("Library/Application Support/find+/open-with-find-plus.sh")
+                .exists()
+        );
     }
 
     #[test]
@@ -545,5 +635,47 @@ mod tests {
         assert!(nemo_text.contains("Comment=Abre la carpeta actual para una búsqueda local"));
         assert!(nemo_text.contains("Extensions=dir;"));
         assert!(nemo_text.contains("Exec=\"/opt/find plus/find-plus\" %F"));
+    }
+
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn linux_integration_can_be_removed() {
+        let data = tempfile::tempdir().expect("data home");
+        let executable = Path::new("/opt/find plus/find-plus");
+        let label = i18n::open_with_find(Language::English);
+        let description = i18n::open_with_find_description(Language::English);
+        write_linux_integration(data.path(), executable, &label, &description)
+            .expect("write Linux integration");
+
+        remove_linux_integration(data.path()).expect("remove Linux integration");
+
+        for language in Language::ALL {
+            let label = i18n::open_with_find(language);
+            assert!(
+                !data
+                    .path()
+                    .join("nautilus/scripts")
+                    .join(format!("{label}.sh"))
+                    .exists()
+            );
+        }
+        assert!(
+            !data
+                .path()
+                .join("kio/servicemenus/find-plus-open-folder.desktop")
+                .exists()
+        );
+        assert!(
+            !data
+                .path()
+                .join("kservices5/ServiceMenus/find-plus-open-folder.desktop")
+                .exists()
+        );
+        assert!(
+            !data
+                .path()
+                .join("nemo/actions/find-plus-open-folder.nemo_action")
+                .exists()
+        );
     }
 }

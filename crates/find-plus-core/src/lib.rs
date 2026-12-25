@@ -8,6 +8,7 @@ mod index;
 mod model;
 mod page_objects;
 mod privacy;
+mod process;
 mod query;
 mod render;
 mod runtime;
@@ -37,12 +38,13 @@ pub use event::{SearchError, SearchEvent, SearchSession, SearchStats};
 pub use formats::{FORMATS, FormatDefinition, FormatFamily, FormatInfo, FormatRegistry};
 pub use index::{IndexError, IndexStats, SyncReport, WorkspaceIndex, workspace_index_path};
 pub use model::{
-    AssetId, DocumentId, DocumentPage, ExtractedDocument, FileMatch, HighlightSpan, HitKind, Match,
-    MatchLocation, MatchMode, MediaSegment, PageSource, QueryId, QueryMedia, Rect, SearchConfig,
-    SearchKind, SearchQuery, ViewerKind,
+    AssetId, DocumentHeading, DocumentId, DocumentPage, ExtractedDocument, FileMatch,
+    HighlightSpan, HitKind, Match, MatchLocation, MatchMode, MediaSegment, PageSource, QueryId,
+    QueryMedia, Rect, SearchConfig, SearchKind, SearchQuery, ViewerKind,
 };
 pub use page_objects::{
-    PageObject, PageObjectBounds, PageObjectContent, PageObjectKind, PageObjectPage,
+    PageLink, PageLinkTarget, PageObject, PageObjectBounds, PageObjectContent, PageObjectKind,
+    PageObjectPage, PageTextGlyph, PageTextLine,
 };
 pub use privacy::SensitiveFilePolicy;
 pub use query::{CompiledQuery, escape_glob_literal};

@@ -11,6 +11,9 @@ test-support = ["gpui-kit/test-support"]
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1.12"
 
+[target.'cfg(windows)'.dependencies]
+find-plus-shell = { path = "../find-plus-shell" }
+
 [dependencies]
 find-plus-core = { path = "../find-plus-core" }
 gpui-kit.workspace = true

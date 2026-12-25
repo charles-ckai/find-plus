@@ -1,7 +1,7 @@
 use std::path::Path;
-use std::process::Command;
 
 use crate::config::OcrLanguage;
+use crate::process::hidden_command;
 use crate::runtime_paths::{configured_executable, tessdata_dir};
 
 use super::ScanError;
@@ -212,7 +212,7 @@ fn run_tesseract_with_config(
     page_segmentation: &str,
     output_config: Option<&str>,
 ) -> Result<String, ScanError> {
-    let mut command = Command::new(executable);
+    let mut command = hidden_command(executable);
     command
         .arg(image_path)
         .arg("stdout")
@@ -225,12 +225,6 @@ fn run_tesseract_with_config(
     }
     if let Some(directory) = tessdata_dir() {
         command.env("TESSDATA_PREFIX", directory);
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
     }
 
     let output = command.output().map_err(|error| {

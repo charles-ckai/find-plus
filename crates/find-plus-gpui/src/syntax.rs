@@ -90,6 +90,7 @@ pub(crate) fn highlight_lines(text: &str, mode: SyntaxMode) -> Vec<Vec<SyntaxSpa
 
 fn highlight_line(line: &str, mode: SyntaxMode) -> Vec<SyntaxSpan> {
     match mode {
+        SyntaxMode::Plain => Vec::new(),
         SyntaxMode::Markdown => highlight_markdown(line),
         SyntaxMode::Textile => highlight_textile(line),
         SyntaxMode::Todo => highlight_todo(line),
@@ -726,5 +727,15 @@ mod tests {
                 cursor = span.end;
             }
         }
+    }
+
+    #[test]
+    fn plain_text_does_not_allocate_token_spans() {
+        let text = "1,\"value\",3.14\n2,\"other\",6.28";
+        assert!(
+            highlight_lines(text, SyntaxMode::Plain)
+                .into_iter()
+                .all(|line| line.is_empty())
+        );
     }
 }

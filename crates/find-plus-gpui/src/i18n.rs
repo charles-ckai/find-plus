@@ -166,6 +166,33 @@ mod tests {
     }
 
     #[test]
+    fn all_supported_languages_define_file_browser_settings_copy() {
+        let keys = [
+            "settings.file_browser",
+            "settings.file_browser_description",
+            "settings.folder_context_menu",
+            "settings.folder_context_menu_description",
+            "settings.folder_context_menu_toggle",
+            "settings.folder_context_menu_toggle_description",
+            "settings.folder_context_menu_error",
+        ];
+
+        for language in Language::ALL {
+            for key in keys {
+                let translated = rust_i18n::t!(key, locale = language.code()).into_owned();
+                assert!(
+                    !translated.trim().is_empty(),
+                    "empty translation for {key} in {language}"
+                );
+                assert_ne!(
+                    translated, key,
+                    "missing translation for {key} in {language}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn all_supported_languages_define_scope_picker_copy() {
         let keys = [
             "scope.choose",
@@ -187,6 +214,33 @@ mod tests {
             "scope.apply",
             "scope.remove",
             "scope.view_selected_tooltip",
+        ];
+
+        for language in Language::ALL {
+            for key in keys {
+                let translated = rust_i18n::t!(key, locale = language.code()).into_owned();
+                assert!(
+                    !translated.trim().is_empty(),
+                    "empty translation for {key} in {language}"
+                );
+                assert_ne!(
+                    translated, key,
+                    "missing translation for {key} in {language}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn all_supported_languages_define_search_mode_copy() {
+        let keys = [
+            "search.mode",
+            "search.literal",
+            "search.literal_short",
+            "search.tokenized",
+            "search.tokenized_description",
+            "search.tokenized_short",
+            "search.regex_short",
         ];
 
         for language in Language::ALL {

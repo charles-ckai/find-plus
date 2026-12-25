@@ -14,5 +14,7 @@ mod scope_picker;
 pub mod shell_integration;
 mod syntax;
 pub mod theme;
+mod viewer;
+mod workspace_tree;
 
 pub use app::Workspace;

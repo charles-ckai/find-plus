@@ -204,7 +204,7 @@ fn capture_all_change_set_features() {
     cx.update_window(handle, |_, window, cx| {
         window.click("activity-search", cx);
         window.render_frame(cx);
-        window.click("regex-toggle", cx);
+        window.click("search-mode-regex", cx);
         window.click("query-input", cx);
         window.input("检索|檢索|検索|españ|content", cx);
         window.press("enter", cx);
@@ -218,7 +218,7 @@ fn capture_all_change_set_features() {
     capture(&mut cx, handle, "08-multilingual-search-results.png");
 
     cx.update_window(handle, |_, window, cx| {
-        window.click("regex-toggle", cx);
+        window.click("search-mode-regex", cx);
         window.click("query-input", cx);
         window.press("secondary-a", cx);
         window.input("espanola", cx);

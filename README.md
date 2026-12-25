@@ -70,9 +70,9 @@ Windows x64 运行时由 [`runtime/windows-x64/download-runtime.ps1`](runtime/wi
 
 ## 文件浏览器集成
 
-首次启动会在当前用户范围注册“使用 find+ 打开”：
+“使用 find+ 打开”默认开启，可在“设置 → 文件浏览器”中关闭或重新开启；关闭后立即移除当前用户范围内的菜单入口。
 
-- Windows Explorer：目录、磁盘和目录空白处菜单。Windows 11 在“显示更多选项”中显示。
+- Windows Explorer：通过原生 `IExplorerCommand` 组件注册目录、磁盘和目录空白处菜单。Windows 11 使用稀疏包清单进入新式右键菜单；已签名 `find-plus-shell.msix`、开发者模式清单注册或经典 `ExplorerCommandHandler` 回退会按可用性自动选择。
 - macOS Finder：注册接收文件夹的 Quick Action。
 - Linux：安装 Nautilus 脚本、Nemo Action 和 Dolphin Service Menu。
 
@@ -131,7 +131,10 @@ APPLE_APP_PASSWORD
 APPLE_TEAM_ID
 ```
 
-Windows 包默认未签名，代码签名需要后续接入证书 secrets 和 `signtool`。
+Windows 包默认未签名，代码签名需要后续接入证书 secrets 和 `signtool`。发行包附带
+`AppxManifest.xml` 和 `Assets/`，可在开发者模式下注册 Windows 11 稀疏包；打包前将
+已签名的 `find-plus-shell.msix` 放到 Windows release 输出目录，或通过
+`FIND_PLUS_SHELL_MSIX` 指定路径，会把该包一并打入发行包并自动启用 Windows 11 新式右键菜单。
 Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 Windows GUI
 子系统，不显示控制台窗口。
 
@@ -177,6 +180,7 @@ Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 
 - 包含与排除规则支持手输 glob/精确路径，以及从当前工作区递归树多选文件和文件夹；侧栏以单行摘要加 Popover 管理已选项，文件夹映射为 `<path>/**`，特殊字符按字面转义后与手输规则合并。同一规则约束实时文本搜索、持久化索引搜索、语义搜索和相似图片/相似音频搜索，且排除优先于包含。
 - 自然语言图片/视频语义检索使用本地 SigLIP 2 模型；语音关键词使用 Whisper，并可显式指定中文、英文、西班牙文或日文；未配置模型时不会伪造语义相似结果。
 - Tantivy 使用 Unicode 2–3 字 n-gram 和重音折叠，中文、繁体中文、日文和西班牙语正文可直接参与持久化索引检索；`espanola` 也能命中 `española`。
+- 默认使用分词搜索，搜索页工具栏提供“普通 / 分词 / 正则”三态快速切换；分词模式使用 ICU4X 内置词典处理简体中文、繁体中文和日文，并按 Unicode 词边界处理英文和西班牙文。查询中的每个词都必须命中，词组可以在正文中分开出现；实时扫描和 Tantivy 索引共用同一语义，且无需重建已有索引。
 
 ## 数据位置
 

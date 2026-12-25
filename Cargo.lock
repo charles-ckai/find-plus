@@ -2474,6 +2474,7 @@ dependencies = [
  "encoding_rs",
  "fontique",
  "globset",
+ "icu_segmenter",
  "ignore",
  "image",
  "jetdb",
@@ -2502,6 +2503,7 @@ name = "find-plus-gpui"
 version = "0.1.0"
 dependencies = [
  "find-plus-core",
+ "find-plus-shell",
  "gpui-kit",
  "image",
  "open",
@@ -2521,6 +2523,14 @@ dependencies = [
  "mpxj-rs",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "find-plus-shell"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

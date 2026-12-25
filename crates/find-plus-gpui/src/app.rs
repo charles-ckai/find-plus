@@ -1,62 +1,66 @@
 use std::borrow::BorrowMut as _;
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Range;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use find_plus_core::{
     AppConfig, ClipboardBundle, ClipboardContentKind, ClipboardError, ClipboardImage,
-    ClipboardTable, ClipboardTableCell, ClipboardTextBody, ClipboardTextParagraph,
-    ClipboardTextRun, CompiledQuery, DiscoveredFile, DocumentId, DocumentPage, ExtractedDocument,
-    FileMatch, HighlightSpan, IndexError, IndexStats, Match, MatchLocation, MatchMode, OcrLanguage,
-    PageObjectBounds, PageObjectPage, PageSource, PersistentVectorIndex, QueryId, QueryMedia,
-    RgbaColor, RuntimeCapabilities, ScannerRegistry, SearchConfig, SearchEvent, SearchKind,
-    SearchQuery, SearchSession, SearchStats, SensitiveFilePolicy, SpeechLanguage, SyncReport,
-    TableBorder, TableCell, TableCellKind, TableCellStyle, TableColumn, TableHorizontalAlignment,
-    TablePage, TableRow, TableSelection, TableVerticalAlignment, ViewerKind, WorkspaceIndex,
-    app_data_dir, config_path, discover_supported_files, extract_office_page_objects,
-    extract_pdf_page_objects, render_office_page, render_pdf_page, search_semantic_visual,
-    search_similar_audio, search_similar_images, workspace_index_path,
+    ClipboardTable, ClipboardTextBody, ClipboardTextParagraph, ClipboardTextRun, CompiledQuery,
+    DiscoveredFile, DocumentHeading, DocumentId, DocumentPage, ExtractedDocument, FileMatch,
+    HighlightSpan, IndexError, IndexStats, Match, MatchLocation, MatchMode, OcrLanguage,
+    PageLinkTarget, PageObjectBounds, PageObjectContent, PageObjectPage, PageSource,
+    PersistentVectorIndex, QueryId, QueryMedia, RgbaColor, RuntimeCapabilities, ScannerRegistry,
+    SearchConfig, SearchEvent, SearchKind, SearchQuery, SearchSession, SearchStats,
+    SensitiveFilePolicy, SpeechLanguage, SyncReport, TableBorder, TableCell, TableCellKind,
+    TableCellStyle, TableHorizontalAlignment, TablePage, TableSelection, TableVerticalAlignment,
+    ViewerKind, WorkspaceIndex, app_data_dir, config_path, discover_supported_files,
+    extract_office_page_objects, extract_pdf_page_objects, render_office_page, render_pdf_page,
+    search_semantic_visual, search_similar_audio, search_similar_images, workspace_index_path,
 };
-use gpui_kit::base::text::{CodeBlock, TextView, TextViewState};
+use gpui_kit::base::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::base::{ElementExt as _, InteractiveElementExt as _, StyledExt as _};
 use gpui_kit::{
-    Anchor, AppContext as _, Bounds, Context, DragMoveEvent, Entity, FocusHandle, HighlightStyle,
+    Anchor, AppContext as _, Bounds, Context, DragMoveEvent, Entity, FocusHandle, Focusable as _,
     ImageSource, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
     PathPromptOptions, Pixels, Render, RenderImage, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Subscription, Task, Window, WindowBounds,
-    WindowControlArea,
+    StatefulInteractiveElement, StyleRefinement, Styled, StyledImage, Subscription, Task, Window,
+    WindowBounds, WindowControlArea,
+    assets::IconName as AssetsIconName,
     component::{
-        Disableable, Icon, IconName, Selectable, Sizable, VirtualListScrollHandle, WindowExt,
-        button::{Button, ButtonVariant, ButtonVariants},
+        ActiveTheme as _, Disableable, Icon, IconName, Selectable, Sizable,
+        VirtualListScrollHandle, WindowExt,
+        button::{Button, ButtonGroup, ButtonVariant, ButtonVariants},
         checkbox::Checkbox,
         h_resizable,
         input::{Input, InputEvent, InputState},
+        list::ListItem,
         menu::{ContextMenuExt as _, DropdownMenu, PopupMenuItem},
         notification::Notification,
         popover::Popover,
         radio::{Radio, RadioGroup},
         resizable_panel,
-        scroll::{ScrollableElement, Scrollbar, ScrollbarMode},
+        scroll::{ScrollableElement, Scrollbar, ScrollbarAxis, ScrollbarMode},
         spinner::Spinner,
         switch::Switch,
         tooltip::Tooltip,
+        tree::{Tree, TreeItem, TreeState},
         v_virtual_list,
     },
-    div, img, point,
+    container_query, div, img, point,
     prelude::FluentBuilder as _,
     px, relative, rems, size,
 };
 
 use crate::actions::{
-    BuildIndex, CancelSearch, ClearIndex, CloseActiveTab, CopySelection, FocusSearch, NextResult,
-    OpenFolder, OpenSelectedMatch, PauseIndex, PreviousResult, RunSearch, SelectAllViewer,
-    ShowExplorer, ShowSearch, ShowSettings, ToggleTheme,
+    ActivateExplorerItem, BuildIndex, CancelSearch, ClearIndex, CloseActiveTab, CopySelection,
+    FocusSearch, NextResult, OpenFolder, OpenSelectedMatch, PauseIndex, PreviousResult, RunSearch,
+    SelectAllViewer, ShowExplorer, ShowSearch, ShowSettings, ToggleTheme,
 };
 use crate::clipboard::write_bundle;
 use crate::document_theme;
@@ -64,24 +68,83 @@ use crate::i18n::{self, Language, tr};
 use crate::media::{self, MediaMetadata, MediaPlayback};
 use crate::model_download::{
     ModelCategory, ModelDownloadEvent, ModelDownloadState, download_model,
-    installed_state_in_environment, model_root,
+    installed_state_in_environment, model_root, uninstall_model, user_model_installed,
 };
 use crate::scope_picker::{
     ScopePicker, ScopeSelection, combine_search_rules, inline_scope_selection_summary,
-    workspace_scope_tree,
 };
-use crate::syntax::{self, SyntaxKind, SyntaxMode, SyntaxSpan};
+use crate::syntax::{SyntaxKind, SyntaxMode, SyntaxSpan};
 use crate::theme;
+use crate::viewer::session::{
+    ImageSession, MediaSeekState, MediaSession, PageMarquee, PagedSession, RenderedDocumentPage,
+    TextSession, ViewerSession,
+};
+use crate::viewer::table::geometry::{
+    TABLE_COLUMN_HEADER_HEIGHT, TABLE_DEFAULT_FONT_SIZE_PX, TABLE_MIN_COLUMN_WIDTH,
+    TABLE_MIN_ROW_HEIGHT, TABLE_RESIZE_HANDLE_SIZE, TABLE_ROW_HEADER_WIDTH, TABLE_TEXT_LINE_HEIGHT,
+    TableHitGrid, plain_table_clipboard, structured_table_match_cell, table_page_with_geometry,
+    table_select_all,
+};
+use crate::viewer::table::state::{
+    TableResizeAxis, TableResizeDrag, TableResizeOrigin, TableSession,
+};
+use crate::viewer::text::{
+    hsla_to_rgba, line_byte_range, make_text_highlighter, markdown_code_blocks,
+    render_inline_highlight_text, render_line_matches, render_syntax_line, search_spans_snapshot,
+    syntax_color, syntax_snapshot, text_display_content, text_view_should_chunk,
+};
+use crate::workspace_tree::{WorkspaceTree, normalize_relative_path, workspace_tree};
 
 type FileBatchReceiver = Receiver<Result<Vec<FileMatch>, String>>;
 type QueryBatchReceiver = Option<(QueryId, FileBatchReceiver)>;
 struct PageRenderOutcome {
-    path: PathBuf,
-    objects: Option<PageObjectPage>,
+    page_number: u32,
+    dark: bool,
+    dpi: u32,
+    image: Arc<RenderImage>,
+    clipboard_image: Option<ClipboardImage>,
 }
-type PageRenderReceiver = Option<(DocumentId, u32, Receiver<Result<PageRenderOutcome, String>>)>;
+enum PageRenderMessage {
+    Image(PageRenderOutcome),
+    Objects {
+        page_number: u32,
+        dark: bool,
+        dpi: u32,
+        objects: Option<PageObjectPage>,
+    },
+    Failed {
+        page_number: u32,
+        dark: bool,
+        dpi: u32,
+        error: String,
+    },
+}
+struct PageRenderRequest {
+    document_id: DocumentId,
+    page_number: u32,
+    dark: bool,
+    dpi: u32,
+    generation: u64,
+    receiver: Receiver<PageRenderMessage>,
+}
+type PageRenderReceiver = Option<PageRenderRequest>;
+struct DocumentLoadOutcome {
+    document: ExtractedDocument,
+    syntax_mode: SyntaxMode,
+    syntax_spans: Arc<Vec<Vec<SyntaxSpan>>>,
+    text_display: String,
+    text_source: Option<String>,
+    text_chunked: bool,
+    search_query: Option<SearchQuery>,
+    search_spans: Arc<Vec<Vec<HighlightSpan>>>,
+    media_metadata: MediaMetadata,
+    image_frame: Option<Arc<RenderImage>>,
+}
+struct DocumentLoadRequest {
+    request_id: u64,
+    receiver: Receiver<Result<DocumentLoadOutcome, String>>,
+}
 type IndexTaskReceiver = Receiver<IndexTaskOutcome>;
-type TextHighlighter = Arc<dyn Fn(&CodeBlock) -> Vec<(Range<usize>, HighlightStyle)> + Send + Sync>;
 
 #[cfg(feature = "test-support")]
 trait TestObserve {
@@ -132,126 +195,53 @@ struct DocumentTab {
     path: PathBuf,
     relative_path: String,
     document: ExtractedDocument,
+    loading: bool,
+    load_id: Option<u64>,
+    load_error: Option<String>,
     selected: Option<Match>,
     active_page: u32,
-    zoom: f32,
-    page_image: Option<(u32, bool, Arc<RenderImage>)>,
-    page_clipboard_image: Option<ClipboardImage>,
-    page_objects: Option<PageObjectPage>,
-    selected_page_objects: BTreeSet<usize>,
-    page_marquee: Option<PageMarquee>,
-    render_error: Option<String>,
-    syntax_mode: SyntaxMode,
-    syntax_spans: Arc<Vec<Vec<SyntaxSpan>>>,
-    text_search_spans: Arc<Vec<Vec<HighlightSpan>>>,
-    text_view: Option<Entity<TextViewState>>,
-    text_highlighter: Option<TextHighlighter>,
-    text_theme_dark: bool,
-    table_selection: Option<TableSelection>,
-    table_anchor: Option<TableSelectionAnchor>,
-    table_dragging: bool,
-    table_column_widths: BTreeMap<(u32, u32), f32>,
-    table_row_heights: BTreeMap<(u32, u32), f32>,
-    table_resize_origin: Option<TableResizeOrigin>,
-    media_position_ms: u64,
-    media_duration_ms: Option<u64>,
-    media_playing: bool,
-    media_seek: Option<Entity<MediaSeekState>>,
-    image_frame: Option<Arc<RenderImage>>,
-    video_frame: Option<Arc<RenderImage>>,
-    media_error: Option<String>,
+    reveal_page_match: bool,
+    viewer_scroll: ScrollHandle,
+    session: ViewerSession,
+}
+
+impl DocumentTab {
+    fn text(&self) -> &TextSession {
+        self.session
+            .text()
+            .expect("text session must match TextViewer")
+    }
+
+    fn paged(&self) -> &PagedSession {
+        self.session
+            .paged()
+            .expect("paged session must match Pdf/Office viewer")
+    }
+
+    fn paged_mut(&mut self) -> &mut PagedSession {
+        self.session
+            .paged_mut()
+            .expect("paged session must match Pdf/Office viewer")
+    }
+
+    fn image(&self) -> &ImageSession {
+        self.session
+            .image()
+            .expect("image session must match Image viewer")
+    }
+
+    fn table_geometry(&self) -> Option<TableHitGrid> {
+        let ViewerSession::Table(table) = &self.session else {
+            return None;
+        };
+        let page = active_document_page(&self.document, self.active_page)?;
+        table.geometry(Some(page))
+    }
 }
 
 #[derive(Debug, Default)]
 struct ViewerPointerState {
     bounds: Bounds<Pixels>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PageMarquee {
-    start_x: f32,
-    start_y: f32,
-    current_x: f32,
-    current_y: f32,
-    additive: bool,
-}
-
-impl PageMarquee {
-    fn bounds(self) -> PageObjectBounds {
-        let left = self.start_x.min(self.current_x);
-        let top = self.start_y.min(self.current_y);
-        PageObjectBounds::new(
-            left,
-            top,
-            (self.start_x - self.current_x).abs(),
-            (self.start_y - self.current_y).abs(),
-        )
-    }
-
-    fn is_drag(self) -> bool {
-        let bounds = self.bounds();
-        bounds.width() > 0.004 || bounds.height() > 0.004
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TableHit {
-    Cell { row: u32, column: u32 },
-    Row(u32),
-    Column(u32),
-    All,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TableSelectionAnchor {
-    Cell { row: u32, column: u32 },
-    Row(u32),
-    Column(u32),
-    All,
-}
-
-impl From<TableHit> for TableSelectionAnchor {
-    fn from(hit: TableHit) -> Self {
-        match hit {
-            TableHit::Cell { row, column } => Self::Cell { row, column },
-            TableHit::Row(row) => Self::Row(row),
-            TableHit::Column(column) => Self::Column(column),
-            TableHit::All => Self::All,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct TableHitGrid {
-    column_edges: Vec<f32>,
-    row_edges: Vec<f32>,
-    column_indices: Vec<u32>,
-    row_indices: Vec<u32>,
-    row_header_width: f32,
-    column_header_height: f32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TableResizeAxis {
-    Column,
-    Row,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct TableResizeOrigin {
-    page_number: u32,
-    axis: TableResizeAxis,
-    index: u32,
-    start_position: f32,
-    start_size: f32,
-}
-
-#[derive(Debug, Clone)]
-struct TableResizeDrag {
-    document_id: DocumentId,
-    page_number: u32,
-    axis: TableResizeAxis,
-    index: u32,
 }
 
 struct TableScrollLayers {
@@ -260,150 +250,37 @@ struct TableScrollLayers {
     resize_workspace: gpui_kit::WeakEntity<Workspace>,
 }
 
-impl Render for TableResizeDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui_kit::Empty
-    }
-}
-
-impl TableHitGrid {
-    fn hit(&self, x: f32, y: f32) -> Option<TableHit> {
-        let in_row_header = x < self.row_header_width;
-        let in_column_header = y < self.column_header_height;
-        if in_row_header && in_column_header {
-            return Some(TableHit::All);
-        }
-        if in_column_header {
-            return self.column_at(x).map(TableHit::Column);
-        }
-        if in_row_header {
-            return self.row_at(y).map(TableHit::Row);
-        }
-        let row = self.row_at(y)?;
-        let column = self.column_at(x)?;
-        Some(TableHit::Cell { row, column })
-    }
-
-    fn select_hit(&self, hit: TableHit) -> Option<TableSelection> {
-        let first_row = *self.row_indices.first()?;
-        let last_row = *self.row_indices.last()?;
-        let first_column = *self.column_indices.first()?;
-        let last_column = *self.column_indices.last()?;
-        Some(match hit {
-            TableHit::Cell { row, column } => TableSelection::between(row, column, row, column),
-            TableHit::Row(row) => TableSelection::between(row, first_column, row, last_column),
-            TableHit::Column(column) => {
-                TableSelection::between(first_row, column, last_row, column)
-            }
-            TableHit::All => {
-                TableSelection::between(first_row, first_column, last_row, last_column)
-            }
-        })
-    }
-
-    fn extend_selection(
-        &self,
-        anchor: TableSelectionAnchor,
-        hit: TableHit,
-    ) -> Option<TableSelection> {
-        let first_row = *self.row_indices.first()?;
-        let last_row = *self.row_indices.last()?;
-        let first_column = *self.column_indices.first()?;
-        let last_column = *self.column_indices.last()?;
-        Some(match (anchor, hit) {
-            (
-                TableSelectionAnchor::Cell {
-                    row: anchor_row,
-                    column: anchor_column,
-                },
-                TableHit::Cell { row, column },
-            ) => TableSelection::between(anchor_row, anchor_column, row, column),
-            (TableSelectionAnchor::Row(anchor_row), TableHit::Row(row)) => TableSelection::between(
-                anchor_row.min(row),
-                first_column,
-                anchor_row.max(row),
-                last_column,
-            ),
-            (TableSelectionAnchor::Column(anchor_column), TableHit::Column(column)) => {
-                TableSelection::between(
-                    first_row,
-                    anchor_column.min(column),
-                    last_row,
-                    anchor_column.max(column),
-                )
-            }
-            (TableSelectionAnchor::All, _) | (_, TableHit::All) => {
-                TableSelection::between(first_row, first_column, last_row, last_column)
-            }
-            _ => return self.select_hit(hit),
-        })
-    }
-
-    fn row_at(&self, y: f32) -> Option<u32> {
-        self.row_edges
-            .windows(2)
-            .position(|edges| y >= edges[0] && y < edges[1])
-            .and_then(|index| self.row_indices.get(index).copied())
-    }
-
-    fn column_at(&self, x: f32) -> Option<u32> {
-        self.column_edges
-            .windows(2)
-            .position(|edges| x >= edges[0] && x < edges[1])
-            .and_then(|index| self.column_indices.get(index).copied())
-    }
-
-    fn column_width_at(&self, position: usize) -> Option<f32> {
-        let left = *self.column_edges.get(position)?;
-        let right = *self.column_edges.get(position + 1)?;
-        Some((right - left).max(0.0))
-    }
-
-    fn row_height_at(&self, position: usize) -> Option<f32> {
-        let top = *self.row_edges.get(position)?;
-        let bottom = *self.row_edges.get(position + 1)?;
-        Some((bottom - top).max(0.0))
-    }
-
-    fn column_position(&self, index: u32) -> Option<usize> {
-        self.column_indices
-            .iter()
-            .position(|candidate| *candidate == index)
-    }
-
-    fn row_position(&self, index: u32) -> Option<usize> {
-        self.row_indices
-            .iter()
-            .position(|candidate| *candidate == index)
-    }
-}
-
 impl DocumentTab {
     fn has_current_rendered_page(&self, dark: bool) -> bool {
-        matches!(self.document.viewer, ViewerKind::Pdf | ViewerKind::Office)
-            && self
-                .page_image
-                .as_ref()
-                .is_some_and(|(rendered_page, rendered_dark, _)| {
-                    *rendered_page == self.active_page && *rendered_dark == dark
-                })
+        let ViewerSession::Paged(paged) = &self.session else {
+            return false;
+        };
+        paged
+            .rendered_pages
+            .get(&self.active_page)
+            .is_some_and(|page| page.dark == dark && page.dpi == document_page_dpi(paged.zoom))
     }
-}
-
-#[derive(Debug, Default)]
-struct MediaSeekState {
-    bounds: Bounds<Pixels>,
-    dragging: bool,
-    resume_after_drag: bool,
 }
 
 #[derive(Debug, Clone)]
 enum SearchPhase {
     Idle,
     Running,
+    WaitingForModel(ModelCategory),
     Finished(SearchStats),
     Cancelled,
     Failed(String),
+}
+
+fn search_model_category(kind: SearchKind) -> Option<ModelCategory> {
+    match kind {
+        SearchKind::ImageDescription | SearchKind::VideoDescription => Some(ModelCategory::Image),
+        SearchKind::AudioDescription => Some(ModelCategory::Audio),
+        SearchKind::Text
+        | SearchKind::SimilarImage
+        | SearchKind::SimilarAudio
+        | SearchKind::Hybrid => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,6 +293,7 @@ enum Screen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsSection {
     Appearance,
+    FileBrowser,
     Search,
     Index,
     Recognition,
@@ -496,14 +374,15 @@ pub struct Workspace {
     exclude_scope_popup_scroll: ScrollHandle,
     match_case: bool,
     whole_word: bool,
-    regex: bool,
+    match_mode: MatchMode,
     search_kind: SearchKind,
     screen: Screen,
     sidebar_visible: bool,
+    sidebar_width: f32,
     window_maximized: bool,
     titlebar_move_armed: bool,
     settings_section: SettingsSection,
-    groups: Vec<FileGroup>,
+    groups: Arc<Vec<FileGroup>>,
     rows: Vec<ResultRow>,
     results_scroll: VirtualListScrollHandle,
     results_focus: FocusHandle,
@@ -511,6 +390,7 @@ pub struct Workspace {
     session: Option<SearchSession>,
     active_query_id: Option<QueryId>,
     active_query: Option<SearchQuery>,
+    active_compiled_query: Option<CompiledQuery>,
     phase: SearchPhase,
     warning_count: u64,
     tabs: Vec<DocumentTab>,
@@ -518,12 +398,22 @@ pub struct Workspace {
     tabs_scroll: ScrollHandle,
     viewer_focus: FocusHandle,
     table_pointer: Entity<ViewerPointerState>,
-    page_pointer: Entity<ViewerPointerState>,
     config: AppConfig,
     config_error: Option<String>,
+    shell_integration_error: Option<String>,
+    #[cfg(not(feature = "test-support"))]
+    shell_integration_generation: Arc<AtomicU64>,
+    #[cfg(not(feature = "test-support"))]
+    shell_integration_lock: Arc<Mutex<()>>,
+    _shell_integration_task: Option<Task<()>>,
+    config_save_generation: Arc<AtomicU64>,
+    config_save_lock: Arc<Mutex<()>>,
     capabilities: RuntimeCapabilities,
-    explorer_files: Vec<DiscoveredFile>,
+    explorer_files: Arc<Vec<DiscoveredFile>>,
+    explorer_file_index: Arc<BTreeMap<String, DiscoveredFile>>,
+    explorer_tree: Entity<TreeState>,
     explorer_receiver: Option<Receiver<Vec<DiscoveredFile>>>,
+    index_poll_active: bool,
     index_phase: IndexPhase,
     index_receiver: Option<IndexTaskReceiver>,
     index_cancel: Option<Arc<AtomicBool>>,
@@ -534,12 +424,17 @@ pub struct Workspace {
     visual_cancel: Option<Arc<AtomicBool>>,
     query_media: Option<QueryMedia>,
     page_render_receiver: PageRenderReceiver,
+    page_render_queue: VecDeque<(DocumentId, u32, u64)>,
+    document_page_scroll_sequence: u64,
+    document_load_sequence: u64,
+    document_load_requests: Vec<DocumentLoadRequest>,
     media_playback: Option<MediaPlayback>,
     media_poll_task: Option<Task<()>>,
     model_downloads: Vec<(ModelCategory, ModelDownloadState)>,
     model_download_receiver: Option<Receiver<ModelDownloadEvent>>,
     model_download_category: Option<ModelCategory>,
     model_download_task: Option<Task<()>>,
+    pending_model_search: Option<ModelCategory>,
     folder_task: Option<Task<()>>,
     pending_search_after_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -574,6 +469,7 @@ impl Workspace {
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("search.include_placeholder")));
         let exclude_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("search.exclude_placeholder")));
+        let explorer_tree = cx.new(|cx| TreeState::new(cx));
         let model_downloads = ModelCategory::ALL
             .into_iter()
             .map(|category| (category, installed_state_in_environment(category)))
@@ -601,7 +497,14 @@ impl Workspace {
             }
         });
 
-        Self {
+        let match_mode = if config.search.regex {
+            MatchMode::Regex
+        } else if config.search.tokenized {
+            MatchMode::Tokenized
+        } else {
+            MatchMode::Literal
+        };
+        let workspace = Self {
             root: None,
             window_width: f32::from(window.bounds().size.width),
             query_input,
@@ -613,17 +516,18 @@ impl Workspace {
             exclude_scope_popup_scroll: ScrollHandle::new(),
             match_case: config.search.match_case,
             whole_word: config.search.whole_word,
-            regex: config.search.regex,
+            match_mode,
             search_kind: SearchKind::Text,
             screen: Screen::Search,
             sidebar_visible: true,
+            sidebar_width: WORKSPACE_SIDEBAR_DEFAULT_WIDTH,
             window_maximized: matches!(
                 window.window_bounds(),
                 WindowBounds::Maximized(_) | WindowBounds::Fullscreen(_)
             ),
             titlebar_move_armed: false,
             settings_section: SettingsSection::Appearance,
-            groups: Vec::new(),
+            groups: Arc::new(Vec::new()),
             rows: Vec::new(),
             results_scroll: VirtualListScrollHandle::new(),
             results_focus: cx.focus_handle().tab_stop(true),
@@ -631,6 +535,7 @@ impl Workspace {
             session: None,
             active_query_id: None,
             active_query: None,
+            active_compiled_query: None,
             phase: SearchPhase::Idle,
             warning_count: 0,
             tabs: Vec::new(),
@@ -638,12 +543,22 @@ impl Workspace {
             tabs_scroll: ScrollHandle::new(),
             viewer_focus: cx.focus_handle().tab_stop(true),
             table_pointer: cx.new(|_| ViewerPointerState::default()),
-            page_pointer: cx.new(|_| ViewerPointerState::default()),
             config,
             config_error,
-            capabilities: RuntimeCapabilities::detect(),
-            explorer_files: Vec::new(),
+            shell_integration_error: None,
+            #[cfg(not(feature = "test-support"))]
+            shell_integration_generation: Arc::new(AtomicU64::new(0)),
+            #[cfg(not(feature = "test-support"))]
+            shell_integration_lock: Arc::new(Mutex::new(())),
+            _shell_integration_task: None,
+            config_save_generation: Arc::new(AtomicU64::new(0)),
+            config_save_lock: Arc::new(Mutex::new(())),
+            capabilities: RuntimeCapabilities::detect_local(),
+            explorer_files: Arc::new(Vec::new()),
+            explorer_file_index: Arc::new(BTreeMap::new()),
+            explorer_tree,
             explorer_receiver: None,
+            index_poll_active: false,
             index_phase: IndexPhase::NotBuilt,
             index_receiver: None,
             index_cancel: None,
@@ -654,18 +569,40 @@ impl Workspace {
             visual_cancel: None,
             query_media: None,
             page_render_receiver: None,
+            page_render_queue: VecDeque::new(),
+            document_page_scroll_sequence: 0,
+            document_load_sequence: 0,
+            document_load_requests: Vec::new(),
             media_playback: None,
             media_poll_task: None,
             model_downloads,
             model_download_receiver: None,
             model_download_category: None,
             model_download_task: None,
+            pending_model_search: None,
             folder_task: None,
             pending_search_after_open: false,
             _subscriptions: vec![query_subscription, bounds_subscription],
             _poll_task: None,
             _index_task: None,
-        }
+        };
+        Self::spawn_capabilities_probe(cx);
+        workspace
+    }
+
+    fn spawn_capabilities_probe(cx: &mut Context<Self>) {
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let capabilities = cx
+                .background_executor()
+                .spawn(async { RuntimeCapabilities::detect() })
+                .await;
+            let _ = workspace.update(cx, |this, cx| {
+                this.capabilities = capabilities;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     #[cfg(feature = "test-support")]
@@ -691,6 +628,107 @@ impl Workspace {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn set_engine_detail_for_test(&mut self, engine: &str, detail: String) {
+        let status = match engine {
+            "pdf" => &mut self.capabilities.pdf_renderer,
+            "office" => &mut self.capabilities.office_converter,
+            "ocr" => &mut self.capabilities.ocr,
+            "media" => &mut self.capabilities.media,
+            "visual" => &mut self.capabilities.visual_model,
+            "audio" => &mut self.capabilities.audio_model,
+            "speech" => &mut self.capabilities.speech_model,
+            _ => return,
+        };
+        status.detail = detail;
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn set_model_error_for_test(&mut self, category_id: &str, error: String) {
+        if let Some((_, state)) = self
+            .model_downloads
+            .iter_mut()
+            .find(|(category, _)| category.id() == category_id)
+        {
+            *state = ModelDownloadState::Failed(error);
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn document_load_count_for_test(&self) -> u64 {
+        self.document_load_sequence
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn active_tab_loading_for_test(&self) -> bool {
+        self.active_tab
+            .and_then(|index| self.tabs.get(index))
+            .is_some_and(|tab| tab.loading)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn tab_count_for_test(&self) -> usize {
+        self.tabs.len()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn active_selected_line_for_test(&self) -> Option<u64> {
+        self.active_tab
+            .and_then(|index| self.tabs.get(index))
+            .and_then(|tab| tab.selected.as_ref())
+            .map(|selected| selected.line_number)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn active_text_search_span_count_for_test(&self) -> usize {
+        self.active_tab
+            .and_then(|index| self.tabs.get(index))
+            .map_or(0, |tab| {
+                tab.session
+                    .text()
+                    .map_or(0, |text| text.text_search_spans.iter().map(Vec::len).sum())
+            })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn active_page_for_test(&self) -> Option<u32> {
+        self.active_tab
+            .and_then(|index| self.tabs.get(index))
+            .map(|tab| tab.active_page)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn active_page_zoom_for_test(&self) -> Option<f32> {
+        self.active_tab
+            .and_then(|index| self.tabs.get(index))
+            .and_then(|tab| tab.session.paged().map(|paged| paged.zoom))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn active_page_error_for_test(&self) -> Option<String> {
+        self.active_tab
+            .and_then(|index| self.tabs.get(index))
+            .and_then(|tab| {
+                tab.session
+                    .paged()
+                    .and_then(|paged| paged.page_errors.get(&tab.active_page))
+            })
+            .cloned()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn active_page_scroll_extent_for_test(&self) -> Option<(f32, f32)> {
+        self.active_tab
+            .and_then(|index| self.tabs.get(index))
+            .map(|tab| {
+                let extent = tab.viewer_scroll.max_offset();
+                (
+                    f32::from(extent.x.max(px(0.))),
+                    f32::from(extent.y.max(px(0.))),
+                )
+            })
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn set_theme_preference_for_test(
         &mut self,
         preference: find_plus_core::ThemePreference,
@@ -698,6 +736,11 @@ impl Workspace {
     ) {
         self.apply_theme_preference(preference, cx);
         cx.notify();
+    }
+
+    /// Returns whether the folder context menu is enabled for tests and diagnostics.
+    pub fn folder_context_menu_enabled_for_test(&self) -> bool {
+        self.config.folder_context_menu
     }
 
     fn scanner_registry(&self) -> ScannerRegistry {
@@ -716,8 +759,25 @@ impl Workspace {
 
     /// Opens a workspace path without invoking the native picker.
     pub fn open_workspace_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let explorer_files = discover_supported_files(&path, 5000).unwrap_or_default();
-        self.apply_workspace_path(path, explorer_files, cx);
+        #[cfg(feature = "test-support")]
+        {
+            let explorer_files = discover_supported_files(&path, 5000).unwrap_or_default();
+            self.apply_workspace_path(path, explorer_files, cx);
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            self.apply_workspace_path(path.clone(), Vec::new(), cx);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::Builder::new()
+                .name("find-plus-workspace-discovery".to_owned())
+                .spawn(move || {
+                    let files = discover_supported_files(&path, 5000).unwrap_or_default();
+                    let _ = sender.send(files);
+                })
+                .ok();
+            self.explorer_receiver = Some(receiver);
+            self.spawn_index_poll(cx);
+        }
     }
 
     fn apply_workspace_path(
@@ -728,6 +788,9 @@ impl Workspace {
     ) {
         self.cancel_active_search();
         self.stop_media_playback();
+        self.document_load_requests.clear();
+        self.page_render_receiver = None;
+        self.page_render_queue.clear();
         self.root = Some(path);
         self.tabs.clear();
         self.active_tab = None;
@@ -739,13 +802,31 @@ impl Workspace {
         self.index_search_receiver = None;
         self.index_phase = IndexPhase::NotBuilt;
         self.explorer_receiver = None;
-        self.explorer_files = explorer_files;
+        self.set_explorer_files(explorer_files, cx);
         self.reset_results();
         self.screen = Screen::Search;
         self.sidebar_visible = true;
         self.phase = SearchPhase::Idle;
         self.refresh_index_status(cx);
         cx.notify();
+    }
+
+    fn set_explorer_files(&mut self, files: Vec<DiscoveredFile>, cx: &mut Context<Self>) {
+        let tree = workspace_tree(&files);
+        let file_index = files
+            .iter()
+            .map(|file| {
+                (
+                    explorer_file_id(&normalize_relative_path(&file.relative_path)),
+                    file.clone(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let items = explorer_tree_items(&tree);
+        self.explorer_files = Arc::new(files);
+        self.explorer_file_index = Arc::new(file_index);
+        self.explorer_tree
+            .update(cx, |tree, cx| tree.set_items(items, cx));
     }
 
     fn prompt_open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -900,7 +981,8 @@ impl Workspace {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
-        if matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office)
+        if !tab.loading
+            && matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office)
             && !tab.has_current_rendered_page(dark)
         {
             self.start_page_render(Some(index), cx);
@@ -917,9 +999,10 @@ impl Workspace {
             .tabs
             .iter_mut()
             .find(|tab| tab.document_id == playback.document_id)
+            && let Some(media) = tab.session.media_mut()
         {
-            tab.media_position_ms = position;
-            tab.media_playing = false;
+            media.media_position_ms = position;
+            media.media_playing = false;
         }
         playback.stop();
     }
@@ -941,10 +1024,13 @@ impl Workspace {
         let Some(tab) = self.tabs.iter().find(|tab| tab.document_id == document_id) else {
             return;
         };
-        let Some(duration_ms) = tab.media_duration_ms else {
+        let Some(media) = tab.session.media() else {
             return;
         };
-        let seek_state = tab.media_seek.clone();
+        let Some(duration_ms) = media.media_duration_ms else {
+            return;
+        };
+        let seek_state = media.media_seek.clone();
         let resume_after_drag = self
             .media_playback
             .as_ref()
@@ -965,7 +1051,8 @@ impl Workspace {
             .tabs
             .iter()
             .find(|tab| &tab.document_id == document_id)
-            .and_then(|tab| tab.media_duration_ms)
+            .and_then(|tab| tab.session.media())
+            .and_then(|media| media.media_duration_ms)
         else {
             return;
         };
@@ -973,7 +1060,8 @@ impl Workspace {
             .tabs
             .iter()
             .find(|tab| &tab.document_id == document_id)
-            .and_then(|tab| tab.media_seek.as_ref())
+            .and_then(|tab| tab.session.media())
+            .and_then(|media| media.media_seek.as_ref())
             .is_some_and(|state| state.read(cx).dragging);
         if !dragging {
             return;
@@ -986,14 +1074,17 @@ impl Workspace {
         let Some(tab) = self.tabs.iter().find(|tab| tab.document_id == document_id) else {
             return;
         };
-        let Some(duration_ms) = tab.media_duration_ms else {
+        let Some(media) = tab.session.media() else {
             return;
         };
-        let resume_after_drag = tab
+        let Some(duration_ms) = media.media_duration_ms else {
+            return;
+        };
+        let resume_after_drag = media
             .media_seek
             .as_ref()
             .is_some_and(|state| state.read(cx).resume_after_drag);
-        if let Some(seek_state) = tab.media_seek.clone() {
+        if let Some(seek_state) = media.media_seek.clone() {
             seek_state.update(cx, |state, _| {
                 state.dragging = false;
                 state.resume_after_drag = false;
@@ -1018,8 +1109,9 @@ impl Workspace {
             .tabs
             .iter_mut()
             .find(|tab| &tab.document_id == document_id)
+            && let Some(media) = tab.session.media_mut()
         {
-            tab.media_position_ms = position_ms.min(duration_ms);
+            media.media_position_ms = position_ms.min(duration_ms);
         }
     }
 
@@ -1028,13 +1120,16 @@ impl Workspace {
         let Some(tab) = self.tabs.iter().find(|tab| tab.document_id == document_id) else {
             return;
         };
+        let Some(media) = tab.session.media() else {
+            return;
+        };
         let is_video = tab.document.viewer == ViewerKind::Video;
         let result = MediaPlayback::start(
             document_id.clone(),
             &tab.path,
             is_video,
-            tab.media_position_ms,
-            tab.media_duration_ms,
+            media.media_position_ms,
+            media.media_duration_ms,
         );
         match result {
             Ok(playback) => {
@@ -1043,9 +1138,10 @@ impl Workspace {
                     .tabs
                     .iter_mut()
                     .find(|tab| tab.document_id == document_id)
+                    && let Some(media) = tab.session.media_mut()
                 {
-                    tab.media_playing = true;
-                    tab.media_error = None;
+                    media.media_playing = true;
+                    media.media_error = None;
                 }
                 self.spawn_media_poll(cx);
             }
@@ -1054,9 +1150,10 @@ impl Workspace {
                     .tabs
                     .iter_mut()
                     .find(|tab| tab.document_id == document_id)
+                    && let Some(media) = tab.session.media_mut()
                 {
-                    tab.media_playing = false;
-                    tab.media_error = Some(error);
+                    media.media_playing = false;
+                    media.media_error = Some(error);
                 }
             }
         }
@@ -1078,11 +1175,12 @@ impl Workspace {
             .tabs
             .iter_mut()
             .find(|tab| tab.document_id == document_id)
+            && let Some(media) = tab.session.media_mut()
         {
-            tab.media_position_ms = tab
+            media.media_position_ms = media
                 .media_duration_ms
                 .map_or(position_ms, |duration| position_ms.min(duration));
-            tab.media_error = None;
+            media.media_error = None;
         }
         if was_playing {
             self.start_media_playback(document_id, cx);
@@ -1124,15 +1222,16 @@ impl Workspace {
             .tabs
             .iter_mut()
             .find(|tab| tab.document_id == document_id)
+            && let Some(media) = tab.session.media_mut()
         {
-            tab.media_position_ms = position;
-            tab.media_playing = !finished;
+            media.media_position_ms = position;
+            media.media_playing = !finished;
             if finished && duration.is_some_and(|duration| position.saturating_add(250) < duration)
             {
-                tab.media_error = Some(tr!("status.media_playback_ended"));
+                media.media_error = Some(tr!("status.media_playback_ended"));
             }
             if let Some(frame) = frame {
-                tab.video_frame = Some(frame);
+                media.video_frame = Some(frame);
             }
         }
         if finished {
@@ -1147,12 +1246,18 @@ impl Workspace {
         }
     }
 
-    fn toggle_screen(&mut self, screen: Screen, cx: &mut Context<Self>) {
+    fn toggle_screen(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        let focus_explorer = screen == Screen::Explorer
+            && (self.screen != Screen::Explorer || !self.sidebar_visible);
         if self.screen == screen && self.sidebar_visible {
             self.sidebar_visible = false;
         } else {
             self.screen = screen;
             self.sidebar_visible = true;
+        }
+        if focus_explorer {
+            self.explorer_tree
+                .update(cx, |tree, cx| tree.focus(window, cx));
         }
         cx.notify();
     }
@@ -1167,8 +1272,10 @@ impl Workspace {
         self.show_screen(Screen::Search, cx);
     }
 
-    fn show_explorer(&mut self, _: &ShowExplorer, _: &mut Window, cx: &mut Context<Self>) {
+    fn show_explorer(&mut self, _: &ShowExplorer, window: &mut Window, cx: &mut Context<Self>) {
         self.show_screen(Screen::Explorer, cx);
+        self.explorer_tree
+            .update(cx, |tree, cx| tree.focus(window, cx));
     }
 
     fn show_settings(&mut self, _: &ShowSettings, _: &mut Window, cx: &mut Context<Self>) {
@@ -1192,10 +1299,8 @@ impl Workspace {
             None,
             cx,
         );
-        if let Err(error) = self.config.save(&config_path()) {
-            self.config_error = Some(error.to_string());
-        }
         self.refresh_page_images(cx);
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -1221,7 +1326,7 @@ impl Workspace {
         };
         let viewer = tab.document.viewer;
         if viewer == ViewerKind::Text {
-            if let Some(text_view) = tab.text_view.clone() {
+            if let Some(text_view) = tab.text().text_view.clone() {
                 let focus = text_view.read(cx).focus_handle().clone();
                 window.focus(&focus, cx);
                 text_view.update(cx, |state, cx| state.select_all(cx));
@@ -1234,17 +1339,30 @@ impl Workspace {
             .iter()
             .find(|page| page.page_number == tab.active_page)
             .or_else(|| tab.document.pages.first());
+        let table = tab.session.table();
         let table_selection = match viewer {
             ViewerKind::Table => page.and_then(|page| {
-                table_select_all(page, &tab.table_column_widths, &tab.table_row_heights)
+                let table = table?;
+                table_select_all(page, table.column_widths(), table.row_heights())
             }),
             _ => None,
         };
         let object_count = match viewer {
-            ViewerKind::Pdf | ViewerKind::Office => tab
-                .page_objects
-                .as_ref()
-                .map_or(0, |page| page.objects().len()),
+            ViewerKind::Pdf | ViewerKind::Office => tab.session.paged().map_or(0, |paged| {
+                paged
+                    .page_objects
+                    .as_ref()
+                    .map_or(0, |page| page.objects().len())
+            }),
+            _ => 0,
+        };
+        let text_glyph_count = match viewer {
+            ViewerKind::Pdf | ViewerKind::Office => tab.session.paged().map_or(0, |paged| {
+                paged
+                    .page_objects
+                    .as_ref()
+                    .map_or(0, |page| page.text_glyphs().len())
+            }),
             _ => 0,
         };
         let Some(tab) = self.tabs.get_mut(tab_index) else {
@@ -1252,12 +1370,26 @@ impl Workspace {
         };
         match viewer {
             ViewerKind::Table => {
-                tab.table_selection = table_selection;
-                tab.table_anchor = table_selection.map(|_| TableSelectionAnchor::All);
+                let Some(table) = tab.session.table_mut() else {
+                    return;
+                };
+                table.select_all(table_selection);
             }
             ViewerKind::Pdf | ViewerKind::Office => {
-                tab.selected_page_objects = (0..object_count).collect();
-                tab.page_marquee = None;
+                let Some(paged) = tab.session.paged_mut() else {
+                    return;
+                };
+                if text_glyph_count > 0 {
+                    paged.page_text_anchor = Some(0);
+                    paged.page_text_selection = Some(0..text_glyph_count);
+                    paged.page_text_dragging = false;
+                    paged.selected_page_objects.clear();
+                } else {
+                    paged.selected_page_objects = (0..object_count).collect();
+                    paged.page_text_anchor = None;
+                    paged.page_text_selection = None;
+                }
+                paged.page_marquee = None;
             }
             _ => {}
         }
@@ -1265,16 +1397,12 @@ impl Workspace {
     }
 
     fn copy_active_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self
-            .active_tab
-            .and_then(|index| self.tabs.get(index))
-            .cloned()
-        else {
+        let Some(tab) = self.active_tab.and_then(|index| self.tabs.get(index)) else {
             return;
         };
         let bundle = {
             let app: &mut gpui_kit::App = cx.borrow_mut();
-            clipboard_bundle_for_tab(&tab, window, app)
+            clipboard_bundle_for_tab(tab, window, app)
         };
         match bundle {
             Ok(bundle) => {
@@ -1314,7 +1442,7 @@ impl Workspace {
             return;
         }
         cx.spawn(async move |_, cx| {
-            for _ in 0..30 {
+            for _ in 0..60 {
                 let revealed = text_view.update(cx, |state, cx| {
                     state.reveal_range(range.clone(), cx).is_ok()
                 });
@@ -1329,6 +1457,147 @@ impl Workspace {
         .detach();
     }
 
+    fn schedule_viewer_scroll(
+        &self,
+        scroll: ScrollHandle,
+        target_x: f32,
+        target_y: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            for attempt in 0..120 {
+                let bounds = scroll.bounds();
+                let viewport_width = f32::from(bounds.size.width);
+                let viewport_height = f32::from(bounds.size.height);
+                if viewport_width > 0.0 && viewport_height > 0.0 {
+                    let max_offset = scroll.max_offset();
+                    let desired_x = (target_x - viewport_width * 0.18).max(0.0);
+                    let desired_y = (target_y - viewport_height * 0.30).max(0.0);
+                    let max_x = f32::from(max_offset.x.max(px(0.)));
+                    let max_y = f32::from(max_offset.y.max(px(0.)));
+                    let next_x = (-desired_x).max(-max_x).min(0.0);
+                    let next_y = (-desired_y).max(-max_y).min(0.0);
+                    let current = scroll.offset();
+                    let changed = current.x != px(next_x) || current.y != px(next_y);
+                    if changed {
+                        scroll.set_offset(point(px(next_x), px(next_y)));
+                        let _ = workspace.update(cx, |_, cx| cx.notify());
+                    }
+                    if attempt >= 4 && !changed {
+                        break;
+                    }
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    fn schedule_document_page_scroll(
+        &mut self,
+        tab_index: usize,
+        page_number: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get(tab_index) else {
+            return;
+        };
+        let Some(slot) = document_page_slot(tab, page_number) else {
+            return;
+        };
+        let target_y = (slot.top - PAGE_SCROLL_PADDING).max(0.0);
+        let scroll = tab.viewer_scroll.clone();
+        let workspace = cx.entity().downgrade();
+        self.document_page_scroll_sequence = self.document_page_scroll_sequence.wrapping_add(1);
+        let sequence = self.document_page_scroll_sequence;
+        cx.spawn(async move |_, cx| {
+            for attempt in 0..120 {
+                let scroll_is_current = workspace
+                    .update(cx, |this, _| this.document_page_scroll_sequence == sequence)
+                    .unwrap_or(false);
+                if !scroll_is_current {
+                    break;
+                }
+                let bounds = scroll.bounds();
+                let viewport_height = f32::from(bounds.size.height);
+                if viewport_height > 0.0 {
+                    let max_y = f32::from(scroll.max_offset().y.max(px(0.)));
+                    let desired_y = target_y.min(max_y).max(0.0);
+                    let current = scroll.offset();
+                    if current.y != px(-desired_y) {
+                        scroll.set_offset(point(current.x, px(-desired_y)));
+                        let _ = workspace.update(cx, |_, cx| cx.notify());
+                    }
+                    if attempt >= 4 && (max_y <= 0.01 || desired_y <= 0.01 || target_y <= max_y) {
+                        break;
+                    }
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    fn schedule_page_match_reveal(&mut self, tab_index: usize, cx: &mut Context<Self>) {
+        let query = self.active_compiled_query.as_ref();
+        let Some(tab) = self.tabs.get_mut(tab_index) else {
+            return;
+        };
+        if tab.paged().page_objects.is_none() {
+            return;
+        }
+        let Some(page) = tab
+            .document
+            .pages
+            .iter()
+            .find(|page| page.page_number == tab.active_page)
+            .or_else(|| tab.document.pages.first())
+        else {
+            return;
+        };
+        let (paper_width, paper_height) =
+            page_display_size(page.width, page.height, tab.paged().zoom);
+        let Some(bounds) = page_match_reveal_bounds(tab, query) else {
+            tab.reveal_page_match = false;
+            return;
+        };
+        tab.reveal_page_match = false;
+        let scroll = tab.viewer_scroll.clone();
+        let target_x = bounds.x() * paper_width;
+        let page_top = document_page_slot(tab, page.page_number).map_or(0.0, |slot| slot.top);
+        let target_y = page_top + bounds.y() * paper_height;
+        self.schedule_viewer_scroll(scroll, target_x, target_y, cx);
+    }
+
+    fn schedule_table_match_reveal(&mut self, tab_index: usize, cx: &mut Context<Self>) {
+        let query = self.active_compiled_query.as_ref();
+        let Some(tab) = self.tabs.get_mut(tab_index) else {
+            return;
+        };
+        tab.reveal_page_match = false;
+        let page = tab
+            .document
+            .pages
+            .iter()
+            .find(|page| page.page_number == tab.active_page)
+            .or_else(|| tab.document.pages.first());
+        let Some(geometry) = tab.table_geometry() else {
+            return;
+        };
+        let Some((column, row)) = selected_table_match_cell(tab, page, &geometry, query) else {
+            return;
+        };
+        let scroll = tab.viewer_scroll.clone();
+        let target_x = column + PAGE_SCROLL_PADDING;
+        let target_y = row + PAGE_SCROLL_PADDING;
+        self.schedule_viewer_scroll(scroll, target_x, target_y, cx);
+    }
+
     fn begin_table_resize(&mut self, document_id: &DocumentId, origin: TableResizeOrigin) {
         let Some(tab) = self
             .tabs
@@ -1337,8 +1606,10 @@ impl Workspace {
         else {
             return;
         };
-        tab.table_dragging = false;
-        tab.table_resize_origin = Some(origin);
+        let Some(table) = tab.session.table_mut() else {
+            return;
+        };
+        table.begin_resize(origin);
     }
 
     fn update_table_resize(
@@ -1350,39 +1621,18 @@ impl Workspace {
         let Some(tab) = self
             .tabs
             .iter_mut()
-            .find(|tab| tab.document_id == drag.document_id)
+            .find(|tab| &tab.document_id == drag.document_id())
         else {
             return;
         };
-        let Some(origin) = tab.table_resize_origin else {
-            return;
-        };
-        if origin.page_number != drag.page_number
-            || origin.axis != drag.axis
-            || origin.index != drag.index
-        {
-            return;
-        }
-        let current = f32::from(match drag.axis {
+        let current = f32::from(match drag.axis() {
             TableResizeAxis::Column => position.x,
             TableResizeAxis::Row => position.y,
         });
-        let size = match drag.axis {
-            TableResizeAxis::Column => {
-                clamp_table_column_width(origin.start_size + current - origin.start_position)
-            }
-            TableResizeAxis::Row => {
-                clamp_table_row_height(origin.start_size + current - origin.start_position)
-            }
+        let Some(table) = tab.session.table_mut() else {
+            return;
         };
-        let key = (drag.page_number, drag.index);
-        let sizes = match drag.axis {
-            TableResizeAxis::Column => &mut tab.table_column_widths,
-            TableResizeAxis::Row => &mut tab.table_row_heights,
-        };
-        let changed = sizes.get(&key).copied() != Some(size);
-        sizes.insert(key, size);
-        if changed {
+        if table.update_resize(drag, current) {
             cx.notify();
         }
     }
@@ -1395,7 +1645,10 @@ impl Workspace {
         else {
             return;
         };
-        if tab.table_resize_origin.take().is_some() {
+        let Some(table) = tab.session.table_mut() else {
+            return;
+        };
+        if table.finish_resize() {
             cx.notify();
         }
     }
@@ -1415,16 +1668,7 @@ impl Workspace {
         else {
             return;
         };
-        let geometry = {
-            let tab = &self.tabs[index];
-            let page = tab
-                .document
-                .pages
-                .iter()
-                .find(|page| page.page_number == tab.active_page)
-                .or_else(|| tab.document.pages.first());
-            table_hit_grid(page, &tab.table_column_widths, &tab.table_row_heights)
-        };
+        let geometry = self.tabs[index].table_geometry();
         let Some(geometry) = geometry else {
             return;
         };
@@ -1432,29 +1676,16 @@ impl Workspace {
             return;
         };
         let tab = &mut self.tabs[index];
-        let selection = (if additive {
-            if let Some(anchor) = tab.table_anchor {
-                geometry.extend_selection(anchor, hit)
-            } else {
-                tab.table_anchor = Some(hit.into());
-                geometry.select_hit(hit)
-            }
-        } else {
-            tab.table_anchor = Some(hit.into());
-            geometry.select_hit(hit)
-        })
-        .map(|selection| {
-            expand_table_selection_for_merges(
-                tab.document
-                    .pages
-                    .iter()
-                    .find(|page| page.page_number == tab.active_page)
-                    .or_else(|| tab.document.pages.first()),
-                selection,
-            )
-        });
-        tab.table_selection = selection;
-        tab.table_dragging = true;
+        let page = tab
+            .document
+            .pages
+            .iter()
+            .find(|page| page.page_number == tab.active_page)
+            .or_else(|| tab.document.pages.first());
+        let Some(table) = tab.session.table_mut() else {
+            return;
+        };
+        table.pointer_down(&geometry, hit, additive, page);
         cx.notify();
     }
 
@@ -1472,19 +1703,14 @@ impl Workspace {
         else {
             return;
         };
-        if !self.tabs[index].table_dragging {
+        if !self.tabs[index]
+            .session
+            .table()
+            .is_some_and(TableSession::is_dragging)
+        {
             return;
         }
-        let geometry = {
-            let tab = &self.tabs[index];
-            let page = tab
-                .document
-                .pages
-                .iter()
-                .find(|page| page.page_number == tab.active_page)
-                .or_else(|| tab.document.pages.first());
-            table_hit_grid(page, &tab.table_column_widths, &tab.table_row_heights)
-        };
+        let geometry = self.tabs[index].table_geometry();
         let Some(geometry) = geometry else {
             return;
         };
@@ -1492,20 +1718,16 @@ impl Workspace {
             return;
         };
         let tab = &mut self.tabs[index];
-        let Some(anchor) = tab.table_anchor else {
+        let page = tab
+            .document
+            .pages
+            .iter()
+            .find(|page| page.page_number == tab.active_page)
+            .or_else(|| tab.document.pages.first());
+        let Some(table) = tab.session.table_mut() else {
             return;
         };
-        if let Some(selection) = geometry.extend_selection(anchor, hit).map(|selection| {
-            expand_table_selection_for_merges(
-                tab.document
-                    .pages
-                    .iter()
-                    .find(|page| page.page_number == tab.active_page)
-                    .or_else(|| tab.document.pages.first()),
-                selection,
-            )
-        }) {
-            tab.table_selection = Some(selection);
+        if table.extend_pointer_selection(&geometry, hit, page) {
             cx.notify();
         }
     }
@@ -1516,17 +1738,18 @@ impl Workspace {
             .iter_mut()
             .find(|tab| &tab.document_id == document_id)
         {
-            tab.table_dragging = false;
+            let Some(table) = tab.session.table_mut() else {
+                return;
+            };
+            table.finish_pointer_selection();
             cx.notify();
         }
     }
 
-    fn page_pointer_down(
+    fn activate_document_page(
         &mut self,
         document_id: &DocumentId,
-        x: f32,
-        y: f32,
-        additive: bool,
+        page_number: u32,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self
@@ -1536,9 +1759,78 @@ impl Workspace {
         else {
             return;
         };
+        if tab.active_page == page_number {
+            return;
+        }
+        set_active_document_page(tab, page_number, theme::is_dark());
+        cx.notify();
+    }
+
+    fn page_pointer_down(
+        &mut self,
+        document_id: &DocumentId,
+        page_number: u32,
+        position: (f32, f32),
+        additive: bool,
+        follow_links: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_index) = self
+            .tabs
+            .iter()
+            .position(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        {
+            let tab = &mut self.tabs[tab_index];
+            if tab.active_page != page_number {
+                set_active_document_page(tab, page_number, theme::is_dark());
+            }
+        }
+        let (x, y) = position;
         let x = x.clamp(0.0, 1.0);
         let y = y.clamp(0.0, 1.0);
-        let hit = tab.page_objects.as_ref().and_then(|page| {
+        let tab = &mut self.tabs[tab_index];
+        let paged = tab.paged_mut();
+        if follow_links
+            && paged
+                .page_objects
+                .as_ref()
+                .is_some_and(|page| page.link_at(x, y).is_some())
+        {
+            paged.page_text_dragging = false;
+            paged.page_marquee = None;
+            cx.notify();
+            return;
+        }
+        if let Some(index) = paged
+            .page_objects
+            .as_ref()
+            .and_then(|page| nearest_page_text_glyph(page, x, y))
+        {
+            paged.page_text_selection = Some(if additive {
+                paged.page_text_anchor.map_or(index..index + 1, |anchor| {
+                    anchor.min(index)..anchor.max(index).saturating_add(1)
+                })
+            } else {
+                index..index + 1
+            });
+            if !additive || paged.page_text_anchor.is_none() {
+                paged.page_text_anchor = Some(index);
+            }
+            paged.page_text_dragging = true;
+            paged.selected_page_objects.clear();
+            paged.page_marquee = None;
+            cx.notify();
+            return;
+        }
+        paged.page_text_dragging = false;
+        if !additive {
+            paged.page_text_anchor = None;
+            paged.page_text_selection = None;
+        }
+        let hit = paged.page_objects.as_ref().and_then(|page| {
             page.objects()
                 .iter()
                 .enumerate()
@@ -1547,20 +1839,24 @@ impl Workspace {
                 .map(|(index, _)| index)
         });
         if let Some(index) = hit {
+            if !additive {
+                paged.page_text_anchor = None;
+                paged.page_text_selection = None;
+            }
             if additive {
-                if !tab.selected_page_objects.insert(index) {
-                    tab.selected_page_objects.remove(&index);
+                if !paged.selected_page_objects.insert(index) {
+                    paged.selected_page_objects.remove(&index);
                 }
             } else {
-                tab.selected_page_objects.clear();
-                tab.selected_page_objects.insert(index);
+                paged.selected_page_objects.clear();
+                paged.selected_page_objects.insert(index);
             }
-            tab.page_marquee = None;
+            paged.page_marquee = None;
         } else {
             if !additive {
-                tab.selected_page_objects.clear();
+                paged.selected_page_objects.clear();
             }
-            tab.page_marquee = Some(PageMarquee {
+            paged.page_marquee = Some(PageMarquee {
                 start_x: x,
                 start_y: y,
                 current_x: x,
@@ -1574,6 +1870,7 @@ impl Workspace {
     fn page_pointer_move(
         &mut self,
         document_id: &DocumentId,
+        page_number: u32,
         x: f32,
         y: f32,
         cx: &mut Context<Self>,
@@ -1585,14 +1882,75 @@ impl Workspace {
         else {
             return;
         };
-        if let Some(marquee) = &mut tab.page_marquee {
+        if tab.active_page != page_number {
+            set_active_document_page(tab, page_number, theme::is_dark());
+        }
+        let paged = tab.paged_mut();
+        if paged.page_text_dragging {
+            let Some(anchor) = paged.page_text_anchor else {
+                return;
+            };
+            let Some(index) = paged
+                .page_objects
+                .as_ref()
+                .and_then(|page| nearest_page_text_glyph(page, x, y))
+            else {
+                return;
+            };
+            let selection = anchor.min(index)..anchor.max(index).saturating_add(1);
+            if paged.page_text_selection.as_ref() != Some(&selection) {
+                paged.page_text_selection = Some(selection);
+                cx.notify();
+            }
+            return;
+        }
+        if let Some(marquee) = &mut paged.page_marquee {
             marquee.current_x = x.clamp(0.0, 1.0);
             marquee.current_y = y.clamp(0.0, 1.0);
             cx.notify();
         }
     }
 
-    fn page_pointer_up(&mut self, document_id: &DocumentId, cx: &mut Context<Self>) {
+    fn page_pointer_up(
+        &mut self,
+        document_id: &DocumentId,
+        page_number: u32,
+        x: f32,
+        y: f32,
+        follow_links: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if follow_links {
+            let x = x.clamp(0.0, 1.0);
+            let y = y.clamp(0.0, 1.0);
+            let Some(tab_index) = self
+                .tabs
+                .iter()
+                .position(|tab| &tab.document_id == document_id)
+            else {
+                return;
+            };
+            let paged = self.tabs[tab_index].session.paged();
+            let followed_link = if paged.is_some_and(|paged| paged.page_text_dragging) {
+                None
+            } else {
+                paged
+                    .and_then(|paged| paged.page_objects.as_ref())
+                    .and_then(|page| page.link_at(x, y))
+                    .map(|link| link.target().clone())
+            };
+            if let Some(target) = followed_link {
+                match target {
+                    PageLinkTarget::Page(page_number) => {
+                        self.go_to_document_page(tab_index, page_number, cx);
+                    }
+                    PageLinkTarget::Uri(uri) => {
+                        let _ = open::that(uri);
+                    }
+                }
+                return;
+            }
+        }
         let Some(tab) = self
             .tabs
             .iter_mut()
@@ -1600,19 +1958,28 @@ impl Workspace {
         else {
             return;
         };
-        let Some(marquee) = tab.page_marquee.take() else {
+        if tab.active_page != page_number {
+            set_active_document_page(tab, page_number, theme::is_dark());
+        }
+        let paged = tab.paged_mut();
+        if paged.page_text_dragging {
+            paged.page_text_dragging = false;
+            cx.notify();
+            return;
+        }
+        let Some(marquee) = paged.page_marquee.take() else {
             return;
         };
         if marquee.is_drag()
-            && let Some(page) = tab.page_objects.as_ref()
+            && let Some(page) = paged.page_objects.as_ref()
         {
             let bounds = marquee.bounds();
             if !marquee.additive {
-                tab.selected_page_objects.clear();
+                paged.selected_page_objects.clear();
             }
             for (index, object) in page.objects().iter().enumerate() {
                 if object.bounds().intersects(bounds) {
-                    tab.selected_page_objects.insert(index);
+                    paged.selected_page_objects.insert(index);
                 }
             }
         }
@@ -1622,17 +1989,20 @@ impl Workspace {
     fn refresh_text_highlighters(&mut self) {
         let dark = theme::is_dark();
         for tab in &mut self.tabs {
-            if tab.text_view.is_some() && tab.text_theme_dark != dark {
+            let Some(text) = tab.session.text_mut() else {
+                continue;
+            };
+            if text.text_view.is_some() && text.text_theme_dark != dark {
                 let selected_line = tab
                     .selected
                     .as_ref()
-                    .map(|matched| matched.line_number as usize);
-                tab.text_highlighter = Some(make_text_highlighter(
-                    tab.syntax_mode,
-                    tab.text_search_spans.clone(),
+                    .map(|matched| matched.line_number.saturating_sub(1) as usize);
+                text.text_highlighter = Some(make_text_highlighter(
+                    text.syntax_spans.clone(),
+                    text.text_search_spans.clone(),
                     selected_line,
                 ));
-                tab.text_theme_dark = dark;
+                text.text_theme_dark = dark;
             }
         }
     }
@@ -1640,34 +2010,69 @@ impl Workspace {
     fn refresh_text_search_highlighters(&mut self) {
         let query = self.active_query.clone();
         for tab in &mut self.tabs {
-            if tab.text_view.is_none() {
+            let Some(text) = tab.session.text_mut() else {
+                continue;
+            };
+            if text.text_view.is_none() {
                 continue;
             }
-            let text = text_display_content(&tab.document);
-            tab.text_search_spans = search_spans_snapshot(query.as_ref(), &text);
+            text.text_search_spans = search_spans_snapshot(query.as_ref(), &text.text_display);
             let selected_line = tab
                 .selected
                 .as_ref()
-                .map(|matched| matched.line_number as usize);
-            tab.text_highlighter = Some(make_text_highlighter(
-                tab.syntax_mode,
-                tab.text_search_spans.clone(),
+                .map(|matched| matched.line_number.saturating_sub(1) as usize);
+            text.text_highlighter = Some(make_text_highlighter(
+                text.syntax_spans.clone(),
+                text.text_search_spans.clone(),
                 selected_line,
             ));
-            tab.text_theme_dark = theme::is_dark();
+            text.text_theme_dark = theme::is_dark();
         }
     }
 
     fn refresh_page_images(&mut self, cx: &mut Context<Self>) {
         for tab in &mut self.tabs {
-            tab.render_error = None;
+            let Some(paged) = tab.session.paged_mut() else {
+                continue;
+            };
+            paged.page_render_generation = paged.page_render_generation.wrapping_add(1);
+            paged.rendered_pages.clear();
+            paged.page_errors.clear();
+            paged.page_clipboard_image = None;
+            paged.page_objects = None;
+            paged.selected_page_objects.clear();
+            paged.page_text_anchor = None;
+            paged.page_text_selection = None;
+            paged.page_text_dragging = false;
+            paged.page_marquee = None;
         }
+        self.page_render_queue.clear();
         self.refresh_text_highlighters();
         self.ensure_active_page_rendered(cx);
     }
 
     fn set_search_kind(&mut self, kind: SearchKind, cx: &mut Context<Self>) {
         self.search_kind = kind;
+        self.clear_stale_waiting_for_model();
+        cx.notify();
+    }
+
+    fn clear_stale_waiting_for_model(&mut self) {
+        let category = match &self.phase {
+            SearchPhase::WaitingForModel(category) => *category,
+            _ => return,
+        };
+        if search_model_category(self.search_kind) != Some(category) {
+            self.pending_model_search = None;
+            self.phase = SearchPhase::Idle;
+        }
+    }
+
+    fn set_search_mode(&mut self, mode: MatchMode, cx: &mut Context<Self>) {
+        if self.match_mode == mode {
+            return;
+        }
+        self.match_mode = mode;
         cx.notify();
     }
 
@@ -1703,6 +2108,7 @@ impl Workspace {
             QueryMedia::Image(_) => SearchKind::SimilarImage,
             QueryMedia::Audio(_) | QueryMedia::Video(_) => SearchKind::SimilarAudio,
         };
+        self.clear_stale_waiting_for_model();
         self.query_media = Some(media);
         cx.notify();
     }
@@ -1741,6 +2147,34 @@ impl Workspace {
     ) {
         if let Some(selected) = self.selected_row {
             self.activate_row(selected, cx);
+        }
+    }
+
+    fn activate_explorer_item(
+        &mut self,
+        _: &ActivateExplorerItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.screen != Screen::Explorer {
+            cx.propagate();
+            return;
+        }
+        let selected_file = self
+            .explorer_tree
+            .read(cx)
+            .selected_entry()
+            .and_then(|entry| self.explorer_file_index.get(entry.item().id.as_str()))
+            .cloned();
+        if let Some(file) = selected_file {
+            self.open_explorer_file(&file, cx);
+        } else {
+            let focus_handle = self.explorer_tree.read(cx).focus_handle(cx);
+            focus_handle.dispatch_action(
+                &gpui_kit::base::actions::Confirm { secondary: false },
+                window,
+                cx,
+            );
         }
     }
 
@@ -1898,7 +2332,12 @@ impl Workspace {
     }
 
     fn spawn_index_poll(&mut self, cx: &mut Context<Self>) {
+        if self.index_poll_active {
+            return;
+        }
+        self.index_poll_active = true;
         let workspace = cx.entity().downgrade();
+        let cleanup_workspace = workspace.clone();
         self._index_task = Some(cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor()
@@ -1911,25 +2350,31 @@ impl Workspace {
                     break;
                 }
             }
+            let _ = cleanup_workspace.update(cx, |this, _| {
+                this.index_poll_active = false;
+            });
         }));
     }
 
     fn drain_index_events(&mut self, cx: &mut Context<Self>) -> bool {
         let mut pending = false;
         let mut changed = false;
-        if let Some(receiver) = &self.explorer_receiver {
-            match receiver.try_recv() {
-                Ok(files) => {
-                    self.explorer_files = files;
-                    self.explorer_receiver = None;
-                    changed = true;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => pending = true,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.explorer_receiver = None;
-                    changed = true;
-                }
+        let explorer_update = self
+            .explorer_receiver
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match explorer_update {
+            Some(Ok(files)) => {
+                self.explorer_receiver = None;
+                self.set_explorer_files(files, cx);
+                changed = true;
             }
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => pending = true,
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
+                self.explorer_receiver = None;
+                changed = true;
+            }
+            None => {}
         }
         if let Some(receiver) = &self.index_receiver {
             match receiver.try_recv() {
@@ -2033,105 +2478,203 @@ impl Workspace {
                 }
             }
         }
-        let follow_document_theme = self.config.follow_document_theme;
-        if let Some((document_id, page_number, receiver)) = &self.page_render_receiver {
-            match receiver.try_recv() {
-                Ok(Ok(outcome)) => {
+        if !self.document_load_requests.is_empty() {
+            let requests = std::mem::take(&mut self.document_load_requests);
+            for request in requests {
+                match request.receiver.try_recv() {
+                    Ok(result) => {
+                        self.finish_document_load(request.request_id, result, cx);
+                        changed = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        self.document_load_requests.push(request);
+                        pending = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        self.finish_document_load(
+                            request.request_id,
+                            Err(tr!("status.viewer_unavailable")),
+                            cx,
+                        );
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        let mut page_render_finished = false;
+        let mut reveal_page_for = None;
+        let page_request = self.page_render_receiver.as_ref().map(|request| {
+            (
+                request.document_id.clone(),
+                request.page_number,
+                request.dark,
+                request.dpi,
+                request.generation,
+            )
+        });
+        if let Some((
+            document_id,
+            requested_page,
+            requested_dark,
+            requested_dpi,
+            requested_generation,
+        )) = page_request
+        {
+            let received = self
+                .page_render_receiver
+                .as_ref()
+                .expect("page render request exists")
+                .receiver
+                .try_recv();
+            match received {
+                Ok(PageRenderMessage::Image(outcome)) => {
+                    let dark = theme::is_dark();
                     if let Some(tab) = self
                         .tabs
                         .iter_mut()
-                        .find(|tab| &tab.document_id == document_id)
-                        && tab.active_page == *page_number
+                        .find(|tab| tab.document_id == document_id)
+                        && !tab.loading
+                        && tab.session.paged().is_some_and(|paged| {
+                            paged.page_render_generation == requested_generation
+                                && outcome.dark == dark
+                                && outcome.dpi == document_page_dpi(paged.zoom)
+                        })
                     {
-                        let source = tab
-                            .document
-                            .pages
-                            .iter()
-                            .find(|page| page.page_number == *page_number)
-                            .map(|page| page.source);
-                        let adapt_to_theme = follow_document_theme
-                            && matches!(
-                                source,
-                                Some(PageSource::TextLayer | PageSource::Converted)
-                            );
-                        let dark = theme::is_dark();
-                        match load_render_image(&outcome.path, adapt_to_theme && dark) {
-                            Some(frame) => {
-                                tab.page_image = Some((*page_number, dark, frame));
-                                tab.page_clipboard_image = std::fs::read(&outcome.path)
-                                    .ok()
-                                    .and_then(|bytes| ClipboardImage::from_png_bytes(&bytes).ok());
-                                tab.page_objects = outcome.objects;
-                                if let Some(page) = tab.page_objects.as_ref() {
-                                    let count = page.objects().len();
-                                    tab.selected_page_objects.retain(|index| *index < count);
-                                } else {
-                                    tab.selected_page_objects.clear();
-                                }
-                                tab.render_error = None;
-                            }
-                            None => {
-                                tab.page_image = None;
-                                tab.page_clipboard_image = None;
-                                tab.page_objects = None;
-                                tab.selected_page_objects.clear();
-                                tab.render_error = Some(tr!("status.image_decode_fallback"));
+                        let active_page = tab.active_page;
+                        let paged = tab.paged_mut();
+                        let preserved_objects = paged
+                            .rendered_pages
+                            .get(&outcome.page_number)
+                            .filter(|page| page.dark == dark && page.dpi == outcome.dpi)
+                            .and_then(|page| page.objects.clone());
+                        paged.rendered_pages.insert(
+                            outcome.page_number,
+                            RenderedDocumentPage {
+                                dark: outcome.dark,
+                                dpi: outcome.dpi,
+                                image: outcome.image,
+                                clipboard_image: outcome.clipboard_image.clone(),
+                                objects: preserved_objects.clone(),
+                            },
+                        );
+                        trim_rendered_document_pages(paged, active_page);
+                        paged.page_errors.remove(&outcome.page_number);
+                        if active_page == outcome.page_number {
+                            paged.page_clipboard_image = outcome.clipboard_image;
+                            paged.page_objects = preserved_objects;
+                        }
+                    }
+                    changed = true;
+                }
+                Ok(PageRenderMessage::Objects {
+                    page_number,
+                    dark,
+                    dpi,
+                    objects,
+                }) => {
+                    if let Some(tab_index) = self.tabs.iter().position(|tab| {
+                        tab.document_id == document_id
+                            && !tab.loading
+                            && tab.session.paged().is_some_and(|paged| {
+                                paged.page_render_generation == requested_generation
+                                    && dpi == document_page_dpi(paged.zoom)
+                            })
+                            && dark == theme::is_dark()
+                    }) {
+                        let tab = &mut self.tabs[tab_index];
+                        let active_page = tab.active_page;
+                        let paged = tab.paged_mut();
+                        if let Some(rendered) = paged.rendered_pages.get_mut(&page_number) {
+                            rendered.objects = objects.clone();
+                        }
+                        if active_page == page_number {
+                            paged.page_objects = objects;
+                            constrain_document_page_selection(paged);
+                            if tab.reveal_page_match
+                                && tab.selected.as_ref().is_some_and(|selected| {
+                                    match_file_page(selected.location) == active_page
+                                })
+                            {
+                                reveal_page_for = Some(tab_index);
                             }
                         }
                     }
-                    self.page_render_receiver = None;
                     changed = true;
                 }
-                Ok(Err(error)) => {
-                    if let Some(tab) = self
-                        .tabs
-                        .iter_mut()
-                        .find(|tab| &tab.document_id == document_id)
-                        && tab.active_page == *page_number
-                    {
-                        tab.page_image = None;
-                        tab.page_clipboard_image = None;
-                        tab.page_objects = None;
-                        tab.selected_page_objects.clear();
-                        tab.page_marquee = None;
-                        tab.render_error = Some(error);
+                Ok(PageRenderMessage::Failed {
+                    page_number,
+                    dark,
+                    dpi,
+                    error,
+                }) => {
+                    if let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                        tab.document_id == document_id
+                            && tab.session.paged().is_some_and(|paged| {
+                                paged.page_render_generation == requested_generation
+                                    && dpi == document_page_dpi(paged.zoom)
+                            })
+                            && dark == theme::is_dark()
+                    }) {
+                        let active_page = tab.active_page;
+                        let paged = tab.paged_mut();
+                        paged.rendered_pages.remove(&page_number);
+                        paged.page_errors.insert(page_number, error);
+                        if active_page == page_number {
+                            paged.page_clipboard_image = None;
+                            paged.page_objects = None;
+                            clear_document_page_selection(paged);
+                        }
                     }
-                    self.page_render_receiver = None;
                     changed = true;
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => pending = true,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    pending = true;
+                }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    if let Some(tab) = self
-                        .tabs
-                        .iter_mut()
-                        .find(|tab| &tab.document_id == document_id)
-                        && tab.active_page == *page_number
-                        && tab.page_image.is_none()
-                    {
-                        tab.page_clipboard_image = None;
-                        tab.page_objects = None;
-                        tab.selected_page_objects.clear();
-                        tab.render_error = Some(tr!("status.image_decode_fallback"));
-                    }
                     self.page_render_receiver = None;
-                    changed = true;
+                    page_render_finished = true;
+                    if let Some(tab) = self.tabs.iter_mut().find(|tab| {
+                        tab.document_id == document_id
+                            && !tab.loading
+                            && tab.session.paged().is_some_and(|paged| {
+                                paged.page_render_generation == requested_generation
+                                    && requested_dpi == document_page_dpi(paged.zoom)
+                            })
+                            && requested_dark == theme::is_dark()
+                    }) && let Some(paged) = tab.session.paged_mut()
+                        && !paged.rendered_pages.contains_key(&requested_page)
+                        && !paged.page_errors.contains_key(&requested_page)
+                    {
+                        paged
+                            .page_errors
+                            .insert(requested_page, tr!("status.image_decode_fallback"));
+                        changed = true;
+                    }
                 }
             }
+        }
+        if page_render_finished {
+            self.spawn_next_page_render(cx);
+        }
+        if let Some(tab_index) = reveal_page_for {
+            self.schedule_page_match_reveal(tab_index, cx);
         }
         if pending || changed {
             cx.notify();
         }
-        pending
+        pending || self.page_render_receiver.is_some() || !self.document_load_requests.is_empty()
     }
 
     fn start_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_search(Some(window), cx);
+    }
+
+    fn begin_search(&mut self, mut window: Option<&mut Window>, cx: &mut Context<Self>) {
         let pattern = self.query_input.read(cx).value().trim().to_owned();
+        self.cancel_active_search();
         let similar_image = self.search_kind == SearchKind::SimilarImage;
         let similar_audio = self.search_kind == SearchKind::SimilarAudio;
-        let semantic_visual = matches!(
-            self.search_kind,
-            SearchKind::ImageDescription | SearchKind::VideoDescription
-        ) && self.capabilities.visual_model.available;
         if pattern.is_empty() && !similar_image && !similar_audio {
             self.phase = SearchPhase::Failed(tr!("empty.no_query"));
             cx.notify();
@@ -2150,10 +2693,56 @@ impl Workspace {
 
         if self.root.is_none() {
             self.pending_search_after_open = true;
-            self.prompt_open_folder(window, cx);
+            if let Some(window) = window.as_deref_mut() {
+                self.prompt_open_folder(window, cx);
+            } else {
+                self.phase = SearchPhase::Failed(tr!("empty.no_workspace"));
+                cx.notify();
+            }
             return;
         }
 
+        if let Some(category) = search_model_category(self.search_kind) {
+            let state = self
+                .model_download_state(category)
+                .cloned()
+                .unwrap_or(ModelDownloadState::NotInstalled);
+            match state {
+                ModelDownloadState::Installed => {}
+                ModelDownloadState::Downloading { .. } => {
+                    self.pending_model_search = Some(category);
+                    self.phase = SearchPhase::WaitingForModel(category);
+                    cx.notify();
+                    return;
+                }
+                _ if self.model_download_receiver.is_some() => {
+                    let active = self.model_download_category.unwrap_or(category);
+                    self.phase = SearchPhase::Failed(tr!(
+                        "model.other_download_in_progress",
+                        model = active.label()
+                    ));
+                    cx.notify();
+                    return;
+                }
+                _ => {
+                    if let Some(window) = window {
+                        self.prompt_model_install(category, window, cx);
+                    } else {
+                        self.phase = SearchPhase::Failed(tr!(
+                            "model.install_required_status",
+                            model = category.label()
+                        ));
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+
+        let semantic_visual = matches!(
+            self.search_kind,
+            SearchKind::ImageDescription | SearchKind::VideoDescription
+        );
         let include = combine_search_rules(
             non_empty(self.include_input.read(cx).value().to_string()),
             &self.include_scopes,
@@ -2168,11 +2757,7 @@ impl Workspace {
             return;
         };
         let query = SearchQuery::new(root, pattern)
-            .with_mode(if self.regex {
-                MatchMode::Regex
-            } else {
-                MatchMode::Literal
-            })
+            .with_mode(self.match_mode)
             .with_kind(self.search_kind)
             .with_match_case(self.match_case)
             .with_whole_word(self.whole_word)
@@ -2180,18 +2765,22 @@ impl Workspace {
             .with_exclude(exclude)
             .with_query_media(self.query_media.clone());
 
-        if !similar_image
-            && !similar_audio
-            && let Err(error) = CompiledQuery::compile(query.clone())
-        {
-            self.phase = SearchPhase::Failed(error.to_string());
-            cx.notify();
-            return;
-        }
+        let compiled_query = if !similar_image && !similar_audio {
+            match CompiledQuery::compile(query.clone()) {
+                Ok(compiled) => Some(compiled),
+                Err(error) => {
+                    self.phase = SearchPhase::Failed(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
 
-        self.cancel_active_search();
         self.reset_results();
         self.active_query = Some(query.clone());
+        self.active_compiled_query = compiled_query;
         self.refresh_text_search_highlighters();
 
         if similar_image {
@@ -2229,6 +2818,69 @@ impl Workspace {
         }
 
         cx.notify();
+    }
+
+    fn prompt_model_install(
+        &mut self,
+        category: ModelCategory,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let workspace = workspace.clone();
+            let cancel_workspace = workspace.clone();
+            let title = tr!("model.install_title", model = category.label());
+            let description = tr!(
+                "model.install_description",
+                size = format_bytes(category.total_bytes())
+            );
+            alert
+                .centered()
+                .title(title)
+                .description(description)
+                .confirm()
+                .ok_text(tr!("model.install_and_search"))
+                .cancel_text(tr!("common.cancel"))
+                .on_cancel(move |_, _, cx| {
+                    let _ = cancel_workspace.update(cx, |this, cx| {
+                        this.phase = SearchPhase::Failed(tr!(
+                            "model.install_required_status",
+                            model = category.label()
+                        ));
+                        cx.notify();
+                    });
+                    true
+                })
+                .on_ok(move |_, _, cx| {
+                    let _ = workspace.update(cx, |this, cx| {
+                        this.pending_model_search = Some(category);
+                        this.start_model_download(category, cx);
+                        match this.model_download_state(category) {
+                            Some(ModelDownloadState::Downloading { .. }) => {
+                                this.phase = SearchPhase::WaitingForModel(category);
+                            }
+                            Some(ModelDownloadState::Failed(error)) => {
+                                let error = error.clone();
+                                this.pending_model_search = None;
+                                this.phase = SearchPhase::Failed(tr!(
+                                    "model.download_failed",
+                                    error = error
+                                ));
+                            }
+                            _ => {
+                                this.pending_model_search = None;
+                                this.phase = SearchPhase::Failed(tr!(
+                                    "model.download_failed",
+                                    error = tr!("model.download_interrupted")
+                                ));
+                            }
+                        }
+                        cx.notify();
+                    });
+                    true
+                })
+        });
     }
 
     fn start_index_search(
@@ -2365,6 +3017,37 @@ impl Workspace {
         cx.notify();
     }
 
+    fn start_model_uninstall(&mut self, category: ModelCategory, cx: &mut Context<Self>) {
+        if self.model_download_receiver.is_some() || !user_model_installed(category) {
+            return;
+        }
+        let root = model_root();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.model_download_receiver = Some(receiver);
+        self.model_download_category = Some(category);
+        self.set_model_download_state(category, ModelDownloadState::Uninstalling);
+        let spawn_result = std::thread::Builder::new()
+            .name(format!("find-plus-model-uninstall-{}", category.id()))
+            .spawn(move || {
+                let state = match uninstall_model(&root, category) {
+                    Ok(()) => ModelDownloadState::NotInstalled,
+                    Err(error) => ModelDownloadState::UninstallFailed(error),
+                };
+                let _ = sender.send(ModelDownloadEvent { category, state });
+            });
+        if let Err(error) = spawn_result {
+            self.model_download_receiver = None;
+            self.model_download_category = None;
+            self.set_model_download_state(
+                category,
+                ModelDownloadState::UninstallFailed(error.to_string()),
+            );
+        } else {
+            self.spawn_model_download_poll(cx);
+        }
+        cx.notify();
+    }
+
     fn spawn_model_download_poll(&mut self, cx: &mut Context<Self>) {
         let workspace = cx.entity().downgrade();
         self.model_download_task = Some(cx.spawn(async move |_, cx| {
@@ -2385,6 +3068,7 @@ impl Workspace {
     fn drain_model_download_events(&mut self, cx: &mut Context<Self>) -> bool {
         let mut terminal = false;
         let mut disconnected = false;
+        let mut completed_model = None;
         let mut events = Vec::new();
         if let Some(receiver) = &self.model_download_receiver {
             loop {
@@ -2399,18 +3083,61 @@ impl Workspace {
             }
         }
         for event in events {
+            let uninstalled = matches!(event.state, ModelDownloadState::NotInstalled)
+                && self.model_download_category == Some(event.category);
             terminal |= matches!(
                 &event.state,
-                ModelDownloadState::Installed | ModelDownloadState::Failed(_)
-            );
-            self.set_model_download_state(event.category, event.state);
+                ModelDownloadState::Installed
+                    | ModelDownloadState::Failed(_)
+                    | ModelDownloadState::UninstallFailed(_)
+            ) || uninstalled;
+            let state = if uninstalled {
+                installed_state_in_environment(event.category)
+            } else {
+                event.state
+            };
+            let pending = self.pending_model_search == Some(event.category);
+            let installed = matches!(&state, ModelDownloadState::Installed);
+            let not_installed = matches!(&state, ModelDownloadState::NotInstalled);
+            let failure = match &state {
+                ModelDownloadState::Failed(error) | ModelDownloadState::UninstallFailed(error) => {
+                    Some(error.clone())
+                }
+                _ => None,
+            };
+            self.set_model_download_state(event.category, state);
+            if pending {
+                self.pending_model_search = None;
+                if installed {
+                    completed_model = Some(event.category);
+                } else if let Some(error) = failure {
+                    self.phase = SearchPhase::Failed(tr!("model.download_failed", error = error));
+                } else if not_installed {
+                    self.phase = SearchPhase::Failed(tr!(
+                        "model.install_required_status",
+                        model = event.category.label()
+                    ));
+                }
+            }
         }
         if terminal || disconnected {
             self.model_download_receiver = None;
             self.model_download_category = None;
-            self.capabilities = RuntimeCapabilities::detect();
+            Self::spawn_capabilities_probe(cx);
+            if completed_model.is_none() && self.pending_model_search.take().is_some() {
+                self.phase = SearchPhase::Failed(tr!(
+                    "model.download_failed",
+                    error = tr!("model.download_interrupted")
+                ));
+            }
         }
-        cx.notify();
+        if let Some(category) = completed_model
+            && search_model_category(self.search_kind) == Some(category)
+        {
+            self.begin_search(None, cx);
+        } else {
+            cx.notify();
+        }
         !(terminal || disconnected)
     }
 
@@ -2422,6 +3149,25 @@ impl Workspace {
         {
             *existing = state;
         }
+    }
+
+    fn model_download_state(&self, category: ModelCategory) -> Option<&ModelDownloadState> {
+        self.model_downloads
+            .iter()
+            .find_map(|(candidate, state)| (*candidate == category).then_some(state))
+    }
+
+    fn model_download_percent(&self, category: ModelCategory) -> u32 {
+        self.model_download_state(category)
+            .map_or(0, |state| (state.progress() * 100.0).round() as u32)
+    }
+
+    fn waiting_for_model_message(&self, category: ModelCategory) -> String {
+        tr!(
+            "model.downloading_search_status",
+            model = category.label(),
+            percent = self.model_download_percent(category)
+        )
     }
 
     fn spawn_event_pump(&mut self, cx: &mut Context<Self>) {
@@ -2509,8 +3255,8 @@ impl Workspace {
 
     fn add_file_match(&mut self, file_match: FileMatch) {
         let relative_path = file_match.relative_path.display().to_string();
-        if let Some(group) = self
-            .groups
+        let groups = Arc::make_mut(&mut self.groups);
+        if let Some(group) = groups
             .iter_mut()
             .find(|group| group.path == file_match.path)
         {
@@ -2524,7 +3270,7 @@ impl Workspace {
                 }
             }
         } else {
-            self.groups.push(FileGroup {
+            groups.push(FileGroup {
                 document_id: file_match.document_id,
                 path: file_match.path,
                 relative_path,
@@ -2557,7 +3303,7 @@ impl Workspace {
 
         match row {
             ResultRow::File { group } => {
-                if let Some(group) = self.groups.get_mut(group) {
+                if let Some(group) = Arc::make_mut(&mut self.groups).get_mut(group) {
                     group.expanded = !group.expanded;
                 }
                 self.rebuild_rows();
@@ -2598,294 +3344,531 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.stop_media_playback();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let extracted = self
-            .scanner_registry()
-            .extract(
-                path,
-                Path::new(relative_path),
-                self.config.max_file_bytes,
-                &cancelled,
-            )
-            .ok()
-            .flatten();
-        let document = extracted.unwrap_or_else(|| ExtractedDocument {
-            document_id: document_id.clone(),
-            path: path.to_path_buf(),
-            relative_path: PathBuf::from(relative_path),
-            viewer,
-            pages: vec![DocumentPage {
-                page_number: 1,
-                width: 0.0,
-                height: 0.0,
-                text: format!("{}: {}", tr!("status.viewer_unavailable"), path.display()),
-                source: find_plus_core::PageSource::TextLayer,
-                table: None,
-            }],
-            media_segments: Vec::new(),
-        });
-        let viewer = document.viewer;
-        let active_page = match file_match.location {
-            MatchLocation::PdfPage { page, .. } | MatchLocation::OfficePage { page, .. } => {
-                page.max(1)
-            }
-            MatchLocation::ImageRegion { .. }
-            | MatchLocation::TextLine { .. }
-            | MatchLocation::MediaRange { .. } => 1,
-        };
-        let selected_line = match file_match.location {
-            MatchLocation::TextLine { line, .. } => line.saturating_sub(1) as usize,
-            _ => 0,
-        };
-        let initial_media_position = match file_match.location {
-            MatchLocation::MediaRange { start_ms, .. } => start_ms,
-            _ => 0,
-        };
-        let media_metadata = if matches!(viewer, ViewerKind::Audio | ViewerKind::Video) {
-            media::probe_media(path)
-        } else {
-            MediaMetadata::default()
-        };
-        let media_duration_ms = media_duration(&document, media_metadata);
-        let media_seek = matches!(viewer, ViewerKind::Audio | ViewerKind::Video)
-            .then(|| cx.new(|_| MediaSeekState::default()));
-        let image_frame = (viewer == ViewerKind::Image)
-            .then(|| load_image_frame(path))
-            .flatten();
-        let (syntax_mode, syntax_spans) = if viewer == ViewerKind::Text {
-            syntax_snapshot(path, &document)
-        } else {
-            (SyntaxMode::Plain, Arc::new(Vec::new()))
-        };
-        let text_display = if viewer == ViewerKind::Text {
-            text_display_content(&document)
-        } else {
-            String::new()
-        };
-        let search_spans = if viewer == ViewerKind::Text {
-            search_spans_snapshot(self.active_query.as_ref(), &text_display)
-        } else {
-            Arc::new(Vec::new())
-        };
-        let text_view = (viewer == ViewerKind::Text).then(|| {
-            let source = markdown_code_block(&text_display);
-            cx.new(|cx| TextViewState::markdown(&source, cx))
-        });
-        let text_highlighter = text_view.as_ref().map(|_| {
-            make_text_highlighter(
-                syntax_mode,
-                search_spans.clone(),
-                Some(file_match.line_number as usize),
-            )
-        });
-        let initial_zoom = initial_page_zoom(
-            document.viewer,
-            document.pages.first(),
-            self.window_width,
-            self.sidebar_visible,
-            self.screen,
-        );
         if let Some(tab_index) = self.tabs.iter().position(|tab| tab.path == path) {
-            let tab = &mut self.tabs[tab_index];
-            tab.document = document;
-            tab.selected = Some(file_match);
-            tab.active_page = active_page;
-            tab.page_image = None;
-            tab.page_clipboard_image = None;
-            tab.page_objects = None;
-            tab.selected_page_objects.clear();
-            tab.page_marquee = None;
-            tab.syntax_mode = syntax_mode;
-            tab.syntax_spans = syntax_spans;
-            tab.text_search_spans = search_spans;
-            tab.text_view = text_view;
-            tab.text_highlighter = text_highlighter;
-            tab.text_theme_dark = theme::is_dark();
-            tab.table_selection = None;
-            tab.table_anchor = None;
-            tab.table_dragging = false;
-            tab.table_column_widths.clear();
-            tab.table_row_heights.clear();
-            tab.table_resize_origin = None;
-            tab.media_position_ms = initial_media_position;
-            tab.media_duration_ms = media_duration_ms;
-            tab.media_playing = false;
-            tab.media_seek = media_seek.or_else(|| tab.media_seek.clone());
-            tab.image_frame = image_frame;
-            tab.video_frame = None;
-            tab.media_error = None;
-            self.active_tab = Some(tab_index);
-            self.tabs_scroll.scroll_to_item(tab_index);
-            if let Some(text_view) = self.tabs[tab_index].text_view.clone() {
-                let range = line_byte_range(&text_display, selected_line);
-                self.schedule_text_reveal(text_view, range, cx);
-            }
-        } else {
-            let text_view_for_reveal = text_view.clone();
-            self.tabs.push(DocumentTab {
-                document_id: document_id.clone(),
-                path: path.to_path_buf(),
-                relative_path: relative_path.to_owned(),
-                document,
-                selected: Some(file_match),
-                active_page,
-                zoom: initial_zoom,
-                page_image: None,
-                page_clipboard_image: None,
-                page_objects: None,
-                selected_page_objects: BTreeSet::new(),
-                page_marquee: None,
-                render_error: None,
-                syntax_mode,
-                syntax_spans,
-                text_search_spans: search_spans,
-                text_view,
-                text_highlighter,
-                text_theme_dark: theme::is_dark(),
-                table_selection: None,
-                table_anchor: None,
-                table_dragging: false,
-                table_column_widths: BTreeMap::new(),
-                table_row_heights: BTreeMap::new(),
-                table_resize_origin: None,
-                media_position_ms: initial_media_position,
-                media_duration_ms,
-                media_playing: false,
-                media_seek,
-                image_frame,
-                video_frame: None,
-                media_error: None,
-            });
-            self.active_tab = Some(self.tabs.len() - 1);
-            self.tabs_scroll.scroll_to_item(self.tabs.len() - 1);
-            if let Some(text_view) = text_view_for_reveal {
-                let range = line_byte_range(&text_display, selected_line);
-                self.schedule_text_reveal(text_view, range, cx);
-            }
+            self.reveal_existing_tab(tab_index, Some(file_match), cx);
+            return;
         }
-        self.screen = Screen::Search;
-        self.start_page_render(self.active_tab, cx);
+        self.start_document_load(
+            document_id.clone(),
+            path.to_path_buf(),
+            relative_path.to_owned(),
+            viewer,
+            Some(file_match),
+            cx,
+        );
     }
 
     fn open_explorer_file(&mut self, file: &DiscoveredFile, cx: &mut Context<Self>) {
         self.stop_media_playback();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let document = self
-            .scanner_registry()
-            .extract(
-                &file.path,
-                &file.relative_path,
-                self.config.max_file_bytes,
-                &cancelled,
-            )
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| ExtractedDocument {
-                document_id: DocumentId::from_relative_path(&file.relative_path),
-                path: file.path.clone(),
-                relative_path: file.relative_path.clone(),
-                viewer: file.viewer,
-                pages: vec![DocumentPage {
-                    page_number: 1,
-                    width: 0.0,
-                    height: 0.0,
-                    text: tr!("status.viewer_unavailable"),
-                    source: find_plus_core::PageSource::TextLayer,
-                    table: None,
-                }],
-                media_segments: Vec::new(),
-            });
-        let viewer = document.viewer;
-        let relative_path = file.relative_path.display().to_string();
-        let media_metadata = if matches!(viewer, ViewerKind::Audio | ViewerKind::Video) {
-            media::probe_media(&file.path)
-        } else {
-            MediaMetadata::default()
-        };
-        let media_duration_ms = media_duration(&document, media_metadata);
-        let media_seek = matches!(viewer, ViewerKind::Audio | ViewerKind::Video)
-            .then(|| cx.new(|_| MediaSeekState::default()));
-        let image_frame = (viewer == ViewerKind::Image)
-            .then(|| load_image_frame(&file.path))
-            .flatten();
-        let (syntax_mode, syntax_spans) = if viewer == ViewerKind::Text {
-            syntax_snapshot(&file.path, &document)
-        } else {
-            (SyntaxMode::Plain, Arc::new(Vec::new()))
-        };
-        let text_display = if viewer == ViewerKind::Text {
-            text_display_content(&document)
-        } else {
-            String::new()
-        };
-        let search_spans = if viewer == ViewerKind::Text {
-            search_spans_snapshot(self.active_query.as_ref(), &text_display)
-        } else {
-            Arc::new(Vec::new())
-        };
-        let text_view = (viewer == ViewerKind::Text).then(|| {
-            let source = markdown_code_block(&text_display);
-            cx.new(|cx| TextViewState::markdown(&source, cx))
-        });
-        let text_highlighter = text_view
-            .as_ref()
-            .map(|_| make_text_highlighter(syntax_mode, search_spans.clone(), None));
-        let initial_zoom = initial_page_zoom(
-            document.viewer,
-            document.pages.first(),
-            self.window_width,
-            self.sidebar_visible,
-            self.screen,
-        );
+        let previous_screen = self.screen;
         if let Some(tab_index) = self.tabs.iter().position(|tab| tab.path == file.path) {
-            self.active_tab = Some(tab_index);
-            self.tabs_scroll.scroll_to_item(tab_index);
-        } else {
-            self.tabs.push(DocumentTab {
-                document_id: document.document_id.clone(),
-                path: file.path.clone(),
-                relative_path,
-                document,
-                selected: None,
-                active_page: 1,
-                zoom: initial_zoom,
-                page_image: None,
-                page_clipboard_image: None,
-                page_objects: None,
-                selected_page_objects: BTreeSet::new(),
-                page_marquee: None,
-                render_error: None,
-                syntax_mode,
-                syntax_spans,
-                text_search_spans: search_spans,
-                text_view,
-                text_highlighter,
-                text_theme_dark: theme::is_dark(),
-                table_selection: None,
-                table_anchor: None,
-                table_dragging: false,
-                table_column_widths: BTreeMap::new(),
-                table_row_heights: BTreeMap::new(),
-                table_resize_origin: None,
-                media_position_ms: 0,
-                media_duration_ms,
-                media_playing: false,
-                media_seek,
-                image_frame,
-                video_frame: None,
-                media_error: None,
-            });
-            self.active_tab = Some(self.tabs.len() - 1);
-            self.tabs_scroll.scroll_to_item(self.tabs.len() - 1);
+            self.reveal_existing_tab(tab_index, None, cx);
+            self.screen = previous_screen;
+            cx.notify();
+            return;
         }
-        self.start_page_render(self.active_tab, cx);
+        self.start_document_load(
+            DocumentId::from_relative_path(&file.relative_path),
+            file.path.clone(),
+            file.relative_path.display().to_string(),
+            file.viewer,
+            None,
+            cx,
+        );
+        self.screen = previous_screen;
         cx.notify();
     }
 
-    fn save_config(&mut self) {
-        if let Err(error) = self.config.save(&config_path()) {
-            self.config_error = Some(error.to_string());
+    fn start_document_load(
+        &mut self,
+        document_id: DocumentId,
+        path: PathBuf,
+        relative_path: String,
+        viewer: ViewerKind,
+        file_match: Option<Match>,
+        cx: &mut Context<Self>,
+    ) {
+        let request_id = self.document_load_sequence.wrapping_add(1);
+        self.document_load_sequence = request_id;
+        let target_page = file_match
+            .as_ref()
+            .map_or(1, |matched| match_file_page(matched.location));
+        let placeholder = ExtractedDocument {
+            document_id: document_id.clone(),
+            path: path.clone(),
+            relative_path: PathBuf::from(&relative_path),
+            viewer,
+            pages: Vec::new(),
+            outline: Vec::new(),
+            media_segments: Vec::new(),
+        };
+        let session = match viewer {
+            ViewerKind::Text => ViewerSession::Text(TextSession::new(theme::is_dark())),
+            ViewerKind::Pdf | ViewerKind::Office => ViewerSession::Paged(PagedSession::new(
+                target_page.max(1),
+                cx.new(|cx| TreeState::new(cx)),
+                document_supports_continuous_pages(viewer),
+            )),
+            ViewerKind::Table => ViewerSession::Table(TableSession::default()),
+            ViewerKind::Image => ViewerSession::Image(ImageSession::default()),
+            ViewerKind::Audio | ViewerKind::Video => ViewerSession::Media(MediaSession::default()),
+            ViewerKind::Unsupported => ViewerSession::Unsupported,
+        };
+        let load_document_id = document_id.clone();
+        self.tabs.push(DocumentTab {
+            document_id,
+            path: path.clone(),
+            relative_path: relative_path.clone(),
+            document: placeholder,
+            loading: true,
+            load_id: Some(request_id),
+            load_error: None,
+            selected: file_match,
+            active_page: target_page.max(1),
+            reveal_page_match: false,
+            viewer_scroll: ScrollHandle::new(),
+            session,
+        });
+        self.active_tab = Some(self.tabs.len() - 1);
+        self.tabs_scroll.scroll_to_item(self.tabs.len() - 1);
+        self.screen = Screen::Search;
+
+        let scanners = self.scanner_registry();
+        let max_file_bytes = self.config.max_file_bytes;
+        let active_query = self.active_query.clone();
+        let unavailable = tr!("status.viewer_unavailable");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let load_path = path.clone();
+        let load_relative = PathBuf::from(relative_path);
+        let spawn_result = std::thread::Builder::new()
+            .name("find-plus-document-open".to_owned())
+            .spawn(move || {
+                let cancelled = Arc::new(AtomicBool::new(false));
+                let document = match scanners.extract_preview(
+                    &load_path,
+                    &load_relative,
+                    max_file_bytes,
+                    &cancelled,
+                ) {
+                    Ok(Some(document)) => document,
+                    Ok(None) => fallback_document(
+                        load_document_id,
+                        &load_path,
+                        &load_relative,
+                        viewer,
+                        unavailable.clone(),
+                    ),
+                    Err(error) => fallback_document(
+                        load_document_id,
+                        &load_path,
+                        &load_relative,
+                        viewer,
+                        format!("{unavailable}: {error}"),
+                    ),
+                };
+                let result: Result<DocumentLoadOutcome, String> = Ok({
+                    let viewer = document.viewer;
+                    let (syntax_mode, syntax_spans) = if viewer == ViewerKind::Text {
+                        syntax_snapshot(&load_path, &document)
+                    } else {
+                        (SyntaxMode::Plain, Arc::new(Vec::new()))
+                    };
+                    let text_display = if viewer == ViewerKind::Text {
+                        text_display_content(&document)
+                    } else {
+                        String::new()
+                    };
+                    let text_chunked =
+                        viewer == ViewerKind::Text && text_view_should_chunk(&text_display);
+                    let text_source =
+                        (viewer == ViewerKind::Text).then(|| markdown_code_blocks(&text_display));
+                    let search_spans = if viewer == ViewerKind::Text {
+                        search_spans_snapshot(active_query.as_ref(), &text_display)
+                    } else {
+                        Arc::new(Vec::new())
+                    };
+                    let media_metadata = if matches!(viewer, ViewerKind::Audio | ViewerKind::Video)
+                    {
+                        media::probe_media(&load_path)
+                    } else {
+                        MediaMetadata::default()
+                    };
+                    let image_frame = (viewer == ViewerKind::Image)
+                        .then(|| load_image_frame(&load_path))
+                        .flatten();
+                    DocumentLoadOutcome {
+                        document,
+                        syntax_mode,
+                        syntax_spans,
+                        text_display,
+                        text_source,
+                        text_chunked,
+                        search_query: active_query,
+                        search_spans,
+                        media_metadata,
+                        image_frame,
+                    }
+                });
+                let _ = sender.send(result);
+            });
+        match spawn_result {
+            Ok(_) => {
+                self.document_load_requests.push(DocumentLoadRequest {
+                    request_id,
+                    receiver,
+                });
+                self.spawn_index_poll(cx);
+            }
+            Err(error) => {
+                if let Some(tab) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|tab| tab.load_id == Some(request_id))
+                {
+                    tab.loading = false;
+                    tab.load_id = None;
+                    tab.load_error = Some(tr!("status.document_open_failed", error = error));
+                }
+            }
         }
+        cx.notify();
+    }
+
+    fn reveal_existing_tab(
+        &mut self,
+        tab_index: usize,
+        file_match: Option<Match>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get(tab_index) else {
+            return;
+        };
+        let viewer = tab.document.viewer;
+        let loading = tab.loading;
+        let reveal_target = file_match.is_some();
+        if let Some(matched) = file_match {
+            let target_page = match_file_page(matched.location);
+            let selected_line = match matched.location {
+                MatchLocation::TextLine { line, .. } => Some(line.saturating_sub(1) as usize),
+                _ => None,
+            };
+            if let Some(tab) = self.tabs.get_mut(tab_index) {
+                tab.selected = Some(matched);
+                tab.active_page = target_page.max(1);
+                if viewer == ViewerKind::Text
+                    && !loading
+                    && let Some(text) = tab.session.text_mut()
+                {
+                    text.text_highlighter = Some(make_text_highlighter(
+                        text.syntax_spans.clone(),
+                        text.text_search_spans.clone(),
+                        selected_line,
+                    ));
+                    text.text_theme_dark = theme::is_dark();
+                }
+                if matches!(viewer, ViewerKind::Pdf | ViewerKind::Office) && !loading {
+                    let dark = theme::is_dark();
+                    let active_page = tab.active_page;
+                    if !tab.has_current_rendered_page(dark) {
+                        let paged = tab.paged_mut();
+                        clear_document_page_selection(paged);
+                        paged.page_errors.remove(&active_page);
+                        sync_document_page_fields(tab);
+                    }
+                    if let Some(paged) = tab.session.paged_mut() {
+                        paged.visible_pages = active_page..=active_page;
+                    }
+                    tab.reveal_page_match = true;
+                }
+                if viewer == ViewerKind::Table && !loading {
+                    if let Some(table) = tab.session.table_mut() {
+                        table.clear_interaction();
+                    }
+                    tab.reveal_page_match = true;
+                }
+                if let Some(media) = tab.session.media_mut() {
+                    media.media_error = None;
+                }
+            }
+        }
+        self.active_tab = Some(tab_index);
+        self.tabs_scroll.scroll_to_item(tab_index);
+        self.screen = Screen::Search;
+        if loading {
+            cx.notify();
+            return;
+        }
+
+        match viewer {
+            ViewerKind::Text => {
+                if reveal_target
+                    && let (Some(text_view), Some(matched)) = (
+                        self.tabs[tab_index]
+                            .session
+                            .text()
+                            .and_then(|text| text.text_view.clone()),
+                        self.tabs[tab_index].selected.as_ref(),
+                    )
+                {
+                    let selected_line = match matched.location {
+                        MatchLocation::TextLine { line, .. } => line.saturating_sub(1) as usize,
+                        _ => 0,
+                    };
+                    let range = self.tabs[tab_index]
+                        .session
+                        .text()
+                        .map(|text| line_byte_range(&text.text_display, selected_line));
+                    let Some(range) = range else {
+                        return;
+                    };
+                    self.schedule_text_reveal(text_view, range, cx);
+                }
+            }
+            ViewerKind::Pdf | ViewerKind::Office => {
+                if self.tabs[tab_index].has_current_rendered_page(theme::is_dark()) {
+                    if self.tabs[tab_index].reveal_page_match {
+                        self.schedule_page_match_reveal(tab_index, cx);
+                    }
+                } else {
+                    self.start_page_render(Some(tab_index), cx);
+                }
+            }
+            ViewerKind::Table if self.tabs[tab_index].reveal_page_match => {
+                self.schedule_table_match_reveal(tab_index, cx);
+            }
+            ViewerKind::Table => {}
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn finish_document_load(
+        &mut self,
+        request_id: u64,
+        result: Result<DocumentLoadOutcome, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_index) = self
+            .tabs
+            .iter()
+            .position(|tab| tab.load_id == Some(request_id))
+        else {
+            return;
+        };
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if let Some(tab) = self.tabs.get_mut(tab_index) {
+                    tab.loading = false;
+                    tab.load_id = None;
+                    tab.load_error = Some(tr!("status.document_open_failed", error = error));
+                }
+                cx.notify();
+                return;
+            }
+        };
+        let DocumentLoadOutcome {
+            document,
+            syntax_mode,
+            syntax_spans,
+            text_display,
+            text_source,
+            text_chunked,
+            search_query,
+            search_spans,
+            media_metadata,
+            image_frame,
+        } = outcome;
+        if document.pages.is_empty() {
+            if let Some(tab) = self.tabs.get_mut(tab_index) {
+                tab.loading = false;
+                tab.load_id = None;
+                tab.load_error = Some(tr!(
+                    "status.document_open_failed",
+                    error = tr!("status.viewer_unavailable")
+                ));
+            }
+            cx.notify();
+            return;
+        }
+        let viewer = document.viewer;
+        let page_navigation_rows = document
+            .pages
+            .iter()
+            .map(|page| (page.page_number, document_page_preview(page)))
+            .collect::<Vec<_>>();
+        let navigation_tree_items =
+            document_navigation_tree_items(&document, &page_navigation_rows);
+        let search_spans = if search_query == self.active_query {
+            search_spans
+        } else {
+            search_spans_snapshot(self.active_query.as_ref(), &text_display)
+        };
+        let selected_line =
+            self.tabs[tab_index]
+                .selected
+                .as_ref()
+                .and_then(|matched| match matched.location {
+                    MatchLocation::TextLine { line, .. } => Some(line.saturating_sub(1) as usize),
+                    _ => None,
+                });
+        let text_view = text_source
+            .as_deref()
+            .map(|source| cx.new(|cx| TextViewState::markdown(source, cx)));
+        let text_highlighter = text_view.as_ref().map(|_| {
+            make_text_highlighter(syntax_spans.clone(), search_spans.clone(), selected_line)
+        });
+        let media_duration_ms = media_duration(&document, media_metadata);
+        let media_seek = matches!(viewer, ViewerKind::Audio | ViewerKind::Video)
+            .then(|| cx.new(|_| MediaSeekState::default()));
+        let supports_document_navigation = document_supports_continuous_pages(viewer);
+        let sidebar_width = if self.sidebar_visible {
+            self.sidebar_width
+        } else {
+            0.0
+        };
+        let document_navigation_visible = supports_document_navigation
+            && self.window_width - ACTIVITY_BAR_WIDTH - sidebar_width
+                >= DOCUMENT_NAVIGATION_MIN_VIEWER_WIDTH;
+        let initial_zoom = initial_page_zoom_with_sidebar_width(
+            viewer,
+            document.pages.first(),
+            self.window_width,
+            sidebar_width
+                + if document_navigation_visible {
+                    DOCUMENT_NAVIGATION_WIDTH
+                } else {
+                    0.0
+                },
+        );
+        let page_count = u32::try_from(document.pages.len())
+            .unwrap_or(u32::MAX)
+            .max(1);
+        let selected_page = self.tabs[tab_index]
+            .selected
+            .as_ref()
+            .map_or(self.tabs[tab_index].active_page, |matched| {
+                match_file_page(matched.location)
+            })
+            .clamp(1, page_count);
+        let reveal_text = viewer == ViewerKind::Text
+            && self.tabs[tab_index].selected.is_some()
+            && text_view.is_some();
+        let reveal_page = matches!(viewer, ViewerKind::Pdf | ViewerKind::Office)
+            && self.tabs[tab_index].selected.is_some();
+        let reveal_table = viewer == ViewerKind::Table && self.tabs[tab_index].selected.is_some();
+        if let Some(tab) = self.tabs.get_mut(tab_index) {
+            tab.loading = false;
+            tab.load_id = None;
+            tab.load_error = None;
+            tab.document = document;
+            tab.active_page = selected_page;
+            tab.reveal_page_match = reveal_page || reveal_table;
+            tab.viewer_scroll = ScrollHandle::new();
+            match &mut tab.session {
+                ViewerSession::Text(text) => {
+                    text.syntax_mode = syntax_mode;
+                    text.syntax_spans = syntax_spans;
+                    text.text_display = text_display;
+                    text.text_chunked = text_chunked;
+                    text.text_search_spans = search_spans;
+                    text.text_view = text_view.clone();
+                    text.text_highlighter = text_highlighter;
+                    text.text_theme_dark = theme::is_dark();
+                }
+                ViewerSession::Paged(paged) => {
+                    paged.zoom = initial_zoom;
+                    paged.page_render_generation = paged.page_render_generation.wrapping_add(1);
+                    paged.rendered_pages.clear();
+                    paged.page_clipboard_image = None;
+                    paged.page_objects = None;
+                    paged.selected_page_objects.clear();
+                    paged.page_text_anchor = None;
+                    paged.page_text_selection = None;
+                    paged.page_text_dragging = false;
+                    paged.page_marquee = None;
+                    paged.page_errors.clear();
+                    paged.document_navigation_visible = document_navigation_visible;
+                    paged
+                        .document_navigation_tree
+                        .update(cx, |tree, cx| tree.set_items(navigation_tree_items, cx));
+                    paged.visible_pages = selected_page..=selected_page;
+                }
+                ViewerSession::Table(table) => {
+                    table.reset_for_loaded_document();
+                }
+                ViewerSession::Image(image) => {
+                    image.image_frame = image_frame;
+                }
+                ViewerSession::Media(media) => {
+                    media.media_duration_ms = media_duration_ms;
+                    media.media_playing = false;
+                    if media_seek.is_some() {
+                        media.media_seek = media_seek;
+                    }
+                    media.video_frame = None;
+                    media.media_error = None;
+                }
+                ViewerSession::Unsupported => {}
+            }
+        }
+        if reveal_text
+            && let (Some(text_view), Some(selected)) = (
+                self.tabs[tab_index]
+                    .session
+                    .text()
+                    .and_then(|text| text.text_view.clone()),
+                self.tabs[tab_index].selected.as_ref(),
+            )
+        {
+            let selected_line = match selected.location {
+                MatchLocation::TextLine { line, .. } => line.saturating_sub(1) as usize,
+                _ => 0,
+            };
+            if let Some(text) = self.tabs[tab_index].session.text() {
+                let range = line_byte_range(&text.text_display, selected_line);
+                self.schedule_text_reveal(text_view, range, cx);
+            }
+        }
+        if matches!(viewer, ViewerKind::Pdf | ViewerKind::Office) {
+            self.start_page_render(Some(tab_index), cx);
+        } else if reveal_table {
+            self.schedule_table_match_reveal(tab_index, cx);
+        }
+        cx.notify();
+    }
+
+    fn save_config(&mut self, cx: &mut Context<Self>) {
+        let generation = self
+            .config_save_generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        let current_generation = Arc::clone(&self.config_save_generation);
+        let save_lock = Arc::clone(&self.config_save_lock);
+        let config = self.config.clone();
+        let path = config_path();
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _guard = save_lock
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if current_generation.load(Ordering::Acquire) != generation {
+                        return Ok(());
+                    }
+                    config.save(&path)
+                })
+                .await;
+            if let Err(error) = result {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.config_error = Some(error.to_string());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn apply_theme_preference(
@@ -2915,7 +3898,7 @@ impl Workspace {
     ) {
         self.apply_theme_preference(preference, cx);
         #[cfg(not(feature = "test-support"))]
-        self.save_config();
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -2926,7 +3909,7 @@ impl Workspace {
         self.config.language = language.code().to_owned();
         i18n::set_language(language);
         #[cfg(not(feature = "test-support"))]
-        crate::shell_integration::install_in_background(language);
+        self.sync_shell_integration(cx);
         self.query_input.update(cx, |input, cx| {
             input.set_placeholder(tr!("search.placeholder"), window, cx);
         });
@@ -2937,7 +3920,7 @@ impl Workspace {
             input.set_placeholder(tr!("search.exclude_placeholder"), window, cx);
         });
         #[cfg(not(feature = "test-support"))]
-        self.save_config();
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -2962,7 +3945,7 @@ impl Workspace {
         self.config.ocr.enabled = enabled;
         self.mark_recognition_index_stale();
         #[cfg(not(feature = "test-support"))]
-        self.save_config();
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -2991,7 +3974,7 @@ impl Workspace {
         }
         self.mark_recognition_index_stale();
         #[cfg(not(feature = "test-support"))]
-        self.save_config();
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -3002,7 +3985,7 @@ impl Workspace {
         self.config.media.transcription = enabled;
         self.mark_recognition_index_stale();
         #[cfg(not(feature = "test-support"))]
-        self.save_config();
+        self.save_config(cx);
         cx.notify();
     }
 
@@ -3013,22 +3996,74 @@ impl Workspace {
         self.config.media.transcription_language = language;
         self.mark_recognition_index_stale();
         #[cfg(not(feature = "test-support"))]
-        self.save_config();
+        self.save_config(cx);
         cx.notify();
     }
 
     fn set_document_theme_follow(&mut self, follow: bool, cx: &mut Context<Self>) {
         self.config.follow_document_theme = follow;
         #[cfg(not(feature = "test-support"))]
-        self.save_config();
+        self.save_config(cx);
         self.refresh_page_images(cx);
         cx.notify();
+    }
+
+    fn set_folder_context_menu(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.config.folder_context_menu == enabled {
+            return;
+        }
+        self.config.folder_context_menu = enabled;
+        self.shell_integration_error = None;
+        #[cfg(not(feature = "test-support"))]
+        {
+            self.save_config(cx);
+            self.sync_shell_integration(cx);
+        }
+        cx.notify();
+    }
+
+    #[cfg(not(feature = "test-support"))]
+    fn sync_shell_integration(&mut self, cx: &mut Context<Self>) {
+        let enabled = self.config.folder_context_menu;
+        let language = Language::from_config(&self.config.language);
+        let generation = self
+            .shell_integration_generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1);
+        let task_generation = Arc::clone(&self.shell_integration_generation);
+        let ui_generation = Arc::clone(&self.shell_integration_generation);
+        let shell_lock = Arc::clone(&self.shell_integration_lock);
+        let workspace = cx.entity().downgrade();
+        self._shell_integration_task = Some(cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let _guard = shell_lock
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    if task_generation.load(Ordering::Acquire) != generation {
+                        return None;
+                    }
+                    Some(crate::shell_integration::apply(enabled, language))
+                })
+                .await;
+            let Some(result) = result else {
+                return;
+            };
+            let _ = workspace.update(cx, |this, cx| {
+                if ui_generation.load(Ordering::Acquire) == generation {
+                    this.shell_integration_error = result.err();
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn cancel_active_search(&mut self) {
         if let Some(session) = self.session.take() {
             session.cancel();
         }
+        self.pending_model_search = None;
         self.active_query_id = None;
         self.visual_started = None;
         self.index_search_receiver = None;
@@ -3042,15 +4077,17 @@ impl Workspace {
     }
 
     fn reset_results(&mut self) {
-        self.groups.clear();
+        self.groups = Arc::new(Vec::new());
         self.rows.clear();
         self.selected_row = None;
         self.warning_count = 0;
     }
 
     fn is_searching(&self) -> bool {
-        matches!(self.phase, SearchPhase::Running)
-            || self.session.is_some()
+        matches!(
+            &self.phase,
+            SearchPhase::Running | SearchPhase::WaitingForModel(_)
+        ) || self.session.is_some()
             || self.visual_receiver.is_some()
             || self.index_search_receiver.is_some()
     }
@@ -3087,6 +4124,9 @@ impl Workspace {
         match &self.phase {
             SearchPhase::Idle => tr!("empty.open_hint").into(),
             SearchPhase::Running => tr!("status.searching").into(),
+            SearchPhase::WaitingForModel(category) => {
+                self.waiting_for_model_message(*category).into()
+            }
             SearchPhase::Finished(_) => tr!("empty.no_results").into(),
             SearchPhase::Cancelled => tr!("status.cancelled").into(),
             SearchPhase::Failed(message) => message.clone().into(),
@@ -3109,7 +4149,8 @@ impl Workspace {
         let language_menu_workspace = cx.entity().downgrade();
         let current_language = Language::from_config(&self.config.language);
         div()
-            .w(px(48.))
+            .w(px(ACTIVITY_BAR_WIDTH))
+            .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
@@ -3125,9 +4166,9 @@ impl Workspace {
                     .icon(IconName::Search)
                     .selected(self.screen == Screen::Search)
                     .tooltip(tr!("search.title"))
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         let _ = search_workspace.update(cx, |this, cx| {
-                            this.toggle_screen(Screen::Search, cx);
+                            this.toggle_screen(Screen::Search, window, cx);
                         });
                     }),
             )
@@ -3137,9 +4178,9 @@ impl Workspace {
                     .icon(IconName::File)
                     .selected(self.screen == Screen::Explorer)
                     .tooltip(tr!("nav.explorer"))
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         let _ = explorer_workspace.update(cx, |this, cx| {
-                            this.toggle_screen(Screen::Explorer, cx);
+                            this.toggle_screen(Screen::Explorer, window, cx);
                         });
                     }),
             )
@@ -3186,9 +4227,9 @@ impl Workspace {
                     .icon(IconName::Settings)
                     .selected(self.screen == Screen::Settings)
                     .tooltip(tr!("nav.settings"))
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         let _ = settings_workspace.update(cx, |this, cx| {
-                            this.toggle_screen(Screen::Settings, cx);
+                            this.toggle_screen(Screen::Settings, window, cx);
                         });
                     }),
             )
@@ -3201,7 +4242,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tree = workspace_scope_tree(&self.explorer_files);
+        let tree = workspace_tree(&self.explorer_files);
         let selected = match target {
             ScopePickerTarget::Include => self.include_scopes.clone(),
             ScopePickerTarget::Exclude => self.exclude_scopes.clone(),
@@ -3554,9 +4595,8 @@ impl Workspace {
         let workspace = cx.entity().downgrade();
         let open_workspace = cx.entity().downgrade();
         let summary = self.result_summary();
-        let rows_for_sizes = self.rows.clone();
-        let rows_for_render = self.rows.clone();
-        let groups = self.groups.clone();
+        let rows_for_render = Rc::new(self.rows.clone());
+        let groups = Arc::clone(&self.groups);
         let selected_row = self.selected_row;
         let results_scroll = self.results_scroll.clone();
         let searching = self.is_searching();
@@ -3602,7 +4642,7 @@ impl Workspace {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Close)
-                                        .tooltip(tr!("search.stop"))
+                                        .label(tr!("search.stop"))
                                         .on_click({
                                             let workspace = summary_workspace.clone();
                                             move |_, window, cx| {
@@ -3701,7 +4741,7 @@ impl Workspace {
                                 .into_any_element()
                         } else {
                             let row_sizes = Rc::new(
-                                rows_for_sizes
+                                rows_for_render
                                     .iter()
                                     .map(|row| {
                                         let height = match row {
@@ -3720,9 +4760,10 @@ impl Workspace {
                                     "results-list",
                                     row_sizes,
                                     move |_, visible_range, _, _| {
-                                    let workspace = workspace.clone();
-                                    visible_range
-                                        .map(|index| {
+                                        let workspace = workspace.clone();
+                                        let rows_for_render = Rc::clone(&rows_for_render);
+                                        visible_range
+                                            .map(|index| {
                                             let Some(row) = rows_for_render.get(index).copied()
                                             else {
                                                 return div().into_any_element();
@@ -3964,55 +5005,105 @@ impl Workspace {
             )
     }
 
+    fn render_search_mode_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let modes = [
+            (
+                MatchMode::Literal,
+                "search-mode-literal",
+                tr!("search.literal_short"),
+                tr!("search.literal"),
+            ),
+            (
+                MatchMode::Tokenized,
+                "search-mode-tokenized",
+                tr!("search.tokenized_short"),
+                tr!("search.tokenized"),
+            ),
+            (
+                MatchMode::Regex,
+                "search-mode-regex",
+                tr!("search.regex_short"),
+                tr!("search.regex"),
+            ),
+        ]
+        .into_iter()
+        .map(|(mode, id, label, description)| {
+            Button::new(id)
+                .label(label)
+                .accessibility_label(description.clone())
+                .tooltip(description)
+                .selected(self.match_mode == mode)
+        });
+        let workspace = cx.entity().downgrade();
+
+        ButtonGroup::new("search-mode-group")
+            .xsmall()
+            .outline()
+            .children(modes)
+            .on_click(move |clicked, _, cx| {
+                let Some(index) = clicked.first().copied() else {
+                    return;
+                };
+                let mode = match index {
+                    0 => MatchMode::Literal,
+                    1 => MatchMode::Tokenized,
+                    2 => MatchMode::Regex,
+                    _ => return,
+                };
+                let _ = workspace.update(cx, |this, cx| {
+                    this.set_search_mode(mode, cx);
+                });
+            })
+    }
+
     fn render_toggle_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let match_case = cx.entity().downgrade();
         let whole_word = match_case.clone();
-        let regex = match_case.clone();
 
         div()
             .flex()
-            .gap_1()
+            .items_center()
+            .gap_2()
             .child(
-                Button::new("match-case-toggle")
-                    .xsmall()
-                    .label("Aa")
-                    .accessibility_label(tr!("search.match_case"))
-                    .tooltip(tr!("search.match_case"))
-                    .selected(self.match_case)
-                    .on_click(move |_, _, cx| {
-                        let _ = match_case.update(cx, |this, cx| {
-                            this.match_case = !this.match_case;
-                            cx.notify();
-                        });
-                    }),
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(theme::muted_foreground())
+                    .child(tr!("search.mode")),
             )
+            .child(self.render_search_mode_switch(cx))
             .child(
-                Button::new("whole-word-toggle")
-                    .xsmall()
-                    .label("ab")
-                    .accessibility_label(tr!("search.whole_word"))
-                    .tooltip(tr!("search.whole_word"))
-                    .selected(self.whole_word)
-                    .on_click(move |_, _, cx| {
-                        let _ = whole_word.update(cx, |this, cx| {
-                            this.whole_word = !this.whole_word;
-                            cx.notify();
-                        });
-                    }),
-            )
-            .child(
-                Button::new("regex-toggle")
-                    .xsmall()
-                    .label(".*")
-                    .accessibility_label(tr!("search.regex"))
-                    .tooltip(tr!("search.regex"))
-                    .selected(self.regex)
-                    .on_click(move |_, _, cx| {
-                        let _ = regex.update(cx, |this, cx| {
-                            this.regex = !this.regex;
-                            cx.notify();
-                        });
-                    }),
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        Button::new("match-case-toggle")
+                            .xsmall()
+                            .label("Aa")
+                            .accessibility_label(tr!("search.match_case"))
+                            .tooltip(tr!("search.match_case"))
+                            .selected(self.match_case)
+                            .on_click(move |_, _, cx| {
+                                let _ = match_case.update(cx, |this, cx| {
+                                    this.match_case = !this.match_case;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        Button::new("whole-word-toggle")
+                            .xsmall()
+                            .label("ab")
+                            .accessibility_label(tr!("search.whole_word"))
+                            .tooltip(tr!("search.whole_word"))
+                            .selected(self.whole_word)
+                            .on_click(move |_, _, cx| {
+                                let _ = whole_word.update(cx, |this, cx| {
+                                    this.whole_word = !this.whole_word;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
             )
     }
 
@@ -4269,7 +5360,7 @@ impl Workspace {
             .collect::<Vec<_>>();
         let content = self
             .active_tab
-            .and_then(|index| self.tabs.get(index).cloned())
+            .and_then(|index| self.tabs.get(index))
             .map_or_else(
                 || self.render_empty_editor().into_any_element(),
                 |tab| self.render_document_content(tab, cx),
@@ -4285,7 +5376,9 @@ impl Workspace {
             .child(
                 div()
                     .id("tab-bar")
+                    .w_full()
                     .h(px(34.))
+                    .min_w(px(0.))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -4294,21 +5387,6 @@ impl Workspace {
                     .border_b_1()
                     .border_color(theme::panel_border())
                     .observe()
-                    .on_scroll(
-                        cx.listener(move |this, event: &gpui_kit::ScrollEvent, _, cx| {
-                            let delta = event.delta.pixel_delta(px(24.));
-                            if delta.x != px(0.) || delta.y == px(0.) {
-                                return;
-                            }
-                            let current = this.tabs_scroll.offset();
-                            let max_x = this.tabs_scroll.max_offset().x.min(px(0.));
-                            this.tabs_scroll.set_offset(point(
-                                (current.x + delta.y).clamp(max_x, px(0.)),
-                                px(0.),
-                            ));
-                            cx.notify();
-                        }),
-                    )
                     .children(tabs),
             )
             .child(content)
@@ -4341,24 +5419,17 @@ impl Workspace {
 
     fn render_document_content(
         &self,
-        tab: DocumentTab,
+        tab: &DocumentTab,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let highlight_query = self
-            .active_query
-            .clone()
-            .and_then(|query| CompiledQuery::compile(query).ok());
-        let selected_page = match tab.selected.as_ref().map(|selected| selected.location) {
-            Some(MatchLocation::PdfPage { page, .. })
-            | Some(MatchLocation::OfficePage { page, .. }) => page,
-            _ => tab.active_page,
-        };
-        let page = tab
-            .document
-            .pages
-            .iter()
-            .find(|page| page.page_number == selected_page)
-            .or_else(|| tab.document.pages.first());
+        if tab.loading {
+            return render_document_loading(tab, None);
+        }
+        if let Some(error) = tab.load_error.as_deref() {
+            return render_document_loading(tab, Some(error));
+        }
+        let highlight_query = self.active_compiled_query.as_ref();
+        let page = active_document_page(&tab.document, tab.active_page);
 
         match tab.document.viewer {
             ViewerKind::Image => {
@@ -4414,7 +5485,7 @@ impl Workspace {
                                     cx.notify();
                                 }),
                             )
-                            .child(tab.image_frame.clone().map_or_else(
+                            .child(tab.image().image_frame.clone().map_or_else(
                                 || {
                                     img(tab.path.clone())
                                         .object_fit(ObjectFit::Contain)
@@ -4441,300 +5512,22 @@ impl Workspace {
                     })
                     .into_any_element()
             }
-            ViewerKind::Audio | ViewerKind::Video => {
-                self.render_media_viewer(tab, cx).into_any_element()
-            }
-            ViewerKind::Table => self.render_table_viewer(&tab, page, highlight_query.as_ref(), cx),
+            ViewerKind::Audio | ViewerKind::Video => match &tab.session {
+                ViewerSession::Media(media) => {
+                    self.render_media_viewer(tab, media, cx).into_any_element()
+                }
+                _ => div()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme::muted_foreground())
+                    .child(tr!("status.viewer_unavailable"))
+                    .into_any_element(),
+            },
+            ViewerKind::Table => self.render_table_viewer(tab, page, highlight_query, cx),
             ViewerKind::Pdf | ViewerKind::Office => {
-                let page_number = page.map_or(1, |page| page.page_number);
-                let total_pages = tab.document.pages.len().max(1);
-                let (paper_width, paper_height) = page.map_or_else(
-                    || page_display_size(612.0, 792.0, tab.zoom),
-                    |page| page_display_size(page.width, page.height, tab.zoom),
-                );
-                let workspace_previous = cx.entity().downgrade();
-                let workspace_next = cx.entity().downgrade();
-                let workspace_zoom_out = cx.entity().downgrade();
-                let workspace_zoom_in = cx.entity().downgrade();
-                let copy_workspace = cx.entity().downgrade();
-                let select_workspace = cx.entity().downgrade();
-                let tab_index = self.active_tab;
-                let external_path = tab.path.clone();
-                let dark = theme::is_dark();
-                let has_rendered_image =
-                    tab.page_image
-                        .as_ref()
-                        .is_some_and(|(rendered_page, rendered_dark, _)| {
-                            *rendered_page == page_number && *rendered_dark == dark
-                        });
-                let object_overlays =
-                    render_page_selection_overlays(&tab, paper_width, paper_height);
-                let page_interaction: Option<gpui_kit::AnyElement> =
-                    has_rendered_image.then(|| {
-                        let pointer_prepaint = self.page_pointer.clone();
-                        let pointer_down = self.page_pointer.clone();
-                        let pointer_move = self.page_pointer.clone();
-                        let workspace_down = cx.entity().downgrade();
-                        let workspace_move = cx.entity().downgrade();
-                        let workspace_up = cx.entity().downgrade();
-                        let focus_down = self.viewer_focus.clone();
-                        let document_id_down = tab.document_id.clone();
-                        let document_id_move = tab.document_id.clone();
-                        let document_id_up = tab.document_id.clone();
-                        div()
-                            .id(format!(
-                                "page-object-layer-{}-{page_number}",
-                                tab.document_id
-                            ))
-                            .absolute()
-                            .left_0()
-                            .top_0()
-                            .size_full()
-                            .cursor_pointer()
-                            .on_prepaint(move |bounds, _, cx| {
-                                pointer_prepaint.update(cx, |state, _| state.bounds = bounds);
-                            })
-                            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                                window.focus(&focus_down, cx);
-                                let Some((x, y)) =
-                                    pointer_normalized(&pointer_down, event.position, cx)
-                                else {
-                                    return;
-                                };
-                                let additive = event.modifiers.shift
-                                    || event.modifiers.control
-                                    || event.modifiers.platform;
-                                let _ = workspace_down.update(cx, |this, cx| {
-                                    this.page_pointer_down(&document_id_down, x, y, additive, cx);
-                                });
-                            })
-                            .on_mouse_move(move |event, _, cx| {
-                                if event.pressed_button != Some(MouseButton::Left) {
-                                    return;
-                                }
-                                let Some((x, y)) =
-                                    pointer_normalized(&pointer_move, event.position, cx)
-                                else {
-                                    return;
-                                };
-                                let _ = workspace_move.update(cx, |this, cx| {
-                                    this.page_pointer_move(&document_id_move, x, y, cx);
-                                });
-                            })
-                            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                                let _ = workspace_up.update(cx, |this, cx| {
-                                    this.page_pointer_up(&document_id_up, cx);
-                                });
-                            })
-                            .observe()
-                            .into_any_element()
-                    });
-                let paper_content: gpui_kit::AnyElement =
-                    if let Some((rendered_page, rendered_dark, image)) = tab
-                        .page_image
-                        .as_ref()
-                        .filter(|(rendered_page, rendered_dark, _)| {
-                            *rendered_page == page_number && *rendered_dark == dark
-                        })
-                    {
-                        let _ = (rendered_page, rendered_dark);
-                        div()
-                            .id(format!(
-                                "rendered-page-image-{}-{page_number}",
-                                tab.document_id
-                            ))
-                            .observe()
-                            .size_full()
-                            .child(
-                                img(ImageSource::Render(image.clone()))
-                                    .object_fit(ObjectFit::Contain)
-                                    .size_full(),
-                            )
-                            .into_any_element()
-                    } else if let Some(error) = tab.render_error.clone() {
-                        let text = page.map(|page| page.text.clone()).unwrap_or_default();
-                        let lines =
-                            render_page_lines(&text, &tab, page_number, highlight_query.as_ref());
-                        div()
-                            .v_flex()
-                            .child(
-                                div()
-                                    .pb_3()
-                                    .text_xs()
-                                    .text_color(theme::warning())
-                                    .child(tr!("status.page_render_fallback", error = error)),
-                            )
-                            .children(lines)
-                            .into_any_element()
-                    } else {
-                        div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap_2()
-                            .text_color(theme::muted_foreground())
-                            .child(Spinner::new().xsmall())
-                            .child(tr!("status.page_rendering"))
-                            .into_any_element()
-                    };
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .min_h(px(0.))
-                    .v_flex()
-                    .track_focus(&self.viewer_focus)
-                    .key_context("DocumentViewer")
-                    .on_action(cx.listener(Self::copy_selection))
-                    .on_action(cx.listener(Self::select_all_viewer))
-                    .child(
-                        div()
-                            .h(px(36.))
-                            .px_3()
-                            .h_flex()
-                            .gap_2()
-                            .border_b_1()
-                            .border_color(theme::panel_border())
-                            .text_xs()
-                            .text_color(theme::muted_foreground())
-                            .child(
-                                Button::new("page-previous")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("−")
-                                    .on_click(move |_, _, cx| {
-                                        let _ = workspace_previous.update(cx, |this, cx| {
-                                            this.change_page(tab_index, false, cx);
-                                        });
-                                    }),
-                            )
-                            .child(format!("{page_number} / {total_pages}"))
-                            .child(
-                                Button::new("page-next")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("+")
-                                    .on_click(move |_, _, cx| {
-                                        let _ = workspace_next.update(cx, |this, cx| {
-                                            this.change_page(tab_index, true, cx);
-                                        });
-                                    }),
-                            )
-                            .child(
-                                Button::new("zoom-out")
-                                    .ghost()
-                                    .xsmall()
-                                    .label("−")
-                                    .on_click(move |_, _, cx| {
-                                        let _ = workspace_zoom_out.update(cx, |this, cx| {
-                                            this.change_zoom(tab_index, -0.1, cx);
-                                        });
-                                    }),
-                            )
-                            .child(format!("{:.0}%", tab.zoom * 100.0))
-                            .child(Button::new("zoom-in").ghost().xsmall().label("+").on_click(
-                                move |_, _, cx| {
-                                    let _ = workspace_zoom_in.update(cx, |this, cx| {
-                                        this.change_zoom(tab_index, 0.1, cx);
-                                    });
-                                },
-                            ))
-                            .child(div().flex_1())
-                            .when(!tab.selected_page_objects.is_empty(), |this| {
-                                this.child(div().id("page-selection-count").observe().child(tr!(
-                                    "viewer.selection_count",
-                                    count = tab.selected_page_objects.len()
-                                )))
-                            })
-                            .child(
-                                Button::new("copy-page-selection")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(IconName::Copy)
-                                    .tooltip(tr!("tooltip.copy_selection"))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.copy_active_selection(window, cx);
-                                    })),
-                            )
-                            .child(if matches!(tab.document.viewer, ViewerKind::Pdf) {
-                                tr!("viewer.pdf_page")
-                            } else {
-                                tr!("viewer.office_page")
-                            })
-                            .child(
-                                Button::new("open-document-external")
-                                    .ghost()
-                                    .xsmall()
-                                    .label(tr!("viewer.system_open"))
-                                    .on_click(move |_, _, _| {
-                                        let _ = open::that(&external_path);
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id(format!("page-viewer-{}", tab.document_id))
-                            .flex_1()
-                            .min_w(px(0.))
-                            .min_h(px(0.))
-                            .w_full()
-                            .self_start()
-                            .overflow_scrollbar()
-                            .id(format!("page-scroll-{}-{page_number}", tab.document_id))
-                            .p_6()
-                            .child(
-                                div()
-                                    .id(format!("page-paper-{}", tab.document_id))
-                                    .observe()
-                                    .mx_auto()
-                                    .relative()
-                                    .w(px(paper_width))
-                                    .when(
-                                        has_rendered_image || tab.render_error.is_none(),
-                                        |this| this.h(px(paper_height)),
-                                    )
-                                    .when(
-                                        !has_rendered_image && tab.render_error.is_some(),
-                                        |this| this.min_h(px(paper_height)).p_8(),
-                                    )
-                                    .bg(theme::paper())
-                                    .border_1()
-                                    .border_color(theme::panel_border())
-                                    .text_color(theme::paper_text())
-                                    .font_family(theme::UI_FONT_FAMILY)
-                                    .text_sm()
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            window.focus(&this.viewer_focus, cx);
-                                        }),
-                                    )
-                                    .child(paper_content)
-                                    .children(object_overlays)
-                                    .when_some(page_interaction, |this, layer| this.child(layer)),
-                            ),
-                    )
-                    .context_menu(move |menu, _, _| {
-                        let copy_workspace = copy_workspace.clone();
-                        let select_workspace = select_workspace.clone();
-                        menu.item(PopupMenuItem::new(tr!("copy.action")).on_click(
-                            move |_, window, cx| {
-                                let _ = copy_workspace.update(cx, |this, cx| {
-                                    this.copy_active_selection(window, cx);
-                                });
-                            },
-                        ))
-                        .item(
-                            PopupMenuItem::new(tr!("viewer.select_all")).on_click(
-                                move |_, window, cx| {
-                                    let _ = select_workspace.update(cx, |this, cx| {
-                                        this.select_all_active_viewer(window, cx);
-                                    });
-                                },
-                            ),
-                        )
-                    })
-                    .into_any_element()
+                self.render_paged_document_viewer(tab, highlight_query, cx)
             }
             ViewerKind::Text => {
                 let text = page.map(|page| page.text.clone()).unwrap_or_default();
@@ -4774,41 +5567,50 @@ impl Workspace {
                                     })),
                             ),
                     )
-                    .child(if let Some(view) = tab.text_view.clone() {
-                        if let Some(highlighter) = tab.text_highlighter.clone() {
-                            div()
-                                .id(format!("text-viewer-content-{}", tab.document_id))
-                                .flex_1()
-                                .min_h(px(0.))
-                                .child(
-                                    TextView::new(&view)
-                                        .selectable(true)
-                                        .scrollable(true)
-                                        .shared_code_block_highlighter(highlighter)
-                                        .size_full()
-                                        .bg(theme::editor())
-                                        .text_color(theme::foreground()),
-                                )
-                                .observe()
-                                .into_any_element()
-                        } else {
-                            div()
-                                .id(format!("text-viewer-content-{}", tab.document_id))
-                                .flex_1()
-                                .min_h(px(0.))
-                                .child(
-                                    TextView::new(&view)
-                                        .selectable(true)
-                                        .scrollable(true)
-                                        .size_full()
-                                        .bg(theme::editor())
-                                        .text_color(theme::foreground()),
-                                )
-                                .observe()
-                                .into_any_element()
+                    .child(if let Some(view) = tab.text().text_view.clone() {
+                        let mut text_view = TextView::new(&view)
+                            .selectable(true)
+                            .scrollable(true)
+                            .size_full()
+                            .bg(theme::editor())
+                            .text_color(theme::foreground());
+                        if let Some(highlighter) = tab.text().text_highlighter.clone() {
+                            text_view = text_view.shared_code_block_highlighter(highlighter);
                         }
+                        if tab.text().text_chunked {
+                            let component_theme = cx.theme();
+                            let style =
+                                TextViewStyle::from_theme(&gpui_kit::base::Theme::global(cx))
+                                    .with_foreground(component_theme.foreground)
+                                    .with_muted_foreground(component_theme.muted_foreground)
+                                    .with_link(component_theme.link)
+                                    .with_link_hover(component_theme.link_hover)
+                                    .with_selection(component_theme.selection)
+                                    .with_code_background(component_theme.muted)
+                                    .with_border(component_theme.border)
+                                    .with_dark(component_theme.is_dark())
+                                    .with_paragraph_gap(rems(0.))
+                                    .with_code_block(
+                                        StyleRefinement::default()
+                                            .px_4()
+                                            .py_0()
+                                            .border_0()
+                                            .rounded_none(),
+                                    );
+                            text_view = text_view
+                                .style(style)
+                                .code_block_actions(|_, _, _| gpui_kit::Empty)
+                                .py_3();
+                        }
+                        div()
+                            .id(format!("text-viewer-content-{}", tab.document_id))
+                            .flex_1()
+                            .min_h(px(0.))
+                            .child(text_view)
+                            .observe()
+                            .into_any_element()
                     } else {
-                        let lines = render_text_lines(&text, &tab, highlight_query.as_ref());
+                        let lines = render_text_lines(&text, tab, highlight_query);
                         div()
                             .flex_1()
                             .min_h(px(0.))
@@ -4851,7 +5653,716 @@ impl Workspace {
         }
     }
 
-    fn render_media_viewer(&self, tab: DocumentTab, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_paged_document_viewer(
+        &self,
+        tab: &DocumentTab,
+        highlight_query: Option<&CompiledQuery>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let tab_index = self.active_tab;
+        let active_page = active_document_page(&tab.document, tab.active_page)
+            .map_or(tab.active_page.max(1), |page| page.page_number);
+        let total_pages = tab.document.pages.len().max(1);
+        let continuous = document_uses_continuous_pages(tab);
+        let navigation_visible = continuous && tab.paged().document_navigation_visible;
+        let (slots, stream_extent) = document_page_layout(tab);
+        let visible_range = if continuous {
+            document_visible_page_range(tab)
+        } else {
+            active_page..=active_page
+        };
+        let render_start = if continuous {
+            visible_range.start().saturating_sub(1).max(1)
+        } else {
+            active_page
+        };
+        let render_end = if continuous {
+            visible_range
+                .end()
+                .saturating_add(1)
+                .min(u32::try_from(total_pages).unwrap_or(u32::MAX))
+        } else {
+            active_page
+        };
+        let page_elements = slots
+            .iter()
+            .filter(|slot| slot.page_number >= render_start && slot.page_number <= render_end)
+            .map(|slot| self.render_document_page_slot(tab, slot, highlight_query, cx))
+            .collect::<Vec<_>>();
+        let first_top = slots
+            .iter()
+            .find(|slot| slot.page_number == render_start)
+            .map_or(0.0, |slot| slot.top);
+        let last_bottom = slots
+            .iter()
+            .find(|slot| slot.page_number == render_end)
+            .map_or(first_top, |slot| slot.top + slot.height + DOCUMENT_PAGE_GAP);
+        let bottom_spacer = (stream_extent - last_bottom).max(0.0);
+        let workspace_previous = cx.entity().downgrade();
+        let workspace_next = cx.entity().downgrade();
+        let workspace_zoom_out = cx.entity().downgrade();
+        let workspace_zoom_in = cx.entity().downgrade();
+        let workspace_toggle_navigation = cx.entity().downgrade();
+        let workspace_open_navigation = cx.entity().downgrade();
+        let copy_workspace = cx.entity().downgrade();
+        let toolbar_copy_workspace = cx.entity().downgrade();
+        let select_workspace = cx.entity().downgrade();
+        let external_path = tab.path.clone();
+        let page_kind_label = if matches!(tab.document.viewer, ViewerKind::Pdf) {
+            tr!("viewer.pdf_page")
+        } else {
+            tr!("viewer.office_page")
+        };
+        let zoom_label = format!("{:.0}%", tab.paged().zoom * 100.0);
+        let paged = tab.paged();
+        let selection_count = paged
+            .page_text_selection
+            .as_ref()
+            .map(|selection| selection.end.saturating_sub(selection.start))
+            .unwrap_or(paged.selected_page_objects.len());
+        let selection_label =
+            (selection_count > 0).then(|| tr!("viewer.selection_count", count = selection_count));
+        let scroll_document_id = tab.document_id.clone();
+        let scroll_workspace = cx.entity().downgrade();
+        let wheel_workspace = cx.entity().downgrade();
+
+        let viewer_body = div()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .w_full()
+            .h_full()
+            .h_flex()
+            .items_stretch()
+            .when(navigation_visible, |this| {
+                this.child(self.render_document_navigation(tab, cx))
+            })
+            .when(continuous && !navigation_visible, |this| {
+                let open_label = tr!("viewer.open_page_navigation");
+                this.child(
+                    div()
+                        .id(format!("collapsed-document-navigation-{}", tab.document_id))
+                        .observe()
+                        .w(rems(2.25))
+                        .h_full()
+                        .flex_shrink_0()
+                        .v_flex()
+                        .items_center()
+                        .pt_2()
+                        .bg(theme::sidebar())
+                        .border_r_1()
+                        .border_color(theme::panel_border())
+                        .child(
+                            Button::new("open-document-navigation")
+                                .outline()
+                                .small()
+                                .icon(AssetsIconName::LayoutPanelLeft)
+                                .tooltip(open_label.clone())
+                                .accessibility_label(open_label)
+                                .on_click(move |_, _, cx| {
+                                    let _ = workspace_open_navigation.update(cx, |this, cx| {
+                                        this.toggle_document_navigation(tab_index, cx);
+                                    });
+                                }),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .child(
+                        div()
+                            .id(format!("page-viewer-{}", tab.document_id))
+                            .observe()
+                            .size_full()
+                            .track_scroll(&tab.viewer_scroll)
+                            .overflow_scroll()
+                            .on_scroll(move |event, window, cx| {
+                                if event.modifiers.control {
+                                    let vertical_delta =
+                                        event.delta.pixel_delta(window.line_height()).y;
+                                    let delta = if vertical_delta > px(0.) {
+                                        DOCUMENT_ZOOM_STEP
+                                    } else if vertical_delta < px(0.) {
+                                        -DOCUMENT_ZOOM_STEP
+                                    } else {
+                                        return;
+                                    };
+                                    let _ = wheel_workspace.update(cx, |this, cx| {
+                                        this.change_zoom(tab_index, delta, cx);
+                                    });
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                let document_id = scroll_document_id.clone();
+                                let _ = scroll_workspace.update(cx, |this, cx| {
+                                    this.sync_document_scroll(&document_id, cx);
+                                });
+                            })
+                            .child(
+                                div()
+                                    .v_flex()
+                                    .w_full()
+                                    .child(div().w_full().h(px(first_top)))
+                                    .children(page_elements)
+                                    .child(div().w_full().h(px(bottom_spacer))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(format!("page-scrollbar-{}", tab.document_id))
+                            .observe()
+                            .absolute()
+                            .inset_0()
+                            .child(
+                                Scrollbar::new(&tab.viewer_scroll)
+                                    .id(format!("page-scrollbar-core-{}", tab.document_id))
+                                    .axis(ScrollbarAxis::Both)
+                                    .mode(ScrollbarMode::Scrolling),
+                            ),
+                    ),
+            );
+
+        div()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .v_flex()
+            .track_focus(&self.viewer_focus)
+            .key_context("DocumentViewer")
+            .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(Self::select_all_viewer))
+            .child(
+                div()
+                    .h(px(36.))
+                    .w_full()
+                    .flex_shrink_0()
+                    .border_b_1()
+                    .border_color(theme::panel_border())
+                    .child(container_query(move |size, window, _| {
+                        let compact = size.width < rems(40.).to_pixels(window.rem_size());
+                        let external_label = tr!("viewer.system_open");
+                        let open_external = if compact {
+                            Button::new("open-document-external")
+                                .ghost()
+                                .xsmall()
+                                .flex_shrink_0()
+                                .icon(IconName::ExternalLink)
+                                .tooltip(external_label.clone())
+                                .accessibility_label(external_label)
+                        } else {
+                            Button::new("open-document-external")
+                                .ghost()
+                                .xsmall()
+                                .flex_shrink_0()
+                                .label(external_label)
+                        };
+                        let navigation_action_label = if navigation_visible {
+                            tr!("viewer.page_navigation")
+                        } else {
+                            tr!("viewer.open_page_navigation")
+                        };
+                        let toggle_navigation = Button::new("toggle-document-navigation")
+                            .ghost()
+                            .xsmall()
+                            .flex_shrink_0()
+                            .icon(AssetsIconName::LayoutPanelLeft)
+                            .selected(navigation_visible)
+                            .tooltip(navigation_action_label.clone())
+                            .accessibility_label(navigation_action_label.clone())
+                            .on_click(move |_, _, cx| {
+                                let _ = workspace_toggle_navigation.update(cx, |this, cx| {
+                                    this.toggle_document_navigation(tab_index, cx);
+                                });
+                            });
+                        let toggle_navigation = if compact {
+                            toggle_navigation
+                        } else {
+                            toggle_navigation.label(navigation_action_label)
+                        };
+
+                        div()
+                            .size_full()
+                            .px_3()
+                            .h_flex()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(theme::muted_foreground())
+                            .when(continuous, |this| this.child(toggle_navigation))
+                            .child(
+                                Button::new("page-previous")
+                                    .ghost()
+                                    .xsmall()
+                                    .flex_shrink_0()
+                                    .label("−")
+                                    .disabled(active_page <= 1)
+                                    .on_click(move |_, _, cx| {
+                                        let _ = workspace_previous.update(cx, |this, cx| {
+                                            this.change_page(tab_index, false, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("page-position-label")
+                                    .observe()
+                                    .flex_shrink_0()
+                                    .aria_label(format!("{active_page} / {total_pages}"))
+                                    .child(format!("{active_page} / {total_pages}")),
+                            )
+                            .child(
+                                Button::new("page-next")
+                                    .ghost()
+                                    .xsmall()
+                                    .flex_shrink_0()
+                                    .label("+")
+                                    .disabled(
+                                        active_page
+                                            >= u32::try_from(total_pages).unwrap_or(u32::MAX),
+                                    )
+                                    .on_click(move |_, _, cx| {
+                                        let _ = workspace_next.update(cx, |this, cx| {
+                                            this.change_page(tab_index, true, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("zoom-out")
+                                    .ghost()
+                                    .xsmall()
+                                    .flex_shrink_0()
+                                    .label("−")
+                                    .on_click(move |_, _, cx| {
+                                        let _ = workspace_zoom_out.update(cx, |this, cx| {
+                                            this.change_zoom(tab_index, -DOCUMENT_ZOOM_STEP, cx);
+                                        });
+                                    }),
+                            )
+                            .child(div().flex_shrink_0().child(zoom_label))
+                            .child(
+                                Button::new("zoom-in")
+                                    .ghost()
+                                    .xsmall()
+                                    .flex_shrink_0()
+                                    .label("+")
+                                    .on_click(move |_, _, cx| {
+                                        let _ = workspace_zoom_in.update(cx, |this, cx| {
+                                            this.change_zoom(tab_index, DOCUMENT_ZOOM_STEP, cx);
+                                        });
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .h_flex()
+                                    .justify_end()
+                                    .when_some(selection_label, |this, label| {
+                                        this.child(
+                                            div()
+                                                .id("page-selection-count")
+                                                .observe()
+                                                .min_w(px(0.))
+                                                .truncate()
+                                                .child(label),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                Button::new("copy-page-selection")
+                                    .ghost()
+                                    .xsmall()
+                                    .flex_shrink_0()
+                                    .icon(IconName::Copy)
+                                    .tooltip(tr!("tooltip.copy_selection"))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = toolbar_copy_workspace.update(cx, |this, cx| {
+                                            this.copy_active_selection(window, cx);
+                                        });
+                                    }),
+                            )
+                            .when(!compact, |this| this.child(page_kind_label))
+                            .child(open_external.on_click(move |_, _, _| {
+                                let _ = open::that(&external_path);
+                            }))
+                    })),
+            )
+            .child(viewer_body)
+            .context_menu(move |menu, _, _| {
+                let copy_workspace = copy_workspace.clone();
+                let select_workspace = select_workspace.clone();
+                menu.item(
+                    PopupMenuItem::new(tr!("copy.action")).on_click(move |_, window, cx| {
+                        let _ = copy_workspace.update(cx, |this, cx| {
+                            this.copy_active_selection(window, cx);
+                        });
+                    }),
+                )
+                .item(PopupMenuItem::new(tr!("viewer.select_all")).on_click(
+                    move |_, window, cx| {
+                        let _ = select_workspace.update(cx, |this, cx| {
+                            this.select_all_active_viewer(window, cx);
+                        });
+                    },
+                ))
+            })
+            .into_any_element()
+    }
+
+    fn render_document_navigation(
+        &self,
+        tab: &DocumentTab,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let tab_index = self.active_tab;
+        let navigation_workspace = cx.entity().downgrade();
+        let navigation_tree = tab.paged().document_navigation_tree.clone();
+        let navigation_list = Tree::new(
+            &tab.paged().document_navigation_tree,
+            move |_, entry, _, _, _| {
+                let is_folder = entry.is_folder();
+                let expanded = entry.is_expanded();
+                let depth = entry.depth().min(12);
+                let item_id = entry.item().id.clone();
+                let label = entry.item().label.clone();
+                let page = document_navigation_page_from_id(item_id.as_ref());
+                let workspace = navigation_workspace.clone();
+                let focus_tree = navigation_tree.clone();
+                let disclosure = if is_folder {
+                    div()
+                        .size(rems(1.))
+                        .flex_shrink_0()
+                        .h_flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            Icon::new(if expanded {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .xsmall()
+                            .text_color(theme::muted_foreground()),
+                        )
+                } else {
+                    div().size(rems(1.)).flex_shrink_0()
+                };
+                ListItem::new(item_id.clone())
+                    .h(rems(1.75))
+                    .py_0()
+                    .pl(rems(0.5 + depth as f32 * 0.75))
+                    .pr(rems(0.75))
+                    .child(
+                        div()
+                            .h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1()
+                            .child(disclosure)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(theme::foreground())
+                                    .child(label),
+                            )
+                            .when_some(page, |row, page_number| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .text_color(theme::muted_foreground())
+                                        .child(page_number.to_string()),
+                                )
+                            }),
+                    )
+                    .on_click(move |_, window, cx| {
+                        focus_tree.update(cx, |tree, cx| tree.focus(window, cx));
+                        let Some(page_number) = page else {
+                            return;
+                        };
+                        let _ = workspace.update(cx, |this, cx| {
+                            if let Some(tab_index) = tab_index {
+                                this.go_to_document_page(tab_index, page_number, cx);
+                            }
+                        });
+                    })
+            },
+        )
+        .size_full();
+        let toggle_workspace = cx.entity().downgrade();
+        let navigation_label = tr!("viewer.page_navigation");
+
+        div()
+            .id(format!("document-navigation-{}", tab.document_id))
+            .observe()
+            .w(px(DOCUMENT_NAVIGATION_WIDTH))
+            .h_full()
+            .min_h(px(0.))
+            .flex_shrink_0()
+            .v_flex()
+            .bg(theme::sidebar())
+            .border_r_1()
+            .border_color(theme::panel_border())
+            .child(
+                div()
+                    .h(px(36.))
+                    .flex_shrink_0()
+                    .h_flex()
+                    .justify_between()
+                    .px_3()
+                    .border_b_1()
+                    .border_color(theme::panel_border())
+                    .text_xs()
+                    .text_color(theme::foreground())
+                    .child(navigation_label)
+                    .child(
+                        Button::new("close-document-navigation")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Close)
+                            .tooltip(tr!("viewer.hide_page_navigation"))
+                            .accessibility_label(tr!("viewer.hide_page_navigation"))
+                            .on_click(move |_, _, cx| {
+                                let _ = toggle_workspace.update(cx, |this, cx| {
+                                    this.toggle_document_navigation(tab_index, cx);
+                                });
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .child(navigation_list),
+            )
+            .into_any_element()
+    }
+
+    fn render_document_page_slot(
+        &self,
+        tab: &DocumentTab,
+        slot: &DocumentPageSlot,
+        highlight_query: Option<&CompiledQuery>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let page_number = slot.page_number;
+        let page = tab
+            .document
+            .pages
+            .iter()
+            .find(|page| page.page_number == page_number);
+        let dark = theme::is_dark();
+        let dpi = document_page_dpi(tab.paged().zoom);
+        let rendered = tab
+            .paged()
+            .rendered_pages
+            .get(&page_number)
+            .filter(|rendered| rendered.dark == dark && rendered.dpi == dpi);
+        let active = tab.active_page == page_number;
+        let highlight_overlays = if active {
+            highlight_query.map_or_else(Vec::new, |query| {
+                render_page_highlight_overlays(tab, query, slot.width, slot.height)
+            })
+        } else {
+            Vec::new()
+        };
+        let object_overlays = if active {
+            render_page_selection_overlays(tab, slot.width, slot.height)
+        } else {
+            Vec::new()
+        };
+        let focus_workspace = cx.entity().downgrade();
+        let paper_focus = self.viewer_focus.clone();
+        let document_id = tab.document_id.clone();
+        let page_object_layer = rendered
+            .filter(|rendered| rendered.objects.is_some())
+            .map(|_| {
+                let pointer_bounds = Rc::new(Cell::new(Bounds::default()));
+                let bounds_prepaint = pointer_bounds.clone();
+                let pointer_down = pointer_bounds.clone();
+                let pointer_move = pointer_bounds.clone();
+                let pointer_up = pointer_bounds.clone();
+                let workspace_down = cx.entity().downgrade();
+                let workspace_move = cx.entity().downgrade();
+                let workspace_up = cx.entity().downgrade();
+                let focus_down = self.viewer_focus.clone();
+                let document_id_down = tab.document_id.clone();
+                let document_id_move = tab.document_id.clone();
+                let document_id_up = tab.document_id.clone();
+                div()
+                    .id(format!(
+                        "page-object-layer-{}-{page_number}",
+                        tab.document_id
+                    ))
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .size_full()
+                    .cursor_pointer()
+                    .on_prepaint(move |bounds, _, _| {
+                        bounds_prepaint.set(bounds);
+                    })
+                    .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                        window.focus(&focus_down, cx);
+                        let Some((x, y)) = pointer_normalized_bounds(&pointer_down, event.position)
+                        else {
+                            return;
+                        };
+                        let additive = event.modifiers.shift
+                            || event.modifiers.control
+                            || event.modifiers.platform;
+                        let follow_links = event.modifiers.control || event.modifiers.platform;
+                        let _ = workspace_down.update(cx, |this, cx| {
+                            this.page_pointer_down(
+                                &document_id_down,
+                                page_number,
+                                (x, y),
+                                additive,
+                                follow_links,
+                                cx,
+                            );
+                        });
+                    })
+                    .on_mouse_move(move |event, _, cx| {
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            return;
+                        }
+                        let Some((x, y)) = pointer_normalized_bounds(&pointer_move, event.position)
+                        else {
+                            return;
+                        };
+                        let _ = workspace_move.update(cx, |this, cx| {
+                            this.page_pointer_move(&document_id_move, page_number, x, y, cx);
+                        });
+                    })
+                    .on_mouse_up(MouseButton::Left, move |event, _, cx| {
+                        let Some((x, y)) = pointer_normalized_bounds(&pointer_up, event.position)
+                        else {
+                            return;
+                        };
+                        let follow_links = event.modifiers.control || event.modifiers.platform;
+                        let _ = workspace_up.update(cx, |this, cx| {
+                            this.page_pointer_up(
+                                &document_id_up,
+                                page_number,
+                                x,
+                                y,
+                                follow_links,
+                                cx,
+                            );
+                        });
+                    })
+                    .observe()
+                    .into_any_element()
+            });
+        let paper_content: gpui_kit::AnyElement = if let Some(rendered) = rendered {
+            div()
+                .id(format!(
+                    "rendered-page-image-{}-{page_number}",
+                    tab.document_id
+                ))
+                .observe()
+                .size_full()
+                .child(
+                    img(ImageSource::Render(rendered.image.clone()))
+                        .object_fit(ObjectFit::Contain)
+                        .size_full(),
+                )
+                .into_any_element()
+        } else if let Some(error) = tab.paged().page_errors.get(&page_number) {
+            let text = page.map(|page| page.text.clone()).unwrap_or_default();
+            let lines = render_page_lines(&text, tab, page_number, highlight_query);
+            div()
+                .id(format!(
+                    "page-render-fallback-{}-{page_number}",
+                    tab.document_id
+                ))
+                .observe()
+                .v_flex()
+                .p_8()
+                .child(
+                    div()
+                        .pb_3()
+                        .text_xs()
+                        .text_color(theme::warning())
+                        .child(tr!("status.page_render_fallback", error = error.clone())),
+                )
+                .children(lines)
+                .into_any_element()
+        } else {
+            div()
+                .id(format!(
+                    "page-render-placeholder-{}-{page_number}",
+                    tab.document_id
+                ))
+                .observe()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(theme::muted_foreground())
+                .child(Spinner::new().xsmall())
+                .child(tr!("status.page_rendering"))
+                .into_any_element()
+        };
+        let paper_id = if page_number == 1 {
+            format!("page-paper-{}", tab.document_id)
+        } else {
+            format!("page-paper-{}-{page_number}", tab.document_id)
+        };
+
+        div()
+            .id(format!("page-slot-{}-{page_number}", tab.document_id))
+            .w(px(slot.width + DOCUMENT_PAGE_SIDE_PADDING * 2.0))
+            .px(px(DOCUMENT_PAGE_SIDE_PADDING))
+            .mx_auto()
+            .pb(px(DOCUMENT_PAGE_GAP))
+            .child(
+                div()
+                    .id(paper_id)
+                    .observe()
+                    .relative()
+                    .w(px(slot.width))
+                    .h(px(slot.height))
+                    .overflow_hidden()
+                    .bg(theme::paper())
+                    .border_1()
+                    .border_color(theme::panel_border())
+                    .text_color(theme::paper_text())
+                    .font_family(theme::UI_FONT_FAMILY)
+                    .text_sm()
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        window.focus(&paper_focus, cx);
+                        let document_id = document_id.clone();
+                        let _ = focus_workspace.update(cx, |this, cx| {
+                            this.activate_document_page(&document_id, page_number, cx);
+                        });
+                    })
+                    .child(paper_content)
+                    .children(highlight_overlays)
+                    .children(object_overlays)
+                    .when_some(page_object_layer, |this, layer| this.child(layer)),
+            )
+            .into_any_element()
+    }
+
+    fn render_media_viewer(
+        &self,
+        tab: &DocumentTab,
+        media: &MediaSession,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let selected_range = tab.selected.as_ref().and_then(|selected| {
             if let MatchLocation::MediaRange { start_ms, end_ms } = selected.location {
                 Some((start_ms, end_ms))
@@ -4865,25 +6376,25 @@ impl Workspace {
             tr!("viewer.video_content")
         };
         let external_path = tab.path.clone();
-        let duration_ms = tab.media_duration_ms;
+        let duration_ms = media.media_duration_ms;
         let progress = duration_ms
             .filter(|duration| *duration > 0)
             .map_or(0.0, |duration| {
-                (tab.media_position_ms as f32 / duration as f32).clamp(0.0, 1.0)
+                (media.media_position_ms as f32 / duration as f32).clamp(0.0, 1.0)
             });
         let is_video = tab.document.viewer == ViewerKind::Video;
         let toggle_document_id = tab.document_id.clone();
         let restart_document_id = tab.document_id.clone();
         let surface_document_id = tab.document_id.clone();
         let progress_document_id = tab.document_id.clone();
-        let progress_state = tab.media_seek.clone();
+        let progress_state = media.media_seek.clone();
         let toggle_workspace = cx.entity().downgrade();
         let restart_workspace = cx.entity().downgrade();
         let surface_workspace = cx.entity().downgrade();
         let progress_workspace = cx.entity().downgrade();
         let segments = tab.document.media_segments.clone();
         let segment_document_id = tab.document_id.clone();
-        let current_position = tab.media_position_ms;
+        let current_position = media.media_position_ms;
         let copy_workspace = cx.entity().downgrade();
         div()
             .flex_1()
@@ -4970,7 +6481,7 @@ impl Workspace {
                             .text_3xl()
                             .text_color(theme::muted_foreground())
                             .child(if is_video {
-                                tab.video_frame.clone().map_or_else(
+                                media.video_frame.clone().map_or_else(
                                     || {
                                         div()
                                             .id("video-frame")
@@ -5021,7 +6532,7 @@ impl Workspace {
                                     .gap_2()
                                     .child(
                                         Button::new("media-toggle")
-                                            .label(if tab.media_playing {
+                                            .label(if media.media_playing {
                                                 tr!("common.pause")
                                             } else {
                                                 tr!("common.play")
@@ -5051,7 +6562,7 @@ impl Workspace {
                                             .observe()
                                             .aria_label(format!(
                                                 "{} / {}",
-                                                format_timecode(tab.media_position_ms),
+                                                format_timecode(media.media_position_ms),
                                                 duration_ms.map_or_else(
                                                     || "--:--".to_owned(),
                                                     format_timecode
@@ -5059,7 +6570,7 @@ impl Workspace {
                                             ))
                                             .child(format!(
                                                 "{} / {}",
-                                                format_timecode(tab.media_position_ms),
+                                                format_timecode(media.media_position_ms),
                                                 duration_ms.map_or_else(
                                                     || "--:--".to_owned(),
                                                     format_timecode
@@ -5176,7 +6687,7 @@ impl Workspace {
                                     )
                                     .observe(),
                             )
-                            .when_some(tab.media_error.clone(), |this, error| {
+                            .when_some(media.media_error.clone(), |this, error| {
                                 this.child(
                                     div()
                                         .id("media-error")
@@ -5276,7 +6787,7 @@ impl Workspace {
         let title = table_viewer_label(&tab.path);
         let structured = page.and_then(|page| page.table.as_ref());
         let sheet_name = structured.map(|table| table.name().to_owned());
-        let geometry = table_hit_grid(page, &tab.table_column_widths, &tab.table_row_heights);
+        let geometry = tab.table_geometry();
         let table_size = geometry
             .as_ref()
             .map(|geometry| {
@@ -5385,7 +6896,9 @@ impl Workspace {
             )
         };
         let selection_count = tab
-            .table_selection
+            .session
+            .table()
+            .and_then(TableSession::selection)
             .zip(geometry.as_ref())
             .map(|(selection, geometry)| selection_cell_count(selection, geometry))
             .unwrap_or(0);
@@ -5500,8 +7013,10 @@ impl Workspace {
     ) -> Vec<gpui_kit::AnyElement> {
         let mut handles = Vec::new();
         let active = tab
-            .table_resize_origin
-            .filter(|origin| origin.page_number == page_number);
+            .session
+            .table()
+            .and_then(TableSession::resize_origin)
+            .filter(|origin| origin.page_number() == page_number);
         let table_width = geometry.column_edges.last().copied().unwrap_or(0.0);
         for (position, column_index) in geometry.column_indices.iter().copied().enumerate() {
             let Some(&right_edge) = geometry.column_edges.get(position + 1) else {
@@ -5517,7 +7032,7 @@ impl Workspace {
             }
             .min((table_width - TABLE_RESIZE_HANDLE_SIZE).max(0.0));
             let is_active = active.is_some_and(|origin| {
-                origin.axis == TableResizeAxis::Column && origin.index == column_index
+                origin.axis() == TableResizeAxis::Column && origin.index() == column_index
             });
             let focus_up = self.viewer_focus.clone();
             let focus_up_out = self.viewer_focus.clone();
@@ -5527,12 +7042,12 @@ impl Workspace {
             let document_id_down = tab.document_id.clone();
             let document_id_up = tab.document_id.clone();
             let document_id_up_out = tab.document_id.clone();
-            let drag = TableResizeDrag {
-                document_id: tab.document_id.clone(),
+            let drag = TableResizeDrag::new(
+                tab.document_id.clone(),
                 page_number,
-                axis: TableResizeAxis::Column,
-                index: column_index,
-            };
+                TableResizeAxis::Column,
+                column_index,
+            );
             handles.push(
                 div()
                     .id(format!(
@@ -5554,13 +7069,13 @@ impl Workspace {
                     })
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                         let document_id = document_id_down.clone();
-                        let origin = TableResizeOrigin {
+                        let origin = TableResizeOrigin::new(
                             page_number,
-                            axis: TableResizeAxis::Column,
-                            index: column_index,
-                            start_position: f32::from(event.position.x),
-                            start_size: width,
-                        };
+                            TableResizeAxis::Column,
+                            column_index,
+                            f32::from(event.position.x),
+                            width,
+                        );
                         let _ = workspace_down.update(cx, |this, _| {
                             this.begin_table_resize(&document_id, origin);
                         });
@@ -5602,7 +7117,7 @@ impl Workspace {
             }
             .min((table_height - TABLE_RESIZE_HANDLE_SIZE).max(0.0));
             let is_active = active.is_some_and(|origin| {
-                origin.axis == TableResizeAxis::Row && origin.index == row_index
+                origin.axis() == TableResizeAxis::Row && origin.index() == row_index
             });
             let focus_up = self.viewer_focus.clone();
             let focus_up_out = self.viewer_focus.clone();
@@ -5612,12 +7127,12 @@ impl Workspace {
             let document_id_down = tab.document_id.clone();
             let document_id_up = tab.document_id.clone();
             let document_id_up_out = tab.document_id.clone();
-            let drag = TableResizeDrag {
-                document_id: tab.document_id.clone(),
+            let drag = TableResizeDrag::new(
+                tab.document_id.clone(),
                 page_number,
-                axis: TableResizeAxis::Row,
-                index: row_index,
-            };
+                TableResizeAxis::Row,
+                row_index,
+            );
             handles.push(
                 div()
                     .id(format!("table-row-resize-{}-{row_index}", tab.document_id))
@@ -5636,13 +7151,13 @@ impl Workspace {
                     })
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
                         let document_id = document_id_down.clone();
-                        let origin = TableResizeOrigin {
+                        let origin = TableResizeOrigin::new(
                             page_number,
-                            axis: TableResizeAxis::Row,
-                            index: row_index,
-                            start_position: f32::from(event.position.y),
-                            start_size: height,
-                        };
+                            TableResizeAxis::Row,
+                            row_index,
+                            f32::from(event.position.y),
+                            height,
+                        );
                         let _ = workspace_down.update(cx, |this, _| {
                             this.begin_table_resize(&document_id, origin);
                         });
@@ -5675,83 +7190,329 @@ impl Workspace {
         let Some(tab_index) = tab_index else {
             return;
         };
-        let Some(tab) = self.tabs.get_mut(tab_index) else {
+        let Some(tab) = self.tabs.get(tab_index) else {
             return;
         };
         if !matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office) {
             return;
         }
-        let document_id = tab.document_id.clone();
-        let pdf_path = tab.path.clone();
-        let page_number = tab.active_page.max(1);
-        let dpi = (144.0 * tab.zoom).round().clamp(72.0, 360.0) as u32;
-        let viewer = tab.document.viewer;
-        tab.render_error = None;
+        let dark = theme::is_dark();
+        let dpi = document_page_dpi(tab.paged().zoom);
+        let generation = tab.paged().page_render_generation;
+        let mut pages = vec![tab.active_page.max(1)];
+        if document_uses_continuous_pages(tab) {
+            let visible = document_visible_page_range(tab);
+            pages.extend(visible);
+        }
+        let valid_pages = tab
+            .document
+            .pages
+            .iter()
+            .map(|page| page.page_number)
+            .collect::<BTreeSet<_>>();
+        let wanted_pages = pages.iter().copied().collect::<BTreeSet<_>>();
+        self.page_render_queue
+            .retain(|(queued_document, page_number, queued_generation)| {
+                queued_document != &tab.document_id
+                    || (*queued_generation == generation && wanted_pages.contains(page_number))
+            });
+        let mut queued = BTreeSet::new();
+        for page_number in pages {
+            if !valid_pages.contains(&page_number)
+                || tab.paged().page_errors.contains_key(&page_number)
+                || self.page_render_queue.contains(&(
+                    tab.document_id.clone(),
+                    page_number,
+                    generation,
+                ))
+                || self.page_render_receiver.as_ref().is_some_and(|request| {
+                    request.document_id == tab.document_id
+                        && request.page_number == page_number
+                        && request.generation == generation
+                        && request.dark == dark
+                        && request.dpi == dpi
+                })
+                || !queued.insert(page_number)
+            {
+                continue;
+            }
+            let rendered = tab
+                .paged()
+                .rendered_pages
+                .get(&page_number)
+                .is_some_and(|rendered| rendered.dark == dark && rendered.dpi == dpi);
+            if rendered {
+                continue;
+            }
+            self.page_render_queue
+                .push_back((tab.document_id.clone(), page_number, generation));
+        }
+        self.spawn_next_page_render(cx);
+    }
+
+    fn sync_document_scroll(&mut self, document_id: &DocumentId, cx: &mut Context<Self>) {
+        self.document_page_scroll_sequence = self.document_page_scroll_sequence.wrapping_add(1);
+        let Some(tab_index) = self
+            .tabs
+            .iter()
+            .position(|tab| &tab.document_id == document_id)
+        else {
+            return;
+        };
+        let dark = theme::is_dark();
+        let mut changed = false;
+        let continuous = document_uses_continuous_pages(&self.tabs[tab_index]);
+        if !continuous {
+            return;
+        }
+        let (visible, active) = {
+            let tab = &self.tabs[tab_index];
+            (
+                document_visible_page_range(tab),
+                document_active_page_at_viewport(tab),
+            )
+        };
+        if let Some(tab) = self.tabs.get_mut(tab_index) {
+            let paged = tab.paged_mut();
+            if paged.visible_pages != visible {
+                paged.visible_pages = visible;
+                changed = true;
+            }
+            if tab.active_page != active {
+                set_active_document_page(tab, active, dark);
+                changed = true;
+            }
+        }
+        let queued_before = self.page_render_queue.len();
+        self.start_page_render(Some(tab_index), cx);
+        if self.page_render_queue.len() != queued_before {
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn spawn_next_page_render(&mut self, cx: &mut Context<Self>) {
+        if self.page_render_receiver.is_some() {
+            return;
+        }
         let cache_dir = app_data_dir().join("cache").join("pages");
-        let (sender, receiver) = std::sync::mpsc::channel();
-        self.page_render_receiver = Some((document_id, page_number, receiver));
-        std::thread::Builder::new()
-            .name("find-plus-pdf-page".to_owned())
-            .spawn(move || {
-                let result = match viewer {
-                    ViewerKind::Pdf => render_pdf_page(&pdf_path, page_number, dpi, &cache_dir)
-                        .map_err(|error| error.to_string())
-                        .map(|path| PageRenderOutcome {
-                            objects: extract_pdf_page_objects(&path, page_number).ok(),
-                            path,
-                        }),
-                    ViewerKind::Office => {
-                        render_office_page(&pdf_path, page_number, dpi, &cache_dir)
-                            .map_err(|error| error.to_string())
-                            .map(|path| PageRenderOutcome {
-                                objects: extract_office_page_objects(
-                                    &pdf_path,
+        while let Some((document_id, page_number, generation)) = self.page_render_queue.pop_front()
+        {
+            let Some(tab_index) = self
+                .tabs
+                .iter()
+                .position(|tab| tab.document_id == document_id)
+            else {
+                continue;
+            };
+            let dark = theme::is_dark();
+            let dpi = document_page_dpi(self.tabs[tab_index].paged().zoom);
+            let Some((pdf_path, viewer, page_source)) = ({
+                let tab = &self.tabs[tab_index];
+                let rendered = tab
+                    .paged()
+                    .rendered_pages
+                    .get(&page_number)
+                    .is_some_and(|page| page.dark == dark && page.dpi == dpi);
+                if tab.loading
+                    || tab.paged().page_render_generation != generation
+                    || rendered
+                    || tab.paged().page_errors.contains_key(&page_number)
+                    || !matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office)
+                    || !tab
+                        .document
+                        .pages
+                        .iter()
+                        .any(|page| page.page_number == page_number)
+                {
+                    None
+                } else {
+                    Some((
+                        tab.path.clone(),
+                        tab.document.viewer,
+                        tab.document
+                            .pages
+                            .iter()
+                            .find(|page| page.page_number == page_number)
+                            .or_else(|| tab.document.pages.first())
+                            .map(|page| page.source),
+                    ))
+                }
+            }) else {
+                continue;
+            };
+            let adapt_to_theme = self.config.follow_document_theme
+                && matches!(
+                    page_source,
+                    Some(PageSource::TextLayer | PageSource::Converted)
+                );
+            let paper: gpui_kit::Rgba = theme::paper().into();
+            let paper_text: gpui_kit::Rgba = theme::paper_text().into();
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let render_cache_dir = cache_dir.clone();
+            let spawn_result = std::thread::Builder::new()
+                .name("find-plus-document-page".to_owned())
+                .spawn(move || {
+                    let render_path = match viewer {
+                        ViewerKind::Pdf => {
+                            render_pdf_page(&pdf_path, page_number, dpi, &render_cache_dir)
+                        }
+                        ViewerKind::Office => {
+                            render_office_page(&pdf_path, page_number, dpi, &render_cache_dir)
+                        }
+                        _ => unreachable!("page rendering is limited to PDF and Office"),
+                    };
+                    let path = match render_path {
+                        Ok(path) => path,
+                        Err(error) => {
+                            let _ = sender.send(PageRenderMessage::Failed {
+                                page_number,
+                                dark,
+                                dpi,
+                                error: error.to_string(),
+                            });
+                            return;
+                        }
+                    };
+                    let (image, clipboard_image) =
+                        match decode_render_page(&path, adapt_to_theme, paper, paper_text) {
+                            Ok(rendered) => rendered,
+                            Err(error) => {
+                                let _ = sender.send(PageRenderMessage::Failed {
                                     page_number,
-                                    &cache_dir,
-                                )
-                                .ok(),
-                                path,
-                            })
+                                    dark,
+                                    dpi,
+                                    error: error.to_string(),
+                                });
+                                return;
+                            }
+                        };
+                    if sender
+                        .send(PageRenderMessage::Image(PageRenderOutcome {
+                            page_number,
+                            dark,
+                            dpi,
+                            image,
+                            clipboard_image,
+                        }))
+                        .is_err()
+                    {
+                        return;
                     }
-                    _ => unreachable!("page rendering is limited to PDF and Office"),
-                };
-                let _ = sender.send(result);
-            })
-            .ok();
-        self.spawn_index_poll(cx);
+                    let objects = match viewer {
+                        ViewerKind::Pdf => extract_pdf_page_objects(&pdf_path, page_number).ok(),
+                        ViewerKind::Office => {
+                            extract_office_page_objects(&pdf_path, page_number, &render_cache_dir)
+                                .ok()
+                        }
+                        _ => None,
+                    };
+                    let _ = sender.send(PageRenderMessage::Objects {
+                        page_number,
+                        dark,
+                        dpi,
+                        objects,
+                    });
+                });
+            match spawn_result {
+                Ok(_) => {
+                    self.page_render_receiver = Some(PageRenderRequest {
+                        document_id,
+                        page_number,
+                        dark,
+                        dpi,
+                        generation,
+                        receiver,
+                    });
+                    self.spawn_index_poll(cx);
+                    return;
+                }
+                Err(error) => {
+                    if let Some(tab) = self.tabs.get_mut(tab_index) {
+                        tab.paged_mut()
+                            .page_errors
+                            .insert(page_number, error.to_string());
+                    }
+                }
+            }
+        }
     }
 
     fn change_page(&mut self, tab_index: Option<usize>, forward: bool, cx: &mut Context<Self>) {
         let Some(tab_index) = tab_index else {
             return;
         };
-        let Some(tab) = self.tabs.get_mut(tab_index) else {
+        let Some(tab) = self.tabs.get(tab_index) else {
             return;
         };
         let max = tab.document.pages.len().max(1) as u32;
-        tab.active_page = if forward {
+        let target = if forward {
             (tab.active_page + 1).min(max)
         } else {
             tab.active_page.saturating_sub(1).max(1)
         };
+        if document_uses_continuous_pages(tab) {
+            self.go_to_document_page(tab_index, target, cx);
+            return;
+        }
+        let Some(tab) = self.tabs.get_mut(tab_index) else {
+            return;
+        };
+        tab.active_page = target;
         let should_render = matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office);
         if should_render {
-            tab.render_error = None;
-            tab.page_image = None;
-            tab.page_clipboard_image = None;
-            tab.page_objects = None;
-            tab.selected_page_objects.clear();
-            tab.page_marquee = None;
+            let active_page = tab.active_page;
+            let paged = tab.paged_mut();
+            clear_document_page_selection(paged);
+            paged.page_errors.remove(&active_page);
+            sync_document_page_fields(tab);
+            tab.reveal_page_match = false;
+            tab.viewer_scroll.set_offset(point(px(0.), px(0.)));
         }
         if tab.document.viewer == ViewerKind::Table {
-            tab.table_selection = None;
-            tab.table_anchor = None;
-            tab.table_dragging = false;
-            tab.table_resize_origin = None;
+            if let Some(table) = tab.session.table_mut() {
+                table.clear_interaction();
+            }
+            tab.reveal_page_match = false;
+            tab.viewer_scroll.set_offset(point(px(0.), px(0.)));
         }
         if should_render {
             self.start_page_render(Some(tab_index), cx);
         }
+        cx.notify();
+    }
+
+    fn go_to_document_page(&mut self, tab_index: usize, page_number: u32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(tab_index) else {
+            return;
+        };
+        if !matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office) {
+            return;
+        }
+        let max = tab.document.pages.len().max(1) as u32;
+        let page_number = page_number.clamp(1, max);
+        set_active_document_page(tab, page_number, theme::is_dark());
+        tab.paged_mut().visible_pages = page_number..=page_number;
+        tab.reveal_page_match = false;
+        if !document_uses_continuous_pages(tab) {
+            tab.viewer_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.schedule_document_page_scroll(tab_index, page_number, cx);
+        self.start_page_render(Some(tab_index), cx);
+        cx.notify();
+    }
+
+    fn toggle_document_navigation(&mut self, tab_index: Option<usize>, cx: &mut Context<Self>) {
+        let Some(tab) = tab_index.and_then(|index| self.tabs.get_mut(index)) else {
+            return;
+        };
+        if !document_uses_continuous_pages(tab) {
+            return;
+        }
+        let paged = tab.paged_mut();
+        paged.document_navigation_visible = !paged.document_navigation_visible;
         cx.notify();
     }
 
@@ -5762,10 +7523,33 @@ impl Workspace {
         let Some(tab) = self.tabs.get_mut(tab_index) else {
             return;
         };
-        tab.zoom = (tab.zoom + delta).clamp(0.5, 3.0);
+        let next_zoom = (tab.paged().zoom + delta).clamp(0.5, 3.0);
+        if (next_zoom - tab.paged().zoom).abs() < f32::EPSILON {
+            return;
+        }
+        tab.paged_mut().zoom = next_zoom;
         if matches!(tab.document.viewer, ViewerKind::Pdf | ViewerKind::Office) {
-            tab.render_error = None;
+            let document_id = tab.document_id.clone();
+            let active_page = tab.active_page;
+            let continuous = document_uses_continuous_pages(tab);
+            {
+                let paged = tab.paged_mut();
+                paged.page_render_generation = paged.page_render_generation.wrapping_add(1);
+                paged.rendered_pages.clear();
+                paged.page_errors.clear();
+                paged.page_clipboard_image = None;
+                paged.page_objects = None;
+            }
+            clear_document_page_selection(tab.paged_mut());
+            self.page_render_queue
+                .retain(|(queued_document, _, _)| queued_document != &document_id);
+            if !continuous {
+                tab.viewer_scroll.set_offset(point(px(0.), px(0.)));
+            }
             self.start_page_render(Some(tab_index), cx);
+            if continuous {
+                self.schedule_document_page_scroll(tab_index, active_page, cx);
+            }
         }
         cx.notify();
     }
@@ -5786,12 +7570,17 @@ impl Workspace {
 
     fn render_explorer_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open_workspace = cx.entity().downgrade();
-        let files = self.explorer_files.clone();
         let root_label = self
             .root
             .as_ref()
             .map(|root| root.display().to_string())
             .unwrap_or_else(|| tr!("empty.no_workspace"));
+        let has_files = !self.explorer_files.is_empty();
+        let file_index = Arc::clone(&self.explorer_file_index);
+        let explorer_tree = self.explorer_tree.clone();
+        let workspace = cx.entity().downgrade();
+        let root_path = self.root.clone();
+        let root_tooltip = root_path.as_ref().map(|root| root.display().to_string());
 
         div()
             .w_full()
@@ -5824,64 +7613,153 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id("explorer-root-path")
                     .px_3()
                     .pb_2()
                     .truncate()
                     .text_xs()
                     .text_color(theme::muted_foreground())
+                    .when_some(root_tooltip, |this, root_tooltip| {
+                        this.tooltip(move |_, cx| {
+                            cx.new(|_| Tooltip::new(root_tooltip.clone()).max_w(px(520.)))
+                                .into()
+                        })
+                    })
                     .child(root_label),
             )
             .child(
                 div()
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scrollbar()
-                    .children(if files.is_empty() {
-                        vec![
+                    .when(!has_files, |this| {
+                        this.child(
                             div()
                                 .p_3()
                                 .text_sm()
                                 .text_color(theme::muted_foreground())
-                                .child(tr!("empty.no_workspace"))
-                                .into_any_element(),
-                        ]
-                    } else {
-                        files
-                            .into_iter()
-                            .map(|file| {
-                                let workspace = cx.entity().downgrade();
-                                let file_for_click = file.clone();
+                                .child(tr!("empty.no_workspace")),
+                        )
+                    })
+                    .when(has_files, |this| {
+                        this.child(Tree::new(&self.explorer_tree, move |_, entry, _, _, _| {
+                            let is_folder = entry.is_folder();
+                            let expanded = entry.is_expanded();
+                            let depth = entry.depth().min(12);
+                            let indent = rems(0.75 + depth as f32);
+                            let item_id = entry.item().id.clone();
+                            let label = entry.item().label.clone();
+                            let detail = if is_folder {
+                                None
+                            } else {
+                                file_index
+                                    .get(item_id.as_str())
+                                    .map(|file| viewer_label(file.viewer))
+                            };
+                            let disclosure = if is_folder {
                                 div()
-                                    .h(px(24.))
-                                    .px_3()
+                                    .size(rems(1.))
+                                    .flex_shrink_0()
                                     .h_flex()
-                                    .gap_2()
-                                    .text_xs()
-                                    .text_color(theme::foreground())
-                                    .hover(|this| this.bg(theme::hover()))
-                                    .id(format!("explorer-{}", file.relative_path.display()))
-                                    .cursor_pointer()
-                                    .on_click(move |_, _, cx| {
-                                        let _ = workspace.update(cx, |this, cx| {
-                                            this.open_explorer_file(&file_for_click, cx);
-                                        });
-                                    })
-                                    .child(Icon::new(IconName::File).xsmall())
+                                    .items_center()
+                                    .justify_center()
                                     .child(
-                                        div()
-                                            .flex_1()
-                                            .truncate()
-                                            .child(file.relative_path.display().to_string()),
+                                        Icon::new(if expanded {
+                                            IconName::ChevronDown
+                                        } else {
+                                            IconName::ChevronRight
+                                        })
+                                        .xsmall()
+                                        .text_color(theme::muted_foreground()),
                                     )
-                                    .child(
-                                        div()
-                                            .text_color(theme::muted_foreground())
-                                            .child(viewer_label(file.viewer)),
-                                    )
-                                    .observe()
-                                    .into_any_element()
+                            } else {
+                                div().size(rems(1.)).flex_shrink_0()
+                            };
+                            let icon = if is_folder {
+                                if expanded {
+                                    IconName::FolderOpen
+                                } else {
+                                    IconName::Folder
+                                }
+                            } else {
+                                IconName::File
+                            };
+                            let row = ListItem::new(item_id.clone())
+                                .h(rems(1.75))
+                                .py_0()
+                                .pl(indent)
+                                .pr(rems(0.75))
+                                .tooltip({
+                                    let tooltip_label = explorer_item_tooltip(
+                                        root_path.as_deref(),
+                                        &item_id,
+                                        &label,
+                                    );
+                                    move |_, cx| {
+                                        cx.new(|_| {
+                                            Tooltip::new(tooltip_label.clone()).max_w(px(520.))
+                                        })
+                                        .into()
+                                    }
+                                })
+                                .child(
+                                    div()
+                                        .h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(disclosure)
+                                        .child(
+                                            div()
+                                                .size(rems(1.))
+                                                .flex_shrink_0()
+                                                .h_flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    Icon::new(icon)
+                                                        .xsmall()
+                                                        .text_color(theme::muted_foreground()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_xs()
+                                                .text_color(theme::foreground())
+                                                .child(label),
+                                        )
+                                        .when_some(detail, |row, detail| {
+                                            row.child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_xs()
+                                                    .text_color(theme::muted_foreground())
+                                                    .child(detail),
+                                            )
+                                        }),
+                                );
+
+                            let focus_tree = explorer_tree.clone();
+                            let clickable_index = Arc::clone(&file_index);
+                            let workspace = workspace.clone();
+                            let click_id = item_id;
+                            row.on_click(move |_, window, cx| {
+                                focus_tree.update(cx, |tree, cx| tree.focus(window, cx));
+                                if is_folder {
+                                    return;
+                                }
+                                let Some(file) = clickable_index.get(click_id.as_str()).cloned()
+                                else {
+                                    return;
+                                };
+                                let _ = workspace.update(cx, |this, cx| {
+                                    this.open_explorer_file(&file, cx);
+                                });
                             })
-                            .collect::<Vec<_>>()
+                        }))
                     }),
             )
     }
@@ -5889,6 +7767,7 @@ impl Workspace {
     fn render_settings_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let sections = [
             (SettingsSection::Appearance, tr!("settings.appearance")),
+            (SettingsSection::FileBrowser, tr!("settings.file_browser")),
             (SettingsSection::Search, tr!("settings.search")),
             (SettingsSection::Index, tr!("settings.index")),
             (SettingsSection::Recognition, tr!("settings.recognition")),
@@ -5937,12 +7816,13 @@ impl Workspace {
     }
 
     fn render_model_downloads(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let active_download = self.model_download_receiver.is_some();
+        let active_operation = self.model_download_receiver.is_some();
         let rows = self
             .model_downloads
             .iter()
             .map(|(category, state)| {
-                let workspace = cx.entity().downgrade();
+                let download_workspace = cx.entity().downgrade();
+                let uninstall_workspace = cx.entity().downgrade();
                 let progress = state.progress();
                 let status = match state {
                     ModelDownloadState::NotInstalled => tr!(
@@ -5959,23 +7839,76 @@ impl Workspace {
                         total = format_bytes(*total)
                     ),
                     ModelDownloadState::Installed => tr!("model.installed_offline"),
+                    ModelDownloadState::Uninstalling => tr!("model.uninstalling_status"),
                     ModelDownloadState::Failed(error) => {
                         tr!("model.download_failed", error = error)
                     }
+                    ModelDownloadState::UninstallFailed(error) => {
+                        tr!("model.uninstall_failed", error = error)
+                    }
                 };
-                let button_label = match state {
-                    ModelDownloadState::NotInstalled => tr!("common.download"),
-                    ModelDownloadState::Downloading { .. } => tr!("common.downloading"),
-                    ModelDownloadState::Installed => tr!("common.installed"),
-                    ModelDownloadState::Failed(_) => tr!("common.retry"),
-                };
-                let disabled = active_download
-                    || matches!(
-                        state,
-                        ModelDownloadState::Installed | ModelDownloadState::Downloading { .. }
-                    );
                 let category = *category;
+                let user_installed = user_model_installed(category);
+                let failed = matches!(
+                    state,
+                    ModelDownloadState::Failed(_) | ModelDownloadState::UninstallFailed(_)
+                );
+                let action = match state {
+                    ModelDownloadState::Installed if user_installed => {
+                        Button::new(format!("model-uninstall-{}", category.id()))
+                            .xsmall()
+                            .label(tr!("common.uninstall"))
+                            .disabled(active_operation)
+                            .on_click(move |_, _, cx| {
+                                let _ = uninstall_workspace.update(cx, |this, cx| {
+                                    this.start_model_uninstall(category, cx);
+                                });
+                            })
+                            .into_any_element()
+                    }
+                    ModelDownloadState::Installed => {
+                        Button::new(format!("model-download-{}", category.id()))
+                            .xsmall()
+                            .label(tr!("common.installed"))
+                            .disabled(true)
+                            .into_any_element()
+                    }
+                    ModelDownloadState::Downloading { .. } => {
+                        Button::new(format!("model-download-{}", category.id()))
+                            .xsmall()
+                            .label(tr!("common.downloading"))
+                            .disabled(true)
+                            .into_any_element()
+                    }
+                    ModelDownloadState::Uninstalling => {
+                        Button::new(format!("model-uninstall-{}", category.id()))
+                            .xsmall()
+                            .label(tr!("common.uninstalling"))
+                            .disabled(true)
+                            .into_any_element()
+                    }
+                    ModelDownloadState::NotInstalled
+                    | ModelDownloadState::Failed(_)
+                    | ModelDownloadState::UninstallFailed(_) => {
+                        let label = match state {
+                            ModelDownloadState::NotInstalled => tr!("common.download"),
+                            _ => tr!("common.retry"),
+                        };
+                        Button::new(format!("model-download-{}", category.id()))
+                            .xsmall()
+                            .label(label)
+                            .disabled(active_operation)
+                            .on_click(move |_, _, cx| {
+                                let _ = download_workspace.update(cx, |this, cx| {
+                                    this.start_model_download(category, cx);
+                                });
+                            })
+                            .into_any_element()
+                    }
+                };
                 div()
+                    .w_full()
+                    .min_w(px(0.))
                     .v_flex()
                     .gap_2()
                     .rounded_md()
@@ -5984,37 +7917,36 @@ impl Workspace {
                     .p_3()
                     .child(
                         div()
+                            .id(format!("model-status-{}", category.id()))
+                            .observe()
+                            .w_full()
+                            .min_w(px(0.))
                             .h_flex()
                             .gap_3()
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w(px(0.))
                                     .v_flex()
                                     .gap_1()
                                     .child(
                                         div()
+                                            .min_w(px(0.))
+                                            .truncate()
                                             .text_sm()
                                             .text_color(theme::foreground())
                                             .child(category.label()),
                                     )
                                     .child(
                                         div()
+                                            .min_w(px(0.))
+                                            .whitespace_normal()
                                             .text_xs()
                                             .text_color(theme::muted_foreground())
                                             .child(category.description()),
                                     ),
                             )
-                            .child(
-                                Button::new(format!("model-download-{}", category.id()))
-                                    .xsmall()
-                                    .label(button_label)
-                                    .disabled(disabled)
-                                    .on_click(move |_, _, cx| {
-                                        let _ = workspace.update(cx, |this, cx| {
-                                            this.start_model_download(category, cx);
-                                        });
-                                    }),
-                            ),
+                            .child(div().flex_shrink_0().child(action)),
                     )
                     .child(
                         div()
@@ -6026,23 +7958,35 @@ impl Workspace {
                             .rounded_full()
                             .overflow_hidden()
                             .bg(theme::hover())
-                            .child(div().h_full().w(relative(progress)).bg(
-                                if matches!(state, ModelDownloadState::Failed(_)) {
-                                    theme::danger()
-                                } else {
-                                    theme::accent()
-                                },
-                            )),
+                            .child(div().h_full().w(relative(progress)).bg(if failed {
+                                theme::danger()
+                            } else {
+                                theme::accent()
+                            })),
                     )
                     .child(
                         div()
+                            .id(format!("model-status-text-{}", category.id()))
+                            .aria_label(status.clone())
+                            .w_full()
+                            .min_w(px(0.))
+                            .overflow_hidden()
+                            .truncate()
                             .text_xs()
-                            .text_color(if matches!(state, ModelDownloadState::Failed(_)) {
+                            .text_color(if failed {
                                 theme::danger()
                             } else {
                                 theme::muted_foreground()
                             })
-                            .child(status),
+                            .tooltip({
+                                let status = status.clone();
+                                move |_, cx| {
+                                    cx.new(|_| Tooltip::new(status.clone()).max_w(px(520.)))
+                                        .into()
+                                }
+                            })
+                            .child(status)
+                            .observe(),
                     )
                     .into_any_element()
             })
@@ -6059,6 +8003,10 @@ impl Workspace {
             SettingsSection::Appearance => (
                 tr!("settings.appearance"),
                 tr!("settings.appearance_description"),
+            ),
+            SettingsSection::FileBrowser => (
+                tr!("settings.file_browser"),
+                tr!("settings.file_browser_description"),
             ),
             SettingsSection::Search => (tr!("settings.search"), tr!("settings.search_description")),
             SettingsSection::Index => (tr!("settings.index"), tr!("settings.index_description")),
@@ -6212,9 +8160,45 @@ impl Workspace {
                     ))
                     .into_any_element()
             }
+            SettingsSection::FileBrowser => {
+                let folder_context_menu_workspace = cx.entity().downgrade();
+                let control = div()
+                    .v_flex()
+                    .gap_2()
+                    .child(setting_row(
+                        tr!("settings.folder_context_menu_toggle"),
+                        tr!("settings.folder_context_menu_toggle_description"),
+                        Switch::new("folder-context-menu-toggle")
+                            .checked(self.config.folder_context_menu)
+                            .on_change(move |value, _, cx| {
+                                let _ = folder_context_menu_workspace.update(cx, |this, cx| {
+                                    this.set_folder_context_menu(*value, cx);
+                                });
+                            }),
+                    ))
+                    .when_some(self.shell_integration_error.clone(), |this, error| {
+                        this.child(
+                            div()
+                                .whitespace_normal()
+                                .text_xs()
+                                .text_color(theme::danger())
+                                .child(tr!("settings.folder_context_menu_error", error = error)),
+                        )
+                    });
+                div()
+                    .v_flex()
+                    .gap_4()
+                    .child(settings_card(
+                        tr!("settings.folder_context_menu"),
+                        tr!("settings.folder_context_menu_description"),
+                        control,
+                    ))
+                    .into_any_element()
+            }
             SettingsSection::Search => {
                 let case_workspace = cx.entity().downgrade();
                 let word_workspace = cx.entity().downgrade();
+                let tokenized_workspace = cx.entity().downgrade();
                 let regex_workspace = cx.entity().downgrade();
                 let group_workspace = cx.entity().downgrade();
                 div()
@@ -6235,7 +8219,7 @@ impl Workspace {
                                         let _ = case_workspace.update(cx, |this, cx| {
                                             this.config.search.match_case = *value;
                                             this.match_case = *value;
-                                            this.save_config();
+                                            this.save_config(cx);
                                             cx.notify();
                                         });
                                     }),
@@ -6249,7 +8233,30 @@ impl Workspace {
                                         let _ = word_workspace.update(cx, |this, cx| {
                                             this.config.search.whole_word = *value;
                                             this.whole_word = *value;
-                                            this.save_config();
+                                            this.save_config(cx);
+                                            cx.notify();
+                                        });
+                                    }),
+                            ))
+                            .child(setting_row(
+                                tr!("search.tokenized"),
+                                tr!("search.tokenized_description"),
+                                Switch::new("default-tokenized")
+                                    .checked(self.match_mode == MatchMode::Tokenized)
+                                    .on_change(move |value, _, cx| {
+                                        let _ = tokenized_workspace.update(cx, |this, cx| {
+                                            this.config.search.tokenized = *value;
+                                            if *value {
+                                                this.config.search.regex = false;
+                                                this.match_mode = MatchMode::Tokenized;
+                                            } else if this.match_mode == MatchMode::Tokenized {
+                                                this.match_mode = if this.config.search.regex {
+                                                    MatchMode::Regex
+                                                } else {
+                                                    MatchMode::Literal
+                                                };
+                                            }
+                                            this.save_config(cx);
                                             cx.notify();
                                         });
                                     }),
@@ -6258,12 +8265,21 @@ impl Workspace {
                                 tr!("search.regex"),
                                 tr!("search.regex_description"),
                                 Switch::new("default-regex")
-                                    .checked(self.config.search.regex)
+                                    .checked(self.match_mode == MatchMode::Regex)
                                     .on_change(move |value, _, cx| {
                                         let _ = regex_workspace.update(cx, |this, cx| {
                                             this.config.search.regex = *value;
-                                            this.regex = *value;
-                                            this.save_config();
+                                            if *value {
+                                                this.config.search.tokenized = false;
+                                                this.match_mode = MatchMode::Regex;
+                                            } else if this.match_mode == MatchMode::Regex {
+                                                this.match_mode = if this.config.search.tokenized {
+                                                    MatchMode::Tokenized
+                                                } else {
+                                                    MatchMode::Literal
+                                                };
+                                            }
+                                            this.save_config(cx);
                                             cx.notify();
                                         });
                                     }),
@@ -6276,7 +8292,7 @@ impl Workspace {
                                     .on_change(move |value, _, cx| {
                                         let _ = group_workspace.update(cx, |this, cx| {
                                             this.config.search.group_by_file = *value;
-                                            this.save_config();
+                                            this.save_config(cx);
                                             cx.notify();
                                         });
                                     }),
@@ -6493,6 +8509,10 @@ impl Workspace {
                             .gap_2()
                             .children(engines.into_iter().map(|engine| {
                                 div()
+                                    .id(format!("engine-row-{}", engine.name))
+                                    .observe()
+                                    .w_full()
+                                    .min_w(px(0.))
                                     .h_flex()
                                     .gap_3()
                                     .rounded_md()
@@ -6509,10 +8529,13 @@ impl Workspace {
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w(px(0.))
                                             .v_flex()
                                             .gap_1()
                                             .child(
                                                 div()
+                                                    .min_w(px(0.))
+                                                    .truncate()
                                                     .text_sm()
                                                     .text_color(theme::foreground())
                                                     .child(engine.name),
@@ -6520,6 +8543,8 @@ impl Workspace {
                                             .child(
                                                 div()
                                                     .id(format!("engine-detail-{}", engine.name))
+                                                    .aria_label(engine.detail.clone())
+                                                    .w_full()
                                                     .min_w(px(0.))
                                                     .truncate()
                                                     .text_xs()
@@ -6534,7 +8559,8 @@ impl Workspace {
                                                             .into()
                                                         }
                                                     })
-                                                    .child(engine.detail.clone()),
+                                                    .child(engine.detail.clone())
+                                                    .observe(),
                                             ),
                                     )
                                     .child(
@@ -6576,7 +8602,7 @@ impl Workspace {
                                     .on_change(move |value, _, cx| {
                                         let _ = privacy_workspace.update(cx, |this, cx| {
                                             this.config.privacy.persist_sensitive_content = *value;
-                                            this.save_config();
+                                            this.save_config(cx);
                                             cx.notify();
                                         });
                                     }),
@@ -6601,6 +8627,7 @@ impl Workspace {
         let status = match &self.phase {
             SearchPhase::Idle => tr!("status.ready"),
             SearchPhase::Running => tr!("status.searching"),
+            SearchPhase::WaitingForModel(category) => self.waiting_for_model_message(*category),
             SearchPhase::Finished(stats) => format!("{:.0} ms", stats.elapsed.as_millis()),
             SearchPhase::Cancelled => tr!("status.cancelled"),
             SearchPhase::Failed(message) => message.clone(),
@@ -6664,148 +8691,155 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::show_explorer))
             .on_action(cx.listener(Self::show_settings))
             .on_action(cx.listener(Self::toggle_theme))
-            .child(
-                div()
-                    .id("custom-title-bar")
-                    .h(px(36.))
-                    .w_full()
-                    .flex_shrink_0()
-                    .h_flex()
-                    .items_center()
-                    .bg(theme::titlebar())
-                    .border_b_1()
-                    .border_color(theme::panel_border())
-                    .font_family(theme::UI_FONT_FAMILY)
-                    .child(
-                        div()
-                            .id("titlebar-drag-region")
-                            .h_full()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .h_flex()
-                            .window_control_area(WindowControlArea::Drag)
-                            .on_double_click(|_, window, _| window.zoom_window())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, _| {
-                                    this.titlebar_move_armed = !window.default_prevented();
-                                }),
-                            )
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, _| {
-                                    this.titlebar_move_armed = false;
-                                }),
-                            )
-                            .on_mouse_move(cx.listener(
-                                |this, event: &gpui_kit::MouseMoveEvent, window, _| {
-                                    if event.pressed_button != Some(MouseButton::Left) {
+            .on_action(cx.listener(Self::activate_explorer_item))
+            .when(cfg!(not(target_os = "macos")), |this| {
+                this.child(
+                    div()
+                        .id("custom-title-bar")
+                        .h(px(36.))
+                        .w_full()
+                        .flex_shrink_0()
+                        .h_flex()
+                        .items_center()
+                        .bg(theme::titlebar())
+                        .border_b_1()
+                        .border_color(theme::panel_border())
+                        .font_family(theme::UI_FONT_FAMILY)
+                        .child(
+                            div()
+                                .id("titlebar-drag-region")
+                                .h_full()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .h_flex()
+                                .window_control_area(WindowControlArea::Drag)
+                                .on_double_click(|_, window, _| window.zoom_window())
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, _| {
+                                        this.titlebar_move_armed = !window.default_prevented();
+                                    }),
+                                )
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, _| {
                                         this.titlebar_move_armed = false;
-                                        return;
-                                    }
-                                    if this.titlebar_move_armed {
-                                        this.titlebar_move_armed = false;
-                                        window.start_window_move();
-                                    }
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px_3()
-                                    .text_sm()
-                                    .font_semibold()
-                                    .child(i18n::APP_TITLE),
-                            )
-                            .child(
-                                div()
-                                    .min_w(px(0.))
-                                    .flex_1()
-                                    .px_2()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(theme::muted_foreground())
-                                    .child(self.root_label()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h_full()
-                            .flex_shrink_0()
-                            .h_flex()
-                            .items_center()
-                            .child(
-                                div()
-                                    .w(px(44.))
-                                    .h_full()
-                                    .h_flex()
-                                    .justify_center()
-                                    .when(cfg!(target_os = "windows"), |this| {
-                                        this.window_control_area(WindowControlArea::Min)
-                                    })
-                                    .child(
-                                        Button::new("window-minimize")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::WindowMinimize)
-                                            .tooltip(tr!("window.minimize"))
-                                            .when(cfg!(not(target_os = "windows")), |this| {
-                                                this.on_click(|_, window, _| {
-                                                    window.minimize_window()
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(
+                                    |this, event: &gpui_kit::MouseMoveEvent, window, _| {
+                                        if event.pressed_button != Some(MouseButton::Left) {
+                                            this.titlebar_move_armed = false;
+                                            return;
+                                        }
+                                        if this.titlebar_move_armed {
+                                            this.titlebar_move_armed = false;
+                                            window.start_window_move();
+                                        }
+                                    },
+                                ))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_3()
+                                        .text_sm()
+                                        .font_semibold()
+                                        .child(i18n::APP_TITLE),
+                                )
+                                .child(
+                                    div()
+                                        .min_w(px(0.))
+                                        .flex_1()
+                                        .px_2()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(theme::muted_foreground())
+                                        .child(self.root_label()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h_full()
+                                .flex_shrink_0()
+                                .h_flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(44.))
+                                        .h_full()
+                                        .h_flex()
+                                        .justify_center()
+                                        .when(cfg!(target_os = "windows"), |this| {
+                                            this.window_control_area(WindowControlArea::Min)
+                                        })
+                                        .child(
+                                            Button::new("window-minimize")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::WindowMinimize)
+                                                .tooltip(tr!("window.minimize"))
+                                                .when(cfg!(not(target_os = "windows")), |this| {
+                                                    this.on_click(|_, window, _| {
+                                                        window.minimize_window()
+                                                    })
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(44.))
+                                        .h_full()
+                                        .h_flex()
+                                        .justify_center()
+                                        .when(cfg!(target_os = "windows"), |this| {
+                                            this.window_control_area(WindowControlArea::Max)
+                                        })
+                                        .child(
+                                            Button::new("window-maximize")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(if self.window_maximized {
+                                                    IconName::WindowRestore
+                                                } else {
+                                                    IconName::WindowMaximize
                                                 })
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(44.))
-                                    .h_full()
-                                    .h_flex()
-                                    .justify_center()
-                                    .when(cfg!(target_os = "windows"), |this| {
-                                        this.window_control_area(WindowControlArea::Max)
-                                    })
-                                    .child(
-                                        Button::new("window-maximize")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(if self.window_maximized {
-                                                IconName::WindowRestore
-                                            } else {
-                                                IconName::WindowMaximize
-                                            })
-                                            .tooltip(if self.window_maximized {
-                                                tr!("window.restore")
-                                            } else {
-                                                tr!("window.maximize")
-                                            })
-                                            .when(cfg!(not(target_os = "windows")), |this| {
-                                                this.on_click(|_, window, _| window.zoom_window())
-                                            }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(44.))
-                                    .h_full()
-                                    .h_flex()
-                                    .justify_center()
-                                    .when(cfg!(target_os = "windows"), |this| {
-                                        this.window_control_area(WindowControlArea::Close)
-                                    })
-                                    .child(
-                                        Button::new("window-close")
-                                            .ghost()
-                                            .xsmall()
-                                            .icon(IconName::WindowClose)
-                                            .tooltip(tr!("window.close"))
-                                            .when(cfg!(not(target_os = "windows")), |this| {
-                                                this.on_click(|_, window, _| window.remove_window())
-                                            }),
-                                    ),
-                            ),
-                    ),
-            )
+                                                .tooltip(if self.window_maximized {
+                                                    tr!("window.restore")
+                                                } else {
+                                                    tr!("window.maximize")
+                                                })
+                                                .when(cfg!(not(target_os = "windows")), |this| {
+                                                    this.on_click(|_, window, _| {
+                                                        window.zoom_window()
+                                                    })
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(44.))
+                                        .h_full()
+                                        .h_flex()
+                                        .justify_center()
+                                        .when(cfg!(target_os = "windows"), |this| {
+                                            this.window_control_area(WindowControlArea::Close)
+                                        })
+                                        .child(
+                                            Button::new("window-close")
+                                                .ghost()
+                                                .xsmall()
+                                                .icon(IconName::WindowClose)
+                                                .tooltip(tr!("window.close"))
+                                                .when(cfg!(not(target_os = "windows")), |this| {
+                                                    this.on_click(|_, window, _| {
+                                                        window.remove_window()
+                                                    })
+                                                }),
+                                        ),
+                                ),
+                        ),
+                )
+            })
             .child({
                 let sidebar: gpui_kit::AnyElement = match self.screen {
                     Screen::Search => self.render_search_panel(cx).into_any_element(),
@@ -6816,41 +8850,65 @@ impl Render for Workspace {
                     Screen::Settings => self.render_settings_content(cx).into_any_element(),
                     Screen::Search | Screen::Explorer => self.render_editor(cx).into_any_element(),
                 };
-                let (default_width, min_width, max_width) = match self.screen {
-                    Screen::Search => (360., 280., 520.),
-                    Screen::Explorer => (300., 240., 440.),
-                    Screen::Settings => (240., 200., 340.),
-                };
                 let workspace_body = div()
                     .flex_1()
+                    .min_w(px(0.))
                     .min_h(px(0.))
                     .h_flex()
                     .items_stretch()
                     .child(self.render_activity_bar(cx));
                 if self.sidebar_visible {
+                    let sidebar_workspace = cx.entity().downgrade();
+                    let sidebar_width = self
+                        .sidebar_width
+                        .clamp(WORKSPACE_SIDEBAR_MIN_WIDTH, WORKSPACE_SIDEBAR_MAX_WIDTH);
                     workspace_body.child(
-                        h_resizable("workspace-sidebar-resize")
-                            .child(
-                                resizable_panel()
-                                    .size(px(default_width))
-                                    .size_range(px(min_width)..px(max_width))
-                                    .child(
+                        div().flex_1().min_w(px(0.)).min_h(px(0.)).child(
+                            h_resizable("workspace-sidebar-resize")
+                                .on_resize(move |state, _, cx| {
+                                    let Some(width) = state.read(cx).sizes().first().copied()
+                                    else {
+                                        return;
+                                    };
+                                    let width = f32::from(width).clamp(
+                                        WORKSPACE_SIDEBAR_MIN_WIDTH,
+                                        WORKSPACE_SIDEBAR_MAX_WIDTH,
+                                    );
+                                    let _ = sidebar_workspace.update(cx, |this, cx| {
+                                        if (this.sidebar_width - width).abs() > 0.5 {
+                                            this.sidebar_width = width;
+                                            cx.notify();
+                                        }
+                                    });
+                                })
+                                .child(
+                                    resizable_panel()
+                                        .size(px(sidebar_width))
+                                        .size_range(
+                                            px(WORKSPACE_SIDEBAR_MIN_WIDTH)
+                                                ..px(WORKSPACE_SIDEBAR_MAX_WIDTH),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("sidebar-panel")
+                                                .size_full()
+                                                .observe()
+                                                .child(sidebar),
+                                        ),
+                                )
+                                .child(
+                                    resizable_panel().child(
                                         div()
-                                            .id("sidebar-panel")
+                                            .id("main-content")
+                                            .flex_1()
                                             .size_full()
+                                            .min_w(px(0.))
+                                            .min_h(px(0.))
                                             .observe()
-                                            .child(sidebar),
+                                            .child(content),
                                     ),
-                            )
-                            .child(
-                                resizable_panel().child(
-                                    div()
-                                        .id("main-content")
-                                        .size_full()
-                                        .observe()
-                                        .child(content),
                                 ),
-                            ),
+                        ),
                     )
                 } else {
                     workspace_body.child(
@@ -6876,157 +8934,8 @@ fn same_match(left: &Match, right: &Match) -> bool {
     left.location == right.location && left.preview == right.preview && left.kind == right.kind
 }
 
-fn syntax_snapshot(
-    path: &Path,
-    document: &ExtractedDocument,
-) -> (SyntaxMode, Arc<Vec<Vec<SyntaxSpan>>>) {
-    let mode = SyntaxMode::from_path(path);
-    let text = document
-        .pages
-        .first()
-        .map(|page| page.text.as_str())
-        .unwrap_or_default();
-    let limited = text.lines().take(5000).collect::<Vec<_>>().join("\n");
-    (mode, Arc::new(syntax::highlight_lines(&limited, mode)))
-}
-
-fn text_display_content(document: &ExtractedDocument) -> String {
-    document
-        .pages
-        .first()
-        .map(|page| page.text.lines().take(5000).collect::<Vec<_>>().join("\n"))
-        .unwrap_or_default()
-}
-
-fn markdown_code_block(text: &str) -> String {
-    let text = text.trim_end_matches('\n');
-    let mut longest = 0_usize;
-    let mut current = 0_usize;
-    for character in text.chars() {
-        if character == '`' {
-            current += 1;
-            longest = longest.max(current);
-        } else {
-            current = 0;
-        }
-    }
-    let fence = "`".repeat((longest + 1).max(3));
-    format!("{fence}\n{text}\n{fence}")
-}
-
-fn search_spans_snapshot(query: Option<&SearchQuery>, text: &str) -> Arc<Vec<Vec<HighlightSpan>>> {
-    let compiled = query.and_then(|query| CompiledQuery::compile(query.clone()).ok());
-    Arc::new(
-        text.split('\n')
-            .map(|line| {
-                compiled
-                    .as_ref()
-                    .map(|query| query.highlight_spans(line))
-                    .unwrap_or_default()
-            })
-            .collect(),
-    )
-}
-
-fn make_text_highlighter(
-    mode: SyntaxMode,
-    search_spans: Arc<Vec<Vec<HighlightSpan>>>,
-    selected_line: Option<usize>,
-) -> TextHighlighter {
-    Arc::new(move |block: &CodeBlock| {
-        let code = block.code();
-        let code = code.as_ref();
-        let syntax_lines = syntax::highlight_lines(code, mode);
-        let mut highlights = Vec::new();
-        let mut offset = 0_usize;
-        for (line_index, raw_line) in code.split('\n').enumerate() {
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-            let start = offset;
-            let active_line = selected_line == Some(line_index + 1);
-            let syntax = syntax_lines
-                .get(line_index)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let search = search_spans
-                .get(line_index)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let mut boundaries = vec![0, line.len()];
-            boundaries.extend(
-                syntax
-                    .iter()
-                    .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
-            );
-            boundaries.extend(
-                search
-                    .iter()
-                    .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
-            );
-            boundaries.sort_unstable();
-            boundaries.dedup();
-            for window in boundaries.windows(2) {
-                let (segment_start, segment_end) = (window[0], window[1]);
-                if segment_start >= segment_end
-                    || !line.is_char_boundary(segment_start)
-                    || !line.is_char_boundary(segment_end)
-                {
-                    continue;
-                }
-                let matched = search
-                    .iter()
-                    .any(|span| span.start < segment_end && span.end > segment_start);
-                let syntax_kind = syntax
-                    .iter()
-                    .rev()
-                    .find(|span| span.start <= segment_start && span.end >= segment_end)
-                    .map_or(SyntaxKind::Plain, |span| span.kind);
-                let style = if matched {
-                    HighlightStyle {
-                        color: Some(theme::current_match_text()),
-                        background_color: Some(theme::current_match()),
-                        font_weight: Some(gpui_kit::FontWeight::BOLD),
-                        ..Default::default()
-                    }
-                } else {
-                    HighlightStyle {
-                        color: Some(syntax_color(syntax_kind)),
-                        background_color: active_line.then(theme::current_match),
-                        font_weight: matches!(syntax_kind, SyntaxKind::Heading)
-                            .then_some(gpui_kit::FontWeight::BOLD),
-                        ..Default::default()
-                    }
-                };
-                highlights.push((start + segment_start..start + segment_end, style));
-            }
-            offset = offset.saturating_add(raw_line.len()).saturating_add(1);
-        }
-        highlights
-    })
-}
-
-fn line_byte_range(text: &str, zero_based_line: usize) -> Range<usize> {
-    let mut offset = 0_usize;
-    for (index, line) in text.split('\n').enumerate() {
-        let end = offset.saturating_add(line.len());
-        if index == zero_based_line {
-            return offset..end.max(offset.saturating_add(1).min(text.len()));
-        }
-        offset = end.saturating_add(1);
-    }
-    text.len()..text.len()
-}
-
-fn hsla_to_rgba(color: gpui_kit::Hsla) -> RgbaColor {
-    let rgba = color.to_rgb();
-    RgbaColor::new(
-        (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-        (rgba.a.clamp(0.0, 1.0) * 255.0).round() as u8,
-    )
-}
-
 fn document_text_body(tab: &DocumentTab) -> ClipboardTextBody {
+    let session = tab.text();
     let text = tab
         .document
         .pages
@@ -7036,7 +8945,7 @@ fn document_text_body(tab: &DocumentTab) -> ClipboardTextBody {
     if text.is_empty() {
         return ClipboardTextBody::default();
     }
-    let font_family = if tab.syntax_mode.uses_monospace() {
+    let font_family = if session.syntax_mode.uses_monospace() {
         theme::MONO_FONT_FAMILY
     } else {
         theme::UI_FONT_FAMILY
@@ -7052,12 +8961,12 @@ fn document_text_body(tab: &DocumentTab) -> ClipboardTextBody {
         .lines()
         .enumerate()
         .map(|(line_index, line)| {
-            let syntax_spans = tab
+            let syntax_spans = session
                 .syntax_spans
                 .get(line_index)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let search_spans = tab
+            let search_spans = session
                 .text_search_spans
                 .get(line_index)
                 .map(Vec::as_slice)
@@ -7124,463 +9033,101 @@ fn document_text_body(tab: &DocumentTab) -> ClipboardTextBody {
     ClipboardTextBody::new(paragraphs)
 }
 
-fn table_hit_grid(
+fn selected_table_match_cell(
+    tab: &DocumentTab,
     page: Option<&DocumentPage>,
-    column_overrides: &BTreeMap<(u32, u32), f32>,
-    row_overrides: &BTreeMap<(u32, u32), f32>,
-) -> Option<TableHitGrid> {
+    geometry: &TableHitGrid,
+    query: Option<&CompiledQuery>,
+) -> Option<(f32, f32)> {
     let page = page?;
-    if let Some(table) = page.table.as_ref() {
-        return structured_table_hit_grid(table, page.page_number, column_overrides, row_overrides);
-    }
-    plain_table_hit_grid(page, column_overrides, row_overrides)
-}
-
-fn structured_table_hit_grid(
-    table: &TablePage,
-    page_number: u32,
-    column_overrides: &BTreeMap<(u32, u32), f32>,
-    row_overrides: &BTreeMap<(u32, u32), f32>,
-) -> Option<TableHitGrid> {
-    let columns = table.columns();
-    let rows = table.rows();
-    if columns.is_empty() || rows.is_empty() {
-        return None;
-    }
-    let mut column_widths = columns
-        .iter()
-        .map(|column| clamp_table_column_width(column.width_px()))
-        .collect::<Vec<_>>();
-    let mut row_heights = rows
-        .iter()
-        .map(|row| clamp_table_row_height(row.height_px()))
-        .collect::<Vec<_>>();
-    let origin_row = table.origin_row();
-    let origin_column = table.origin_column();
-
-    for cell in table.cells() {
-        let font_size = table_cell_font_size(cell);
-        let line_height = table_text_line_height(font_size);
-        if let Some(row_position) = table_axis_position(cell.row(), origin_row, rows.len()) {
-            let row_span = usize::try_from(cell.row_span()).unwrap_or(1).max(1);
-            ensure_table_span_size(
-                &mut row_heights,
-                row_position,
-                row_span,
-                line_height + TABLE_CELL_VERTICAL_PADDING + 2.0,
-                TABLE_MAX_ROW_HEIGHT,
-            );
-        }
-        if cell.style().wraps_text() || cell.text().trim().is_empty() {
-            continue;
-        }
-        let required_width = table_text_width_px(cell.text(), font_size, cell.style().is_bold())
-            + TABLE_CELL_HORIZONTAL_PADDING
-            + 2.0;
-        if let Some(column_position) =
-            table_axis_position(cell.column(), origin_column, columns.len())
-        {
-            let column_span = usize::try_from(cell.column_span()).unwrap_or(1).max(1);
-            ensure_table_span_size(
-                &mut column_widths,
-                column_position,
-                column_span,
-                required_width,
-                TABLE_AUTO_COLUMN_WIDTH_MAX,
-            );
-        }
-    }
-    for (position, column) in columns.iter().enumerate() {
-        if let Some(width) = column_overrides.get(&(page_number, column.index())) {
-            column_widths[position] = clamp_table_column_width(*width);
-        }
-    }
-
-    for cell in table.cells() {
-        if !cell.style().wraps_text() || cell.text().trim().is_empty() {
-            continue;
-        }
-        let Some(column_position) =
-            table_axis_position(cell.column(), origin_column, columns.len())
-        else {
-            continue;
-        };
-        let column_span = usize::try_from(cell.column_span()).unwrap_or(1).max(1);
-        let column_end = column_position
-            .saturating_add(column_span)
-            .min(column_widths.len());
-        if column_end <= column_position {
-            continue;
-        }
-        let available_width = (column_widths[column_position..column_end]
-            .iter()
-            .sum::<f32>()
-            - TABLE_CELL_HORIZONTAL_PADDING)
-            .max(1.0);
-        let font_size = table_cell_font_size(cell);
-        let line_count = table_wrapped_line_count(
-            cell.text(),
-            available_width,
-            font_size,
-            cell.style().is_bold(),
-        );
-        let required_height = line_count as f32 * table_text_line_height(font_size)
-            + TABLE_CELL_VERTICAL_PADDING
-            + 2.0;
-        if let Some(row_position) = table_axis_position(cell.row(), origin_row, rows.len()) {
-            let row_span = usize::try_from(cell.row_span()).unwrap_or(1).max(1);
-            ensure_table_span_size(
-                &mut row_heights,
-                row_position,
-                row_span,
-                required_height,
-                TABLE_MAX_ROW_HEIGHT,
-            );
-        }
-    }
-    for (position, row) in rows.iter().enumerate() {
-        if let Some(height) = row_overrides.get(&(page_number, row.index())) {
-            row_heights[position] = clamp_table_row_height(*height);
-        }
-    }
-
-    Some(TableHitGrid {
-        column_edges: table_axis_edges(TABLE_ROW_HEADER_WIDTH, &column_widths),
-        row_edges: table_axis_edges(TABLE_COLUMN_HEADER_HEIGHT, &row_heights),
-        column_indices: columns.iter().map(|column| column.index()).collect(),
-        row_indices: rows.iter().map(|row| row.index()).collect(),
-        row_header_width: TABLE_ROW_HEADER_WIDTH,
-        column_header_height: TABLE_COLUMN_HEADER_HEIGHT,
-    })
-}
-
-fn plain_table_hit_grid(
-    page: &DocumentPage,
-    column_overrides: &BTreeMap<(u32, u32), f32>,
-    row_overrides: &BTreeMap<(u32, u32), f32>,
-) -> Option<TableHitGrid> {
-    let mut row_count = 0_usize;
-    let mut column_count = 1_usize;
-    let mut column_widths = Vec::<f32>::new();
-    for line in page.text.lines().take(4000) {
-        row_count += 1;
-        let fields = line.split('\t').collect::<Vec<_>>();
-        column_count = column_count.max(fields.len());
-        if column_widths.len() < fields.len() {
-            column_widths.resize(fields.len(), 180.0);
-        }
-        for (index, field) in fields.iter().enumerate() {
-            let required = table_text_width_px(field, TABLE_DEFAULT_FONT_SIZE_PX, false)
-                + TABLE_CELL_HORIZONTAL_PADDING
-                + 2.0;
-            column_widths[index] =
-                column_widths[index].max(required.min(TABLE_AUTO_COLUMN_WIDTH_MAX));
-        }
-    }
+    let row_count = geometry.row_indices.len();
     if row_count == 0 {
         return None;
     }
-    column_widths.resize(column_count, 180.0);
-    for (position, width) in column_widths.iter_mut().enumerate() {
-        let index = u32::try_from(position).unwrap_or(u32::MAX);
-        if let Some(override_width) = column_overrides.get(&(page.page_number, index)) {
-            *width = clamp_table_column_width(*override_width);
-        }
-    }
-    let mut row_heights = vec![24.0; row_count];
-    for (position, height) in row_heights.iter_mut().enumerate() {
-        let index = u32::try_from(position).unwrap_or(u32::MAX);
-        if let Some(override_height) = row_overrides.get(&(page.page_number, index)) {
-            *height = clamp_table_row_height(*override_height);
-        }
-    }
-    Some(TableHitGrid {
-        column_edges: table_axis_edges(TABLE_ROW_HEADER_WIDTH, &column_widths),
-        row_edges: table_axis_edges(0.0, &row_heights),
-        column_indices: (0..u32::try_from(column_count).unwrap_or(u32::MAX)).collect(),
-        row_indices: (0..u32::try_from(row_count).unwrap_or(u32::MAX)).collect(),
-        row_header_width: TABLE_ROW_HEADER_WIDTH,
-        column_header_height: 0.0,
-    })
-}
+    let selected = tab
+        .selected
+        .as_ref()
+        .filter(|selected| match_file_page(selected.location) == tab.active_page);
+    let row_hint = selected
+        .map(|selected| selected.line_number.saturating_sub(1) as usize)
+        .unwrap_or(0)
+        .min(row_count.saturating_sub(1));
+    let mut target_row = row_hint;
+    let mut target_column = None;
 
-fn table_axis_position(index: u32, origin: u32, length: usize) -> Option<usize> {
-    index
-        .checked_sub(origin)
-        .and_then(|position| usize::try_from(position).ok())
-        .filter(|position| *position < length)
-}
-
-fn table_axis_edges(start: f32, sizes: &[f32]) -> Vec<f32> {
-    let mut edges = Vec::with_capacity(sizes.len() + 1);
-    edges.push(start);
-    let mut cursor = start;
-    for size in sizes {
-        cursor += *size;
-        edges.push(cursor);
-    }
-    edges
-}
-
-fn ensure_table_span_size(
-    sizes: &mut [f32],
-    start: usize,
-    span: usize,
-    required: f32,
-    maximum: f32,
-) {
-    let end = start.saturating_add(span.max(1)).min(sizes.len());
-    if start >= end {
-        return;
-    }
-    let current = sizes[start..end].iter().sum::<f32>();
-    if current >= required {
-        return;
-    }
-    let last = end - 1;
-    let allowed = (maximum - sizes[last]).max(0.0);
-    sizes[last] += (required - current).min(allowed);
-}
-
-fn clamp_table_column_width(width: f32) -> f32 {
-    if width.is_finite() {
-        width.clamp(TABLE_MIN_COLUMN_WIDTH, TABLE_MAX_COLUMN_WIDTH)
-    } else {
-        TABLE_MIN_COLUMN_WIDTH
-    }
-}
-
-fn clamp_table_row_height(height: f32) -> f32 {
-    if height.is_finite() {
-        height.clamp(TABLE_MIN_ROW_HEIGHT, TABLE_MAX_ROW_HEIGHT)
-    } else {
-        TABLE_MIN_ROW_HEIGHT
-    }
-}
-
-fn table_cell_font_size(cell: &TableCell) -> f32 {
-    cell.style()
-        .font_size_px()
-        .unwrap_or(TABLE_DEFAULT_FONT_SIZE_PX)
-        .clamp(6.0, 96.0)
-}
-
-fn table_text_line_height(font_size_px: f32) -> f32 {
-    font_size_px * TABLE_TEXT_LINE_HEIGHT
-}
-
-fn table_text_width_px(text: &str, font_size_px: f32, bold: bool) -> f32 {
-    let width = text
-        .split('\n')
-        .map(|line| table_single_line_text_width_px(line, font_size_px))
-        .fold(0.0_f32, f32::max);
-    if bold { width * 1.04 } else { width }
-}
-
-fn table_single_line_text_width_px(line: &str, font_size_px: f32) -> f32 {
-    line.chars().map(table_character_width_factor).sum::<f32>() * font_size_px
-}
-
-fn table_character_width_factor(character: char) -> f32 {
-    if character.is_whitespace() {
-        0.32
-    } else if character.is_ascii_uppercase()
-        || matches!(character, 'M' | 'W' | '@' | '#' | '%' | '&')
-    {
-        0.72
-    } else if character.is_ascii() {
-        0.58
-    } else if table_is_wide_character(character) {
-        1.0
-    } else {
-        0.9
-    }
-}
-
-fn table_is_wide_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x1100..=0x115F
-            | 0x2E80..=0xA4CF
-            | 0xAC00..=0xD7A3
-            | 0xF900..=0xFAFF
-            | 0xFE30..=0xFE6F
-            | 0xFF00..=0xFF60
-            | 0xFFE0..=0xFFE6
-            | 0x1F300..=0x1FAFF
-    )
-}
-
-fn table_wrapped_line_count(
-    text: &str,
-    available_width: f32,
-    font_size_px: f32,
-    bold: bool,
-) -> usize {
-    let bold_factor = if bold { 1.04 } else { 1.0 };
-    text.split('\n')
-        .map(|line| {
-            let width = table_single_line_text_width_px(line, font_size_px) * bold_factor;
-            if width <= available_width {
-                1
-            } else {
-                (width / available_width).ceil().max(1.0) as usize
-            }
-        })
-        .sum::<usize>()
-        .max(1)
-}
-
-fn table_page_with_geometry(table: &TablePage, geometry: &TableHitGrid) -> TablePage {
-    table
-        .clone()
-        .with_columns(
-            table
-                .columns()
-                .iter()
-                .enumerate()
-                .filter_map(|(position, column)| {
-                    geometry
-                        .column_width_at(position)
-                        .map(|width| TableColumn::new(column.index(), width))
-                })
-                .collect(),
-        )
-        .with_rows(
-            table
-                .rows()
-                .iter()
-                .enumerate()
-                .filter_map(|(position, row)| {
-                    geometry
-                        .row_height_at(position)
-                        .map(|height| TableRow::new(row.index(), height))
-                })
-                .collect(),
-        )
-}
-
-fn table_select_all(
-    page: &DocumentPage,
-    column_overrides: &BTreeMap<(u32, u32), f32>,
-    row_overrides: &BTreeMap<(u32, u32), f32>,
-) -> Option<TableSelection> {
     if let Some(table) = page.table.as_ref() {
-        if table.rows().is_empty() || table.columns().is_empty() {
-            return None;
+        if let Some(selected) = selected
+            && let Some((row, column)) =
+                structured_table_match_cell(table, geometry, selected.byte_start, selected.byte_end)
+        {
+            target_row = row;
+            target_column = Some(column);
         }
-        return Some(TableSelection::all(table));
-    }
-    let grid = table_hit_grid(Some(page), column_overrides, row_overrides)?;
-    grid.select_hit(TableHit::All)
-}
-
-fn expand_table_selection_for_merges(
-    page: Option<&DocumentPage>,
-    selection: TableSelection,
-) -> TableSelection {
-    let Some(table) = page.and_then(|page| page.table.as_ref()) else {
-        return selection;
-    };
-    let mut output = selection;
-    loop {
-        let mut changed = false;
-        for cell in table.cells() {
-            let cell_end_row = cell.row().saturating_add(cell.row_span().saturating_sub(1));
-            let cell_end_column = cell
-                .column()
-                .saturating_add(cell.column_span().saturating_sub(1));
-            let overlaps = cell.row() <= output.last_row()
-                && cell_end_row >= output.first_row()
-                && cell.column() <= output.last_column()
-                && cell_end_column >= output.first_column();
-            if !overlaps {
-                continue;
+        if target_column.is_none() {
+            let row_index = geometry.row_indices[target_row];
+            let mut row_cells = table
+                .cells()
+                .iter()
+                .filter(|cell| cell.row() == row_index)
+                .collect::<Vec<_>>();
+            row_cells.sort_by_key(|cell| cell.column());
+            if let Some(query) = query {
+                target_column = row_cells.iter().find_map(|cell| {
+                    (!query.highlight_spans(cell.text()).is_empty())
+                        .then(|| geometry.column_position(cell.column()))
+                        .flatten()
+                });
+                if target_column.is_none()
+                    && let Some(cell) = table
+                        .cells()
+                        .iter()
+                        .find(|cell| !query.highlight_spans(cell.text()).is_empty())
+                {
+                    target_row = geometry.row_position(cell.row()).unwrap_or(target_row);
+                    target_column = geometry.column_position(cell.column());
+                }
             }
-            let first_row = output.first_row().min(cell.row());
-            let last_row = output.last_row().max(cell_end_row);
-            let first_column = output.first_column().min(cell.column());
-            let last_column = output.last_column().max(cell_end_column);
-            let expanded = TableSelection::between(first_row, first_column, last_row, last_column);
-            if expanded != output {
-                output = expanded;
-                changed = true;
+            if target_column.is_none() {
+                target_column = row_cells
+                    .first()
+                    .and_then(|cell| geometry.column_position(cell.column()));
             }
         }
-        if !changed {
-            break;
-        }
-    }
-    output
-}
-
-fn plain_table_clipboard(
-    page: &DocumentPage,
-    selection: Option<TableSelection>,
-) -> Result<ClipboardTable, ClipboardError> {
-    let rows = page.text.lines().take(4000).collect::<Vec<_>>();
-    if rows.is_empty() {
-        return Err(ClipboardError::EmptySelection);
-    }
-    let column_count = rows
-        .iter()
-        .map(|line| line.split('\t').count())
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    let selection = selection.unwrap_or_else(|| {
-        TableSelection::between(
-            0,
-            0,
-            u32::try_from(rows.len() - 1).unwrap_or(0),
-            u32::try_from(column_count - 1).unwrap_or(0),
-        )
-    });
-    let first_row = usize::try_from(selection.first_row())
-        .unwrap_or(0)
-        .min(rows.len() - 1);
-    let last_row = usize::try_from(selection.last_row())
-        .unwrap_or(rows.len() - 1)
-        .min(rows.len() - 1);
-    let first_column = usize::try_from(selection.first_column())
-        .unwrap_or(0)
-        .min(column_count - 1);
-    let last_column = usize::try_from(selection.last_column())
-        .unwrap_or(column_count - 1)
-        .min(column_count - 1);
-    let row_count = last_row.saturating_sub(first_row).saturating_add(1);
-    let column_count = last_column.saturating_sub(first_column).saturating_add(1);
-    let columns = (0..column_count)
-        .map(|index| TableColumn::new(index as u32, 180.0))
-        .collect::<Vec<_>>();
-    let row_layout = (0..row_count)
-        .map(|index| TableRow::new(index as u32, 24.0))
-        .collect::<Vec<_>>();
-    let mut cells = Vec::new();
-    for relative_row in 0..row_count {
-        let line = rows[first_row + relative_row];
+    } else {
+        let line = page.text.lines().nth(row_hint).unwrap_or_default();
         let fields = line.split('\t').collect::<Vec<_>>();
-        for relative_column in 0..column_count {
-            let text = fields
-                .get(first_column + relative_column)
-                .copied()
-                .unwrap_or_default();
-            if text.is_empty() {
-                continue;
-            }
-            cells.push(ClipboardTableCell::new(
-                relative_row as u32,
-                relative_column as u32,
-                text,
-                TableCellKind::Text,
-                TableCellStyle::default(),
-            ));
+        if let Some(query) = query {
+            target_column = fields
+                .iter()
+                .position(|field| !query.highlight_spans(field).is_empty());
         }
+        if target_column.is_none()
+            && let Some(selected) = selected
+        {
+            let target = selected.column_start.saturating_sub(1) as usize;
+            let mut offset = 0_usize;
+            for (position, field) in fields.iter().enumerate() {
+                let end = offset.saturating_add(field.len());
+                if target <= end {
+                    target_column = Some(position);
+                    break;
+                }
+                offset = end.saturating_add(1);
+            }
+        }
+        target_column = target_column.or((!fields.is_empty()).then_some(0));
+        target_column = target_column
+            .and_then(|position| (position < geometry.column_indices.len()).then_some(position));
     }
-    Ok(ClipboardTable::new(None)
-        .with_columns(columns)
-        .with_rows(row_layout)
-        .with_cells(cells))
+
+    let target_column = target_column.unwrap_or(0);
+    let x = geometry
+        .column_edges
+        .get(target_column)
+        .copied()
+        .unwrap_or(0.0);
+    let y = geometry.row_edges.get(target_row).copied().unwrap_or(0.0);
+    Some((x, y))
 }
 
 fn table_bundle_for_tab(tab: &DocumentTab) -> Result<ClipboardBundle, ClipboardError> {
@@ -7592,17 +9139,19 @@ fn table_bundle_for_tab(tab: &DocumentTab) -> Result<ClipboardBundle, ClipboardE
         .or_else(|| tab.document.pages.first())
         .ok_or(ClipboardError::EmptySelection)?;
     let table = if let Some(table) = page.table.as_ref() {
-        let geometry = table_hit_grid(Some(page), &tab.table_column_widths, &tab.table_row_heights);
+        let geometry = tab.table_geometry();
         let effective = geometry
             .as_ref()
             .map(|geometry| table_page_with_geometry(table, geometry));
         let source = effective.as_ref().unwrap_or(table);
         let selection = tab
-            .table_selection
+            .session
+            .table()
+            .and_then(TableSession::selection)
             .unwrap_or_else(|| TableSelection::all(source));
         ClipboardTable::from_table_page(source, selection)
     } else {
-        plain_table_clipboard(page, tab.table_selection)?
+        plain_table_clipboard(page, tab.session.table().and_then(TableSession::selection))?
     };
     ClipboardBundle::from_table(&table)
 }
@@ -7637,6 +9186,7 @@ fn clipboard_bundle_for_tab(
     match tab.document.viewer {
         ViewerKind::Text => {
             let selected = tab
+                .text()
                 .text_view
                 .as_ref()
                 .map(|view| view.read(app).selected_text())
@@ -7648,7 +9198,7 @@ fn clipboard_bundle_for_tab(
             if let Some(selected) = selected {
                 return Ok(ClipboardBundle::text(
                     &selected,
-                    tab.syntax_mode.uses_monospace(),
+                    tab.text().syntax_mode.uses_monospace(),
                 ));
             }
             let body = document_text_body(tab);
@@ -7661,14 +9211,21 @@ fn clipboard_bundle_for_tab(
         ViewerKind::Table => table_bundle_for_tab(tab),
         ViewerKind::Image => image_clipboard_bundle(&tab.path),
         ViewerKind::Pdf | ViewerKind::Office => {
-            if let Some(page) = tab.page_objects.as_ref() {
+            if let Some(page) = tab.paged().page_objects.as_ref() {
+                if let Some(selection) = tab.paged().page_text_selection.clone() {
+                    let text = page.selected_text(selection);
+                    if !text.is_empty() {
+                        return Ok(ClipboardBundle::text(&text, false));
+                    }
+                }
                 let selected = tab
+                    .paged()
                     .selected_page_objects
                     .iter()
                     .copied()
                     .collect::<Vec<_>>();
-                page.clipboard_bundle(&selected, tab.page_clipboard_image.as_ref())
-            } else if let Some(image) = tab.page_clipboard_image.as_ref() {
+                page.clipboard_bundle(&selected, tab.paged().page_clipboard_image.as_ref())
+            } else if let Some(image) = tab.paged().page_clipboard_image.as_ref() {
                 Ok(ClipboardBundle::from_image(image.clone()))
             } else {
                 let text = tab
@@ -7729,7 +9286,7 @@ fn render_table_selection_overlay(
     tab: &DocumentTab,
     geometry: &TableHitGrid,
 ) -> Option<gpui_kit::AnyElement> {
-    let selection = tab.table_selection?;
+    let selection = tab.session.table()?.selection()?;
     let first_column = geometry
         .column_indices
         .iter()
@@ -7812,12 +9369,14 @@ fn table_scroll_content(
         resize_handles,
         resize_workspace,
     } = layers;
+    let scrollbar_id = format!("table-scrollbar-{}-{page_number}", tab.document_id);
     div()
         .id(format!("table-viewer-{}", tab.document_id))
         .observe()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
+        .w_full()
         .v_flex()
         .child(
             div()
@@ -7826,19 +9385,29 @@ fn table_scroll_content(
                     tab.document_id
                 ))
                 .observe()
+                .relative()
                 .flex_1()
+                .min_w(px(0.))
                 .min_h(px(0.))
                 .w_full()
+                .v_flex()
                 .child(
                     div()
-                        .size_full()
-                        .self_start()
-                        .overflow_scrollbar()
                         .id(format!("table-scroll-{}-{page_number}", tab.document_id))
+                        .relative()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .min_h(px(0.))
+                        .w_full()
+                        .flex()
+                        .items_start()
+                        .track_scroll(&tab.viewer_scroll)
+                        .overflow_scroll()
                         .child(
-                            div().p_4().child(
+                            div().p_4().flex_none().child(
                                 div()
                                     .relative()
+                                    .flex_none()
                                     .w(px(table_size.0))
                                     .h(px(table_size.1))
                                     .child(content)
@@ -7858,9 +9427,135 @@ fn table_scroll_content(
                                     ),
                             ),
                         ),
+                )
+                .child(
+                    div().absolute().inset_0().child(
+                        Scrollbar::new(&tab.viewer_scroll)
+                            .id(scrollbar_id)
+                            .axis(ScrollbarAxis::Both)
+                            .mode(ScrollbarMode::Always)
+                            .viewport_from_layout(),
+                    ),
                 ),
         )
         .into_any_element()
+}
+
+fn render_document_loading(tab: &DocumentTab, error: Option<&str>) -> gpui_kit::AnyElement {
+    let external_path = tab.path.clone();
+    let body = if let Some(error) = error {
+        div()
+            .v_flex()
+            .items_center()
+            .gap_3()
+            .max_w(px(560.))
+            .text_center()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme::danger())
+                    .child(error.to_owned()),
+            )
+            .child(
+                Button::new("open-failed-document-external")
+                    .ghost()
+                    .small()
+                    .label(tr!("viewer.system_open"))
+                    .on_click(move |_, _, _| {
+                        let _ = open::that(&external_path);
+                    }),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .h_flex()
+            .gap_2()
+            .text_color(theme::muted_foreground())
+            .child(Spinner::new().small())
+            .child(tr!("status.opening_document"))
+            .into_any_element()
+    };
+    div()
+        .id(format!("document-loading-{}", tab.document_id))
+        .observe()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .v_flex()
+        .bg(theme::editor())
+        .child(
+            div()
+                .h(px(36.))
+                .px_3()
+                .h_flex()
+                .border_b_1()
+                .border_color(theme::panel_border())
+                .text_xs()
+                .text_color(theme::muted_foreground())
+                .child(tab.relative_path.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .child(body),
+        )
+        .into_any_element()
+}
+
+fn render_page_highlight_overlays(
+    tab: &DocumentTab,
+    query: &CompiledQuery,
+    paper_width: f32,
+    paper_height: f32,
+) -> Vec<gpui_kit::AnyElement> {
+    let Some(page) = tab.paged().page_objects.as_ref() else {
+        return Vec::new();
+    };
+    let mut rects = Vec::new();
+    if page.text_glyphs().is_empty() {
+        for object in page.objects() {
+            let Some(text) = page_object_plain_text(object) else {
+                continue;
+            };
+            if !query.highlight_spans(&text).is_empty() {
+                rects.push(object.bounds());
+            }
+        }
+    } else {
+        for line in page.text_lines() {
+            for span in query.highlight_spans(line.text()) {
+                let start = page_line_glyph_at_byte(page, line, span.start);
+                let end = page_line_glyph_at_byte(page, line, span.end);
+                rects.extend(page_glyph_range_rects(page, start..end));
+            }
+        }
+    }
+    rects.sort_by(|left, right| {
+        left.y()
+            .total_cmp(&right.y())
+            .then_with(|| left.x().total_cmp(&right.x()))
+    });
+    rects.dedup();
+    rects
+        .into_iter()
+        .enumerate()
+        .map(|(index, bounds)| {
+            div()
+                .id(format!("page-match-highlight-{}-{index}", tab.document_id))
+                .absolute()
+                .left(px(bounds.x() * paper_width))
+                .top(px(bounds.y() * paper_height))
+                .w(px((bounds.width() * paper_width).max(2.0)))
+                .h(px((bounds.height() * paper_height).max(2.0)))
+                .rounded_sm()
+                .bg(theme::current_match().opacity(0.72))
+                .into_any_element()
+        })
+        .collect()
 }
 
 fn render_page_selection_overlays(
@@ -7869,8 +9564,28 @@ fn render_page_selection_overlays(
     paper_height: f32,
 ) -> Vec<gpui_kit::AnyElement> {
     let mut overlays = Vec::new();
-    if let Some(page) = tab.page_objects.as_ref() {
-        for index in &tab.selected_page_objects {
+    if let Some(page) = tab.paged().page_objects.as_ref() {
+        if let Some(selection) = tab.paged().page_text_selection.clone() {
+            for (index, bounds) in page_glyph_range_rects(page, selection)
+                .into_iter()
+                .enumerate()
+            {
+                overlays.push(
+                    div()
+                        .id(format!("page-text-selection-{}-{index}", tab.document_id))
+                        .observe()
+                        .absolute()
+                        .left(px(bounds.x() * paper_width))
+                        .top(px(bounds.y() * paper_height))
+                        .w(px((bounds.width() * paper_width).max(1.0)))
+                        .h(px((bounds.height() * paper_height).max(1.0)))
+                        .bg(theme::accent().opacity(0.26))
+                        .rounded_sm()
+                        .into_any_element(),
+                );
+            }
+        }
+        for index in &tab.paged().selected_page_objects {
             let Some(object) = page.objects().get(*index) else {
                 continue;
             };
@@ -7892,7 +9607,7 @@ fn render_page_selection_overlays(
             );
         }
     }
-    if let Some(marquee) = tab.page_marquee {
+    if let Some(marquee) = tab.paged().page_marquee {
         let bounds = marquee.bounds();
         overlays.push(
             div()
@@ -7912,6 +9627,159 @@ fn render_page_selection_overlays(
     overlays
 }
 
+fn page_object_plain_text(object: &find_plus_core::PageObject) -> Option<String> {
+    match object.content() {
+        PageObjectContent::Text(body) => Some(body.plain_text()),
+        PageObjectContent::Shape(shape) => shape.text_body().map(|body| body.plain_text()),
+        _ => None,
+    }
+}
+
+fn page_line_glyph_at_byte(
+    page: &PageObjectPage,
+    line: &find_plus_core::PageTextLine,
+    byte_offset: usize,
+) -> usize {
+    let range = line.glyph_range();
+    let mut offset = 0_usize;
+    for index in range.clone() {
+        if offset >= byte_offset {
+            return index;
+        }
+        let Some(glyph) = page.text_glyphs().get(index) else {
+            return range.end;
+        };
+        offset = offset.saturating_add(glyph.text().len_utf8());
+    }
+    range.end
+}
+
+fn page_glyph_range_rects(page: &PageObjectPage, selection: Range<usize>) -> Vec<PageObjectBounds> {
+    let glyphs = page.text_glyphs();
+    if glyphs.is_empty() {
+        return Vec::new();
+    }
+    let start = selection.start.min(glyphs.len());
+    let end = selection.end.min(glyphs.len()).max(start);
+    let mut output = Vec::new();
+    for line in page.text_lines() {
+        let line_range = line.glyph_range();
+        let line_start = start.max(line_range.start);
+        let line_end = end.min(line_range.end);
+        if line_start >= line_end {
+            continue;
+        }
+        let mut current: Option<PageObjectBounds> = None;
+        for glyph in &glyphs[line_start..line_end] {
+            let bounds = glyph.bounds();
+            if !bounds.is_visible() {
+                continue;
+            }
+            if let Some(previous) = current {
+                let previous_right = previous.x() + previous.width();
+                let gap = (bounds.x() - previous_right).max(0.0);
+                let previous_center = previous.y() + previous.height() * 0.5;
+                let current_center = bounds.y() + bounds.height() * 0.5;
+                let same_row = (previous_center - current_center).abs()
+                    <= previous.height().max(bounds.height()) * 0.5;
+                let max_gap = previous.height().max(bounds.height()) * 1.8;
+                if same_row && gap <= max_gap {
+                    current = Some(previous.union(bounds));
+                    continue;
+                }
+                output.push(previous);
+            }
+            current = Some(bounds);
+        }
+        if let Some(rect) = current {
+            output.push(rect);
+        }
+    }
+    output
+}
+
+fn nearest_page_text_glyph(page: &PageObjectPage, x: f32, y: f32) -> Option<usize> {
+    let width = page.width().max(1.0);
+    let height = page.height().max(1.0);
+    page.text_glyphs()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, glyph)| {
+            let bounds = glyph.bounds();
+            if !bounds.is_visible() {
+                return None;
+            }
+            let dx = if x < bounds.x() {
+                bounds.x() - x
+            } else if x > bounds.x() + bounds.width() {
+                x - (bounds.x() + bounds.width())
+            } else {
+                0.0
+            };
+            let dy = if y < bounds.y() {
+                bounds.y() - y
+            } else if y > bounds.y() + bounds.height() {
+                y - (bounds.y() + bounds.height())
+            } else {
+                0.0
+            };
+            Some((index, dx * width + dy * height))
+        })
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+        .filter(|(_, distance)| *distance <= 32.0)
+        .map(|(index, _)| index)
+}
+
+fn page_match_reveal_bounds(
+    tab: &DocumentTab,
+    query: Option<&CompiledQuery>,
+) -> Option<PageObjectBounds> {
+    let page = tab.paged().page_objects.as_ref()?;
+    if page.text_glyphs().is_empty() || page.text_lines().is_empty() {
+        return page.objects().iter().find_map(|object| {
+            let text = page_object_plain_text(object)?;
+            query
+                .is_none_or(|query| !query.highlight_spans(&text).is_empty())
+                .then(|| object.bounds())
+        });
+    }
+    let selected_line = tab.selected.as_ref().and_then(|selected| {
+        matches!(
+            selected.location,
+            MatchLocation::PdfPage { .. } | MatchLocation::OfficePage { .. }
+        )
+        .then_some(selected.line_number.saturating_sub(1) as usize)
+    });
+    if let Some(query) = query {
+        let mut first_match = None;
+        for (line_number, line) in page.text_lines().iter().enumerate() {
+            for span in query.highlight_spans(line.text()) {
+                let start = page_line_glyph_at_byte(page, line, span.start);
+                let end = page_line_glyph_at_byte(page, line, span.end);
+                if let Some(bounds) = page_glyph_range_rects(page, start..end).into_iter().next() {
+                    first_match.get_or_insert(bounds);
+                    if selected_line.is_none_or(|selected| selected == line_number) {
+                        return Some(bounds);
+                    }
+                }
+            }
+        }
+        if let Some(bounds) = first_match {
+            return Some(bounds);
+        }
+    }
+    if let Some(line) = selected_line.and_then(|index| page.text_lines().get(index))
+        && line.bounds().is_visible()
+    {
+        return Some(line.bounds());
+    }
+    page.text_lines()
+        .iter()
+        .find(|line| line.bounds().is_visible())
+        .map(|line| line.bounds())
+        .or_else(|| page.objects().first().map(|object| object.bounds()))
+}
+
 fn pointer_local(
     state: &Entity<ViewerPointerState>,
     position: gpui_kit::Point<Pixels>,
@@ -7926,23 +9794,6 @@ fn pointer_local(
     Some((
         f32::from(position.x - bounds.left()),
         f32::from(position.y - bounds.top()),
-    ))
-}
-
-fn pointer_normalized(
-    state: &Entity<ViewerPointerState>,
-    position: gpui_kit::Point<Pixels>,
-    cx: &gpui_kit::App,
-) -> Option<(f32, f32)> {
-    let bounds = state.read(cx).bounds;
-    let width = f32::from(bounds.size.width);
-    let height = f32::from(bounds.size.height);
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    Some((
-        (f32::from(position.x - bounds.left()) / width).clamp(0.0, 1.0),
-        (f32::from(position.y - bounds.top()) / height).clamp(0.0, 1.0),
     ))
 }
 
@@ -7998,6 +9849,23 @@ fn load_render_image(path: &Path, adapt_document: bool) -> Option<Arc<RenderImag
     Some(crate::render_image::from_rgba(image))
 }
 
+fn decode_render_page(
+    path: &Path,
+    adapt_document: bool,
+    paper: gpui_kit::Rgba,
+    paper_text: gpui_kit::Rgba,
+) -> Result<(Arc<RenderImage>, Option<ClipboardImage>), String> {
+    let mut image = image::open(path)
+        .map_err(|error| error.to_string())?
+        .into_rgba8();
+    if adapt_document {
+        document_theme::adapt_document_page(&mut image, paper, paper_text);
+    }
+    let clipboard_image =
+        ClipboardImage::from_rgba(image.width(), image.height(), image.as_raw().clone()).ok();
+    Ok((crate::render_image::from_rgba(image), clipboard_image))
+}
+
 fn settings_card(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
@@ -8006,6 +9874,8 @@ fn settings_card(
     let title = title.into();
     let description = description.into();
     div()
+        .w_full()
+        .min_w(px(0.))
         .v_flex()
         .gap_4()
         .rounded_lg()
@@ -8015,10 +9885,14 @@ fn settings_card(
         .p_5()
         .child(
             div()
+                .w_full()
+                .min_w(px(0.))
                 .v_flex()
                 .gap_1()
                 .child(
                     div()
+                        .min_w(px(0.))
+                        .whitespace_normal()
                         .text_base()
                         .font_semibold()
                         .text_color(theme::foreground())
@@ -8026,12 +9900,15 @@ fn settings_card(
                 )
                 .child(
                     div()
+                        .w_full()
+                        .min_w(px(0.))
+                        .whitespace_normal()
                         .text_xs()
                         .text_color(theme::muted_foreground())
                         .child(description),
                 ),
         )
-        .child(control)
+        .child(div().w_full().min_w(px(0.)).child(control))
         .into_any_element()
 }
 
@@ -8066,22 +9943,34 @@ fn setting_row(
     let label = label.into();
     let description = description.into();
     div()
+        .w_full()
+        .min_w(px(0.))
         .h_flex()
         .gap_4()
         .child(
             div()
                 .flex_1()
+                .min_w(px(0.))
                 .v_flex()
                 .gap_1()
-                .child(div().text_sm().text_color(theme::foreground()).child(label))
                 .child(
                     div()
+                        .min_w(px(0.))
+                        .whitespace_normal()
+                        .text_sm()
+                        .text_color(theme::foreground())
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .whitespace_normal()
                         .text_xs()
                         .text_color(theme::muted_foreground())
                         .child(description),
                 ),
         )
-        .child(control)
+        .child(div().flex_shrink_0().child(control))
         .into_any_element()
 }
 
@@ -8093,15 +9982,23 @@ const PAGE_MAX_HEIGHT: f32 = 3200.0;
 const ACTIVITY_BAR_WIDTH: f32 = 48.0;
 const PAGE_VIEWER_PADDING: f32 = 48.0;
 const PAGE_SCROLLBAR_ALLOWANCE: f32 = 16.0;
+const PAGE_SCROLL_PADDING: f32 = 24.0;
+const DOCUMENT_ZOOM_STEP: f32 = 0.1;
+const DOCUMENT_NAVIGATION_WIDTH: f32 = 208.0;
+const DOCUMENT_NAVIGATION_MIN_VIEWER_WIDTH: f32 = 760.0;
+const DOCUMENT_PAGE_SIDE_PADDING: f32 = 24.0;
+const DOCUMENT_PAGE_GAP: f32 = 20.0;
+const MAX_CACHED_DOCUMENT_PAGES: usize = 6;
+const WORKSPACE_SIDEBAR_DEFAULT_WIDTH: f32 = 360.0;
+const WORKSPACE_SIDEBAR_MIN_WIDTH: f32 = 280.0;
+const WORKSPACE_SIDEBAR_MAX_WIDTH: f32 = 520.0;
 
-fn sidebar_width_for_screen(screen: Screen) -> f32 {
-    match screen {
-        Screen::Search => 360.0,
-        Screen::Explorer => 300.0,
-        Screen::Settings => 240.0,
-    }
+#[cfg(test)]
+fn sidebar_width_for_screen(_screen: Screen) -> f32 {
+    WORKSPACE_SIDEBAR_DEFAULT_WIDTH
 }
 
+#[cfg(test)]
 fn initial_page_zoom(
     viewer: ViewerKind,
     page: Option<&DocumentPage>,
@@ -8109,16 +10006,29 @@ fn initial_page_zoom(
     sidebar_visible: bool,
     screen: Screen,
 ) -> f32 {
+    initial_page_zoom_with_sidebar_width(
+        viewer,
+        page,
+        window_width,
+        if sidebar_visible {
+            sidebar_width_for_screen(screen)
+        } else {
+            0.0
+        },
+    )
+}
+
+fn initial_page_zoom_with_sidebar_width(
+    viewer: ViewerKind,
+    page: Option<&DocumentPage>,
+    window_width: f32,
+    sidebar: f32,
+) -> f32 {
     if !matches!(viewer, ViewerKind::Pdf | ViewerKind::Office) {
         return 1.0;
     }
     let Some(page) = page else {
         return 1.0;
-    };
-    let sidebar = if sidebar_visible {
-        sidebar_width_for_screen(screen)
-    } else {
-        0.0
     };
     let available = (window_width
         - ACTIVITY_BAR_WIDTH
@@ -8148,6 +10058,345 @@ fn page_display_size(page_width: f32, page_height: f32, zoom: f32) -> (f32, f32)
         .min(PAGE_MAX_HEIGHT / height)
         .min(1.0);
     (width * downscale, height * downscale)
+}
+
+#[derive(Clone, Copy)]
+struct DocumentPageSlot {
+    page_number: u32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+fn document_page_dpi(zoom: f32) -> u32 {
+    (144.0 * zoom).round().clamp(72.0, 360.0) as u32
+}
+
+fn document_supports_continuous_pages(viewer: ViewerKind) -> bool {
+    matches!(viewer, ViewerKind::Pdf | ViewerKind::Office)
+}
+
+fn document_uses_continuous_pages(tab: &DocumentTab) -> bool {
+    document_supports_continuous_pages(tab.document.viewer)
+}
+
+fn document_page_layout(tab: &DocumentTab) -> (Vec<DocumentPageSlot>, f32) {
+    let mut slots = Vec::new();
+    let mut top = PAGE_SCROLL_PADDING;
+    if document_uses_continuous_pages(tab) {
+        for page in &tab.document.pages {
+            let (width, height) = page_display_size(page.width, page.height, tab.paged().zoom);
+            slots.push(DocumentPageSlot {
+                page_number: page.page_number,
+                top,
+                width,
+                height,
+            });
+            top += height + DOCUMENT_PAGE_GAP;
+        }
+    } else if let Some(page) = active_document_page(&tab.document, tab.active_page) {
+        let (width, height) = page_display_size(page.width, page.height, tab.paged().zoom);
+        slots.push(DocumentPageSlot {
+            page_number: page.page_number,
+            top,
+            width,
+            height,
+        });
+        top += height + DOCUMENT_PAGE_GAP;
+    }
+    (slots, top + PAGE_SCROLL_PADDING)
+}
+
+fn document_page_slot(tab: &DocumentTab, page_number: u32) -> Option<DocumentPageSlot> {
+    document_page_layout(tab)
+        .0
+        .into_iter()
+        .find(|slot| slot.page_number == page_number)
+}
+
+fn document_visible_page_range(tab: &DocumentTab) -> RangeInclusive<u32> {
+    if !document_uses_continuous_pages(tab) {
+        return tab.active_page..=tab.active_page;
+    }
+    let (slots, _) = document_page_layout(tab);
+    let bounds = tab.viewer_scroll.bounds();
+    let viewport_height = f32::from(bounds.size.height);
+    if slots.is_empty() || viewport_height <= 0.0 {
+        let active = tab.active_page.clamp(
+            slots.first().map_or(1, |slot| slot.page_number),
+            slots
+                .last()
+                .map_or(tab.active_page.max(1), |slot| slot.page_number),
+        );
+        return active..=active;
+    }
+    let viewport_top = (-f32::from(tab.viewer_scroll.offset().y)).max(0.0);
+    let viewport_bottom = viewport_top + viewport_height;
+    let start = slots
+        .iter()
+        .position(|slot| slot.top + slot.height > viewport_top)
+        .unwrap_or(slots.len().saturating_sub(1));
+    let end = slots
+        .iter()
+        .rposition(|slot| slot.top < viewport_bottom)
+        .unwrap_or(start)
+        .max(start);
+    slots[start].page_number..=slots[end].page_number
+}
+
+fn document_active_page_at_viewport(tab: &DocumentTab) -> u32 {
+    let (slots, _) = document_page_layout(tab);
+    let bounds = tab.viewer_scroll.bounds();
+    let viewport_height = f32::from(bounds.size.height);
+    if slots.is_empty() || viewport_height <= 0.0 {
+        return tab.active_page.max(1);
+    }
+    let viewport_top = (-f32::from(tab.viewer_scroll.offset().y)).max(0.0);
+    let probe = viewport_top + (viewport_height * 0.28).min(180.0);
+    slots
+        .iter()
+        .find(|slot| slot.top + slot.height > probe)
+        .or_else(|| slots.last())
+        .map_or(tab.active_page.max(1), |slot| slot.page_number)
+}
+
+fn document_page_preview(page: &DocumentPage) -> String {
+    let Some(line) = page
+        .text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+    else {
+        return String::new();
+    };
+    line.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(64)
+        .collect()
+}
+
+fn document_navigation_tree_items(
+    document: &ExtractedDocument,
+    page_rows: &[(u32, String)],
+) -> Vec<TreeItem> {
+    let page_items = page_rows.iter().map(|(page_number, preview)| {
+        let page_label = tr!("viewer.page_number", page = page_number);
+        let label = if preview.is_empty() {
+            page_label
+        } else {
+            format!("{page_label}  {preview}")
+        };
+        TreeItem::new(
+            format!("document-navigation-{}-{page_number}", document.document_id),
+            label,
+        )
+    });
+    let mut roots = vec![
+        TreeItem::new(
+            format!("document-navigation-pages-root-{}", document.document_id),
+            tr!("viewer.navigation_pages"),
+        )
+        .children(page_items)
+        .expanded(true),
+    ];
+
+    if !document.outline.is_empty() {
+        let mut next_id = 0_usize;
+        let heading_items = document
+            .outline
+            .iter()
+            .map(|heading| {
+                document_navigation_heading_item(&document.document_id, heading, &mut next_id)
+            })
+            .collect::<Vec<_>>();
+        roots.push(
+            TreeItem::new(
+                format!("document-navigation-headings-root-{}", document.document_id),
+                tr!("viewer.navigation_headings"),
+            )
+            .children(heading_items)
+            .expanded(true),
+        );
+    }
+    roots
+}
+
+fn document_navigation_heading_item(
+    document_id: &DocumentId,
+    heading: &DocumentHeading,
+    next_id: &mut usize,
+) -> TreeItem {
+    let node_id = *next_id;
+    *next_id += 1;
+    let children = heading
+        .children()
+        .iter()
+        .map(|child| document_navigation_heading_item(document_id, child, next_id))
+        .collect::<Vec<_>>();
+    let has_children = !children.is_empty();
+    let item = TreeItem::new(
+        format!(
+            "document-outline-{}-{}-page-{}",
+            document_id,
+            node_id,
+            heading.page()
+        ),
+        heading.title().to_owned(),
+    )
+    .children(children);
+    if has_children {
+        item.expanded(true)
+    } else {
+        item
+    }
+}
+
+fn document_navigation_page_from_id(id: &str) -> Option<u32> {
+    if id.starts_with("document-navigation-pages-root-")
+        || id.starts_with("document-navigation-headings-root-")
+    {
+        return None;
+    }
+    if let Some(rest) = id.strip_prefix("document-outline-") {
+        return rest
+            .rsplit_once("-page-")
+            .and_then(|(_, page)| page.parse().ok());
+    }
+    id.strip_prefix("document-navigation-")
+        .and_then(|rest| rest.rsplit_once('-'))
+        .and_then(|(_, page)| page.parse().ok())
+}
+
+fn clear_document_page_selection(paged: &mut PagedSession) {
+    paged.selected_page_objects.clear();
+    paged.page_text_anchor = None;
+    paged.page_text_selection = None;
+    paged.page_text_dragging = false;
+    paged.page_marquee = None;
+}
+
+fn sync_document_page_fields(tab: &mut DocumentTab) {
+    let dark = theme::is_dark();
+    let active_page = tab.active_page;
+    let dpi = document_page_dpi(tab.paged().zoom);
+    let cached = tab
+        .paged()
+        .rendered_pages
+        .get(&active_page)
+        .filter(|page| page.dark == dark && page.dpi == dpi)
+        .map(|page| (page.clipboard_image.clone(), page.objects.clone()));
+    let paged = tab.paged_mut();
+    (paged.page_clipboard_image, paged.page_objects) = cached.unwrap_or((None, None));
+}
+
+fn set_active_document_page(tab: &mut DocumentTab, page_number: u32, dark: bool) {
+    if tab.active_page == page_number {
+        return;
+    }
+    clear_document_page_selection(tab.paged_mut());
+    tab.active_page = page_number;
+    tab.reveal_page_match = false;
+    let dpi = document_page_dpi(tab.paged().zoom);
+    let cached = tab
+        .paged()
+        .rendered_pages
+        .get(&page_number)
+        .filter(|page| page.dark == dark && page.dpi == dpi)
+        .map(|page| (page.clipboard_image.clone(), page.objects.clone()));
+    let paged = tab.paged_mut();
+    (paged.page_clipboard_image, paged.page_objects) = cached.unwrap_or((None, None));
+}
+
+fn constrain_document_page_selection(paged: &mut PagedSession) {
+    let Some(page) = paged.page_objects.as_ref() else {
+        clear_document_page_selection(paged);
+        return;
+    };
+    let object_count = page.objects().len();
+    let glyph_count = page.text_glyphs().len();
+    paged
+        .selected_page_objects
+        .retain(|index| *index < object_count);
+    if let Some(selection) = &mut paged.page_text_selection {
+        selection.start = selection.start.min(glyph_count);
+        selection.end = selection.end.min(glyph_count).max(selection.start);
+    }
+    paged.page_text_anchor = paged.page_text_anchor.filter(|index| *index < glyph_count);
+}
+
+fn trim_rendered_document_pages(paged: &mut PagedSession, active: u32) {
+    if paged.rendered_pages.len() <= MAX_CACHED_DOCUMENT_PAGES {
+        return;
+    }
+    let mut pages = paged.rendered_pages.keys().copied().collect::<Vec<_>>();
+    pages.sort_by_key(|page| (page.abs_diff(active), *page));
+    for page in pages.into_iter().skip(MAX_CACHED_DOCUMENT_PAGES) {
+        paged.rendered_pages.remove(&page);
+    }
+}
+
+fn pointer_normalized_bounds(
+    bounds: &Rc<Cell<Bounds<Pixels>>>,
+    position: gpui_kit::Point<Pixels>,
+) -> Option<(f32, f32)> {
+    let bounds = bounds.get();
+    let width = f32::from(bounds.size.width);
+    let height = f32::from(bounds.size.height);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some((
+        (f32::from(position.x - bounds.left()) / width).clamp(0.0, 1.0),
+        (f32::from(position.y - bounds.top()) / height).clamp(0.0, 1.0),
+    ))
+}
+
+fn explorer_tree_items(tree: &WorkspaceTree) -> Vec<TreeItem> {
+    tree.roots
+        .iter()
+        .map(|&node_index| explorer_tree_item(tree, node_index))
+        .collect()
+}
+
+fn explorer_tree_item(tree: &WorkspaceTree, node_index: usize) -> TreeItem {
+    let node = &tree.nodes[node_index];
+    let id = if node.is_directory {
+        explorer_folder_id(&node.relative_path)
+    } else {
+        explorer_file_id(&node.relative_path)
+    };
+    let item = TreeItem::new(id, node.name.clone());
+    if node.is_directory {
+        item.children(
+            node.children
+                .iter()
+                .map(|&child_index| explorer_tree_item(tree, child_index)),
+        )
+    } else {
+        item
+    }
+}
+
+fn explorer_file_id(relative_path: &str) -> String {
+    format!("explorer-{relative_path}")
+}
+
+fn explorer_folder_id(relative_path: &str) -> String {
+    format!("explorer/folder/{relative_path}")
+}
+
+fn explorer_item_tooltip(root: Option<&Path>, item_id: &str, label: &str) -> String {
+    let relative_path = item_id
+        .strip_prefix("explorer/folder/")
+        .or_else(|| item_id.strip_prefix("explorer-"));
+    match (root, relative_path) {
+        (Some(root), Some(relative_path)) if !relative_path.is_empty() => {
+            root.join(relative_path).display().to_string()
+        }
+        _ => label.to_owned(),
+    }
 }
 
 fn viewer_label(viewer: ViewerKind) -> String {
@@ -8229,6 +10478,48 @@ fn match_location_label(location: MatchLocation) -> String {
     }
 }
 
+fn match_file_page(location: MatchLocation) -> u32 {
+    match location {
+        MatchLocation::PdfPage { page, .. } | MatchLocation::OfficePage { page, .. } => page.max(1),
+        MatchLocation::ImageRegion { .. }
+        | MatchLocation::TextLine { .. }
+        | MatchLocation::MediaRange { .. } => 1,
+    }
+}
+
+fn active_document_page(document: &ExtractedDocument, page_number: u32) -> Option<&DocumentPage> {
+    document
+        .pages
+        .iter()
+        .find(|page| page.page_number == page_number)
+        .or_else(|| document.pages.first())
+}
+
+fn fallback_document(
+    document_id: DocumentId,
+    path: &Path,
+    relative_path: &Path,
+    viewer: ViewerKind,
+    text: String,
+) -> ExtractedDocument {
+    ExtractedDocument {
+        document_id,
+        path: path.to_path_buf(),
+        relative_path: relative_path.to_path_buf(),
+        viewer,
+        pages: vec![DocumentPage {
+            page_number: 1,
+            width: 0.0,
+            height: 0.0,
+            text,
+            source: PageSource::TextLayer,
+            table: None,
+        }],
+        outline: Vec::new(),
+        media_segments: Vec::new(),
+    }
+}
+
 fn match_element_id(document_id: &DocumentId, matched: &Match) -> String {
     let location = match matched.location {
         MatchLocation::TextLine { line, column } => format!("line-{line}-{column}"),
@@ -8248,7 +10539,8 @@ fn render_text_lines(
     highlight_query: Option<&CompiledQuery>,
 ) -> Vec<gpui_kit::AnyElement> {
     const MAX_RENDERED_LINES: usize = 5000;
-    let font_family = if tab.syntax_mode.uses_monospace() {
+    let session = tab.text();
+    let font_family = if session.syntax_mode.uses_monospace() {
         theme::MONO_FONT_FAMILY
     } else {
         theme::UI_FONT_FAMILY
@@ -8264,7 +10556,7 @@ fn render_text_lines(
         .map(|(index, line)| {
             let line_number = index + 1;
             let active = selected_line == Some(line_number);
-            let syntax_spans = tab
+            let syntax_spans = session
                 .syntax_spans
                 .get(index)
                 .map(Vec::as_slice)
@@ -8316,100 +10608,6 @@ fn render_text_lines(
     }
     lines
 }
-
-fn render_syntax_line(
-    line: &str,
-    syntax_spans: &[SyntaxSpan],
-    search_spans: &[HighlightSpan],
-) -> Vec<gpui_kit::AnyElement> {
-    if line.is_empty() {
-        return vec![div().child(" ").into_any_element()];
-    }
-
-    let mut boundaries = Vec::with_capacity(syntax_spans.len() * 2 + search_spans.len() * 2 + 2);
-    boundaries.push(0);
-    boundaries.push(line.len());
-    boundaries.extend(
-        syntax_spans
-            .iter()
-            .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
-    );
-    boundaries.extend(
-        search_spans
-            .iter()
-            .flat_map(|span| [span.start.min(line.len()), span.end.min(line.len())]),
-    );
-    boundaries.sort_unstable();
-    boundaries.dedup();
-
-    boundaries
-        .windows(2)
-        .filter_map(|range| {
-            let (start, end) = (range[0], range[1]);
-            if start >= end || !line.is_char_boundary(start) || !line.is_char_boundary(end) {
-                return None;
-            }
-            let syntax = syntax_spans
-                .iter()
-                .rev()
-                .find(|span| span.start <= start && span.end >= end)
-                .map_or(SyntaxKind::Plain, |span| span.kind);
-            let matched = search_spans
-                .iter()
-                .any(|span| span.start < end && span.end > start);
-            let mut fragment = div().flex_shrink_0().child(line[start..end].to_owned());
-            if matched {
-                fragment = fragment
-                    .bg(theme::current_match_text())
-                    .text_color(theme::editor())
-                    .font_semibold();
-            } else {
-                fragment = fragment.text_color(syntax_color(syntax));
-            }
-            if matches!(syntax, SyntaxKind::Heading) {
-                fragment = fragment.font_semibold();
-            } else if matches!(
-                syntax,
-                SyntaxKind::Keyword | SyntaxKind::TypeName | SyntaxKind::Function
-            ) {
-                fragment = fragment.font_medium();
-            }
-            Some(fragment.into_any_element())
-        })
-        .collect()
-}
-
-fn syntax_color(kind: SyntaxKind) -> gpui_kit::Hsla {
-    match kind {
-        SyntaxKind::Plain => theme::foreground(),
-        SyntaxKind::Keyword => theme::syntax_keyword(),
-        SyntaxKind::String => theme::syntax_string(),
-        SyntaxKind::Number => theme::syntax_number(),
-        SyntaxKind::Comment => theme::syntax_comment(),
-        SyntaxKind::TypeName => theme::syntax_type(),
-        SyntaxKind::Function => theme::syntax_function(),
-        SyntaxKind::Macro => theme::syntax_meta(),
-        SyntaxKind::Tag => theme::syntax_tag(),
-        SyntaxKind::Attribute => theme::syntax_attribute(),
-        SyntaxKind::Heading => theme::syntax_heading(),
-        SyntaxKind::Link => theme::syntax_link(),
-        SyntaxKind::Punctuation => theme::syntax_punctuation(),
-        SyntaxKind::Meta => theme::syntax_meta(),
-    }
-}
-
-const TABLE_ROW_HEADER_WIDTH: f32 = 56.0;
-const TABLE_COLUMN_HEADER_HEIGHT: f32 = 28.0;
-const TABLE_MIN_COLUMN_WIDTH: f32 = 24.0;
-const TABLE_MAX_COLUMN_WIDTH: f32 = 800.0;
-const TABLE_AUTO_COLUMN_WIDTH_MAX: f32 = 480.0;
-const TABLE_MIN_ROW_HEIGHT: f32 = 16.0;
-const TABLE_MAX_ROW_HEIGHT: f32 = 400.0;
-const TABLE_DEFAULT_FONT_SIZE_PX: f32 = 14.0;
-const TABLE_TEXT_LINE_HEIGHT: f32 = 1.2;
-const TABLE_CELL_HORIZONTAL_PADDING: f32 = 16.0;
-const TABLE_CELL_VERTICAL_PADDING: f32 = 4.0;
-const TABLE_RESIZE_HANDLE_SIZE: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy)]
 enum CellBorderSide {
@@ -8835,35 +11033,6 @@ fn render_styled_table_cell(
         .into_any_element()
 }
 
-fn render_inline_highlight_text(text: &str, spans: &[HighlightSpan]) -> gpui_kit::AnyElement {
-    let text = gpui_kit::SharedString::from(text.to_owned());
-    if spans.is_empty() {
-        return gpui_kit::StyledText::new(text).into_any_element();
-    }
-    let highlights = spans
-        .iter()
-        .filter(|span| {
-            span.start < span.end
-                && span.end <= text.len()
-                && text.is_char_boundary(span.start)
-                && text.is_char_boundary(span.end)
-        })
-        .map(|span| {
-            (
-                span.start..span.end,
-                gpui_kit::HighlightStyle {
-                    color: Some(theme::current_match_text()),
-                    background_color: Some(theme::current_match()),
-                    ..Default::default()
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-    gpui_kit::StyledText::new(text)
-        .with_highlights(highlights)
-        .into_any_element()
-}
-
 fn border_overlay(border: TableBorder, side: CellBorderSide) -> gpui_kit::AnyElement {
     let color = table_rgba_to_hsla(border.color());
     let width = px(border.width_px().max(1.0));
@@ -9011,38 +11180,6 @@ fn render_page_lines(
         .collect()
 }
 
-fn render_line_matches(line: &str, spans: &[HighlightSpan]) -> Vec<gpui_kit::AnyElement> {
-    if spans.is_empty() {
-        return vec![div().child(line.to_owned()).into_any_element()];
-    }
-    let mut elements = Vec::new();
-    let mut cursor = 0;
-    for span in spans {
-        if span.start < cursor || span.end > line.len() {
-            continue;
-        }
-        if span.start > cursor {
-            elements.push(
-                div()
-                    .child(line[cursor..span.start].to_owned())
-                    .into_any_element(),
-            );
-        }
-        elements.push(
-            div()
-                .bg(theme::current_match())
-                .text_color(theme::current_match_text())
-                .child(line[span.start..span.end].to_owned())
-                .into_any_element(),
-        );
-        cursor = span.end;
-    }
-    if cursor < line.len() {
-        elements.push(div().child(line[cursor..].to_owned()).into_any_element());
-    }
-    elements
-}
-
 fn format_timecode(milliseconds: u64) -> String {
     let total_seconds = milliseconds / 1_000;
     let hours = total_seconds / 3_600;
@@ -9083,7 +11220,27 @@ mod tests {
     }
 
     #[test]
-    fn initial_zoom_fits_sixteen_by_nine_page_with_explorer_sidebar_open() {
+    fn active_page_controls_the_rendered_page() {
+        let first = page(595.0, 842.0);
+        let mut fifth = page(595.0, 842.0);
+        fifth.page_number = 5;
+        let document = ExtractedDocument {
+            document_id: DocumentId::new("document"),
+            path: PathBuf::from("document.docx"),
+            relative_path: PathBuf::from("document.docx"),
+            viewer: ViewerKind::Office,
+            pages: vec![first, fifth],
+            outline: Vec::new(),
+            media_segments: Vec::new(),
+        };
+
+        let rendered = active_document_page(&document, 5).expect("active page");
+
+        assert_eq!(rendered.page_number, 5);
+    }
+
+    #[test]
+    fn initial_zoom_fits_sixteen_by_nine_page_with_shared_sidebar_width() {
         let slide = page(960.0, 540.0);
         let zoom = initial_page_zoom(
             ViewerKind::Office,
@@ -9094,8 +11251,19 @@ mod tests {
         );
         let (width, _) = page_display_size(slide.width, slide.height, zoom);
 
-        assert!((zoom - 0.85).abs() < 0.001);
-        assert!(width <= 1028.0);
+        assert!((zoom - 0.8).abs() < 0.001);
+        assert!(width <= 968.0);
+    }
+
+    #[test]
+    fn left_navigation_uses_one_shared_expanded_width() {
+        let widths = [Screen::Search, Screen::Explorer, Screen::Settings]
+            .into_iter()
+            .map(sidebar_width_for_screen)
+            .collect::<Vec<_>>();
+
+        assert!(widths.iter().all(|width| *width == widths[0]));
+        assert_eq!(widths[0], WORKSPACE_SIDEBAR_DEFAULT_WIDTH);
     }
 
     #[test]
@@ -9125,73 +11293,5 @@ mod tests {
             ),
             1.0
         );
-    }
-
-    #[test]
-    fn table_geometry_auto_fits_text_and_applies_resize_overrides() {
-        let table = TablePage::new("Sheet")
-            .with_columns(vec![TableColumn::new(0, 48.0), TableColumn::new(1, 48.0)])
-            .with_rows(vec![TableRow::new(0, 17.0)])
-            .with_cells(vec![
-                TableCell::new(
-                    0,
-                    0,
-                    "EXCELNEEDLE",
-                    TableCellKind::Text,
-                    TableCellStyle::default().with_font_size_px(14.67),
-                ),
-                TableCell::new(
-                    0,
-                    1,
-                    "local spreadsheet search",
-                    TableCellKind::Text,
-                    TableCellStyle::default(),
-                ),
-            ]);
-        let mut document_page = page(1200.0, 800.0);
-        document_page.table = Some(table);
-
-        let geometry = table_hit_grid(Some(&document_page), &BTreeMap::new(), &BTreeMap::new())
-            .expect("table geometry");
-        let first_width = geometry.column_width_at(0).expect("first column");
-        let second_width = geometry.column_width_at(1).expect("second column");
-        let row_height = geometry.row_height_at(0).expect("first row");
-        assert!(first_width >= table_text_width_px("EXCELNEEDLE", 14.67, false));
-        assert!(second_width >= table_text_width_px("local spreadsheet search", 14.0, false));
-        assert!(row_height >= table_text_line_height(14.67));
-
-        let mut column_overrides = BTreeMap::new();
-        column_overrides.insert((1, 0), 240.0);
-        let mut row_overrides = BTreeMap::new();
-        row_overrides.insert((1, 0), 38.0);
-        let resized = table_hit_grid(Some(&document_page), &column_overrides, &row_overrides)
-            .expect("resized geometry");
-        assert!((resized.column_width_at(0).expect("column") - 240.0).abs() < 0.01);
-        assert!((resized.row_height_at(0).expect("row") - 38.0).abs() < 0.01);
-        let clipboard_table =
-            table_page_with_geometry(document_page.table.as_ref().expect("table"), &resized);
-        assert!((clipboard_table.columns()[0].width_px() - 240.0).abs() < 0.01);
-        assert!((clipboard_table.rows()[0].height_px() - 38.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn table_geometry_clamps_dragged_dimensions() {
-        let table = TablePage::new("Sheet")
-            .with_columns(vec![TableColumn::new(0, 80.0)])
-            .with_rows(vec![TableRow::new(0, 24.0)])
-            .with_cells(Vec::new());
-        let mut document_page = page(1200.0, 800.0);
-        document_page.table = Some(table);
-        let mut column_overrides = BTreeMap::new();
-        column_overrides.insert((1, 0), 1.0);
-        let mut row_overrides = BTreeMap::new();
-        row_overrides.insert((1, 0), 10_000.0);
-
-        let geometry = table_hit_grid(Some(&document_page), &column_overrides, &row_overrides)
-            .expect("clamped geometry");
-        assert!(
-            (geometry.column_width_at(0).expect("column") - TABLE_MIN_COLUMN_WIDTH).abs() < 0.01
-        );
-        assert!((geometry.row_height_at(0).expect("row") - TABLE_MAX_ROW_HEIGHT).abs() < 0.01);
     }
 }

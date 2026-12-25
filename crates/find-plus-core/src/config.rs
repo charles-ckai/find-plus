@@ -350,6 +350,7 @@ impl Default for MediaConfig {
 pub struct SearchDefaults {
     pub match_case: bool,
     pub whole_word: bool,
+    pub tokenized: bool,
     pub regex: bool,
     pub group_by_file: bool,
     pub search_workers: usize,
@@ -360,6 +361,7 @@ impl Default for SearchDefaults {
         Self {
             match_case: false,
             whole_word: false,
+            tokenized: true,
             regex: false,
             group_by_file: true,
             search_workers: 4,
@@ -381,6 +383,9 @@ pub struct AppConfig {
     pub theme: ThemePreference,
     #[serde(default = "default_true")]
     pub follow_document_theme: bool,
+    /// Whether the "Open with find+" folder context menu is registered.
+    #[serde(default = "default_true")]
+    pub folder_context_menu: bool,
     pub language: String,
     pub max_results: usize,
     pub max_file_bytes: u64,
@@ -396,6 +401,7 @@ impl Default for AppConfig {
         Self {
             theme: ThemePreference::System,
             follow_document_theme: true,
+            folder_context_menu: true,
             language: "zh-CN".to_owned(),
             max_results: 50_000,
             max_file_bytes: 16 * 1024 * 1024,
@@ -496,6 +502,7 @@ mod tests {
 
         assert_eq!(config, AppConfig::default());
         assert!(!config.privacy.persist_sensitive_content);
+        assert!(config.search.tokenized);
         assert_eq!(config.ocr.language(), Some(OcrLanguage::Auto));
         assert_eq!(config.media.transcription_language, SpeechLanguage::Auto);
     }
@@ -510,6 +517,8 @@ mod tests {
             ..AppConfig::default()
         };
         config.search.whole_word = true;
+        config.search.tokenized = false;
+        config.folder_context_menu = false;
         config.ocr.set_language(OcrLanguage::TraditionalChinese);
         config.media.transcription_language = SpeechLanguage::Spanish;
 
@@ -518,6 +527,8 @@ mod tests {
 
         assert_eq!(loaded, config);
         assert_eq!(loaded.language, "es");
+        assert!(!loaded.search.tokenized);
+        assert!(!loaded.folder_context_menu);
         assert_eq!(loaded.ocr.languages, "chi_tra");
         assert_eq!(loaded.media.transcription_language, SpeechLanguage::Spanish);
     }
@@ -532,6 +543,8 @@ mod tests {
 
         assert_eq!(config.theme, ThemePreference::Dark);
         assert!(config.follow_document_theme);
+        assert!(config.folder_context_menu);
+        assert!(config.search.tokenized);
         assert_eq!(config.ocr, OcrConfig::default());
         assert_eq!(config.max_results, 50_000);
     }

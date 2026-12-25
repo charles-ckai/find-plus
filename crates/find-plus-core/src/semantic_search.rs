@@ -1,7 +1,6 @@
 //! Text-to-image and text-to-video semantic search using local SigLIP embeddings.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,6 +11,7 @@ use crate::formats::{FormatFamily, FormatRegistry};
 use crate::model::{
     FileMatch, HitKind, Match, MatchLocation, Rect, SearchKind, SearchQuery, ViewerKind,
 };
+use crate::process::hidden_command;
 use crate::query::CompiledQuery;
 use crate::semantic::{SemanticError, SemanticModels, cosine_similarity};
 
@@ -217,7 +217,7 @@ fn extract_video_frames(
         tempfile::tempdir().map_err(|error| SemanticSearchError::Video(error.to_string()))?;
     let pattern = directory.path().join("frame-%06d.jpg");
     let ffmpeg = std::env::var("FIND_PLUS_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_owned());
-    let output = Command::new(ffmpeg)
+    let output = hidden_command(ffmpeg)
         .arg("-v")
         .arg("error")
         .arg("-i")
@@ -267,7 +267,7 @@ mod tests {
 
         let ffmpeg = std::env::var("FIND_PLUS_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_owned());
         let video_path = workspace.path().join("dog.mp4");
-        let output = Command::new(ffmpeg)
+        let output = hidden_command(ffmpeg)
             .arg("-y")
             .arg("-loop")
             .arg("1")

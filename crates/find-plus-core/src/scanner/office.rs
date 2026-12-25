@@ -1,7 +1,6 @@
 //! Pure Rust extraction for Word, PowerPoint, Excel, and Access files.
 
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 
 use fontique::{Blob, Collection, CollectionOptions, FontStyle};
@@ -14,16 +13,20 @@ use rwml::Block;
 
 use super::ScanError;
 use crate::formats::FormatFamily;
-use crate::model::{DocumentPage, PageSource};
+use crate::model::{DocumentHeading, DocumentPage, PageSource, nest_document_headings};
+use crate::process::hidden_command;
 use crate::runtime_paths::{font_dir, project_helper_executable};
 
-pub(super) fn extract(path: &Path, family: FormatFamily) -> Result<Vec<DocumentPage>, ScanError> {
+pub(super) fn extract(
+    path: &Path,
+    family: FormatFamily,
+) -> Result<(Vec<DocumentPage>, Vec<DocumentHeading>), ScanError> {
     match family {
-        FormatFamily::Word => extract_word_pages(path),
-        FormatFamily::Presentation => extract_presentation_pages(path),
-        FormatFamily::Spreadsheet => extract_spreadsheet_pages(path),
-        FormatFamily::AccessDatabase => extract_access_pages(path),
-        FormatFamily::ProjectPlan => extract_project_pages(path),
+        FormatFamily::Word => extract_word_pages_with_outline(path),
+        FormatFamily::Presentation => extract_presentation_pages_with_outline(path),
+        FormatFamily::Spreadsheet => Ok((extract_spreadsheet_pages(path)?, Vec::new())),
+        FormatFamily::AccessDatabase => Ok((extract_access_pages(path)?, Vec::new())),
+        FormatFamily::ProjectPlan => Ok((extract_project_pages(path)?, Vec::new())),
         _ => Err(ScanError::unsupported(path)),
     }
 }
@@ -134,13 +137,20 @@ pub(crate) fn font_book() -> Result<Vec<OfficeFontFace>, std::io::Error> {
     Ok(faces)
 }
 
+#[cfg(test)]
 fn extract_word_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
+    extract_word_pages_with_outline(path).map(|(pages, _)| pages)
+}
+
+fn extract_word_pages_with_outline(
+    path: &Path,
+) -> Result<(Vec<DocumentPage>, Vec<DocumentHeading>), ScanError> {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or_default();
     if extension.eq_ignore_ascii_case("rtf") {
-        return extract_rtf_page(path);
+        return Ok((extract_rtf_page(path)?, Vec::new()));
     }
 
     let original_bytes = std::fs::read(path).map_err(|error| ScanError::io(path, error))?;
@@ -168,10 +178,13 @@ fn extract_word_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
             append_word_block_text(block, &mut page_text[page]);
         }
         let sizes = word_page_sizes(&model, &layout);
-        return Ok(document_pages_with_sizes(page_text, &sizes));
+        let outline = word_outline(&model, &layout);
+        return Ok((document_pages_with_sizes(page_text, &sizes), outline));
     }
 
-    let text = document.text();
+    let text = document
+        .text()
+        .replace(crate::docx::BLANK_PARAGRAPH_MARKER, "");
     if text.trim().is_empty() {
         return Err(ScanError::extraction(
             path,
@@ -179,7 +192,67 @@ fn extract_word_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
         ));
     }
     let page = document.model().setup.page;
-    Ok(document_pages(vec![text], page.width_pt, page.height_pt))
+    let outline = word_outline_without_layout(&document.model());
+    Ok((
+        document_pages(vec![text], page.width_pt, page.height_pt),
+        outline,
+    ))
+}
+
+fn word_outline(model: &rwml::DocModel, layout: &rwml::LayoutPages) -> Vec<DocumentHeading> {
+    let mut headings = Vec::new();
+    for (block_index, block) in model.blocks.iter().enumerate() {
+        let page = layout
+            .block_pages
+            .get(block_index)
+            .copied()
+            .flatten()
+            .filter(|page| *page > 0)
+            .and_then(|page| u32::try_from(page).ok())
+            .unwrap_or(1);
+        collect_word_headings(block, page, &mut headings);
+    }
+    nest_document_headings(headings)
+}
+
+fn word_outline_without_layout(model: &rwml::DocModel) -> Vec<DocumentHeading> {
+    let mut headings = Vec::new();
+    for block in &model.blocks {
+        collect_word_headings(block, 1, &mut headings);
+    }
+    nest_document_headings(headings)
+}
+
+fn collect_word_headings(block: &Block, page: u32, headings: &mut Vec<DocumentHeading>) {
+    match block {
+        Block::Paragraph(paragraph) => {
+            let Some(level) = paragraph.props.heading_level else {
+                return;
+            };
+            let title = paragraph
+                .text()
+                .replace(crate::docx::BLANK_PARAGRAPH_MARKER, "");
+            let title = normalized_heading_title(&title);
+            if !title.is_empty() {
+                headings.push(DocumentHeading::new(title, page, level));
+            }
+        }
+        Block::Table(table) => {
+            for row in &table.rows {
+                for cell in &row.cells {
+                    for block in &cell.blocks {
+                        collect_word_headings(block, page, headings);
+                    }
+                }
+            }
+        }
+        Block::Image(_) | Block::Chart(_) | Block::PageBreak | Block::SectionBreak(_) => {}
+    }
+}
+
+fn normalized_heading_title(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.chars().take(160).collect()
 }
 
 fn word_page_sizes(model: &rwml::DocModel, layout: &rwml::LayoutPages) -> Vec<(f32, f32)> {
@@ -213,7 +286,11 @@ fn append_word_block_text(block: &Block, output: &mut String) {
     match block {
         Block::Paragraph(paragraph) => {
             for run in &paragraph.runs {
-                output.push_str(&run.text);
+                output.extend(
+                    run.text
+                        .chars()
+                        .filter(|character| *character != crate::docx::BLANK_PARAGRAPH_MARKER),
+                );
             }
             output.push('\n');
         }
@@ -233,7 +310,9 @@ fn append_word_block_text(block: &Block, output: &mut String) {
     }
 }
 
-fn extract_presentation_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanError> {
+fn extract_presentation_pages_with_outline(
+    path: &Path,
+) -> Result<(Vec<DocumentPage>, Vec<DocumentHeading>), ScanError> {
     let bytes = std::fs::read(path).map_err(|error| ScanError::io(path, error))?;
     let presentation = parse_presentation(&bytes, &Default::default())
         .map_err(|error| ScanError::archive(path, error.to_string()))?;
@@ -256,7 +335,28 @@ fn extract_presentation_pages(path: &Path) -> Result<Vec<DocumentPage>, ScanErro
             "presentation contains no slides",
         ));
     }
-    Ok(document_pages(pages, width.max(1.0), height.max(1.0)))
+    let outline = pages
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let title = text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .map(normalized_heading_title)
+                .unwrap_or_default();
+            let title = if title.is_empty() {
+                format!("Slide {}", index + 1)
+            } else {
+                title
+            };
+            DocumentHeading::new(title, u32::try_from(index + 1).unwrap_or(u32::MAX), 1)
+        })
+        .collect();
+    Ok((
+        document_pages(pages, width.max(1.0), height.max(1.0)),
+        outline,
+    ))
 }
 
 fn append_pptx_node_text(node: &SlideNode, output: &mut String) {
@@ -391,7 +491,7 @@ fn extract_project_pages_with_helper(
     path: &Path,
     helper: &Path,
 ) -> Result<Vec<DocumentPage>, ScanError> {
-    let output = Command::new(helper).arg(path).output().map_err(|error| {
+    let output = hidden_command(helper).arg(path).output().map_err(|error| {
         ScanError::engine(
             "Project helper",
             format!("could not start {}: {error}", helper.display()),
@@ -567,6 +667,34 @@ mod tests {
     }
 
     #[test]
+    fn word_outline_preserves_heading_levels_and_pages() {
+        let model = rwml::DocModel {
+            blocks: vec![
+                heading_paragraph("Chapter 1", 1),
+                heading_paragraph("Section 1.1", 2),
+                heading_paragraph("Chapter 2", 1),
+            ],
+            ..Default::default()
+        };
+        let layout = rwml::LayoutPages {
+            pages: 3,
+            block_pages: vec![Some(1), Some(2), Some(3)],
+            page_fields: Vec::new(),
+        };
+
+        let outline = word_outline(&model, &layout);
+
+        assert_eq!(outline.len(), 2);
+        assert_eq!(outline[0].title(), "Chapter 1");
+        assert_eq!(outline[0].page(), 1);
+        assert_eq!(outline[0].children().len(), 1);
+        assert_eq!(outline[0].children()[0].title(), "Section 1.1");
+        assert_eq!(outline[0].children()[0].page(), 2);
+        assert_eq!(outline[1].title(), "Chapter 2");
+        assert_eq!(outline[1].page(), 3);
+    }
+
+    #[test]
     fn word_font_priority_prefers_regular_liberation_faces_before_secondary_faces() {
         let mut paths = [
             Path::new("LiberationMono-Bold.ttf"),
@@ -627,13 +755,34 @@ mod tests {
     }
 
     #[test]
-    fn pptx_fixture_exposes_each_slide_without_libreoffice() {
+    fn pptx_fixture_exposes_each_slide_and_title_outline() {
         let (_directory, path) = write_fixture("slides.pptx", PRESENTATION_FIXTURE);
 
-        let pages = extract_presentation_pages(&path).expect("extract presentation fixture");
+        let (pages, outline) =
+            extract_presentation_pages_with_outline(&path).expect("extract presentation fixture");
 
         assert_eq!(pages.len(), 2);
         assert!(pages.iter().any(|page| page.text.contains("SLIDENEEDLE")));
+        assert_eq!(
+            outline
+                .iter()
+                .map(|heading| (heading.title(), heading.page()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("SLIDENEEDLE presentation search", 1),
+                ("SLIDENEEDLE second slide", 2),
+            ]
+        );
+    }
+
+    fn heading_paragraph(title: &str, level: u8) -> Block {
+        let mut paragraph = rwml::Paragraph::default();
+        paragraph.props.heading_level = Some(level);
+        paragraph.runs.push(rwml::Run {
+            text: title.to_owned(),
+            ..Default::default()
+        });
+        Block::Paragraph(paragraph)
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::ops::Range;
 
 use betteroffice_pptx::{
     DisplayTextParagraph as PptTextParagraph, DisplayTextRun as PptTextRun,
@@ -10,8 +11,9 @@ use betteroffice_pptx::{
 };
 use ooxml_drawingml::GeometryPathCommand;
 use pdfium_render::prelude::{
-    PdfColor, PdfFontWeight, PdfPage, PdfPageAnnotationCommon, PdfPageObjectCommon,
-    PdfPageObjectsCommon, PdfPathFillMode, PdfPathSegmentType, PdfPathSegments,
+    PdfAction, PdfColor, PdfFontWeight, PdfLink, PdfPage, PdfPageAnnotationCommon,
+    PdfPageObjectCommon, PdfPageObjectsCommon, PdfPathFillMode, PdfPathSegmentType,
+    PdfPathSegments,
 };
 
 use crate::clipboard::{
@@ -207,6 +209,98 @@ impl PageObject {
     }
 }
 
+/// One selectable character or ligature positioned on a rendered page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageTextGlyph {
+    text: char,
+    bounds: PageObjectBounds,
+}
+
+impl PageTextGlyph {
+    /// Creates a positioned text glyph.
+    pub const fn new(text: char, bounds: PageObjectBounds) -> Self {
+        Self { text, bounds }
+    }
+
+    /// Returns the Unicode character or ligature.
+    pub const fn text(&self) -> char {
+        self.text
+    }
+
+    /// Returns the normalized glyph bounds.
+    pub const fn bounds(&self) -> PageObjectBounds {
+        self.bounds
+    }
+}
+
+/// One visual line in a page's selectable text layer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageTextLine {
+    glyph_start: usize,
+    glyph_end: usize,
+    bounds: PageObjectBounds,
+    text: String,
+}
+
+impl PageTextLine {
+    fn new(glyph_start: usize, glyph_end: usize, bounds: PageObjectBounds, text: String) -> Self {
+        Self {
+            glyph_start,
+            glyph_end,
+            bounds,
+            text,
+        }
+    }
+
+    /// Returns the half-open glyph range covered by this line.
+    pub fn glyph_range(&self) -> Range<usize> {
+        self.glyph_start..self.glyph_end
+    }
+
+    /// Returns the normalized visual bounds of the line.
+    pub const fn bounds(&self) -> PageObjectBounds {
+        self.bounds
+    }
+
+    /// Returns the line text without its terminating newline.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// The destination of a clickable page link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageLinkTarget {
+    /// A one-based page in the current document.
+    Page(u32),
+    /// A target that should be opened outside the document viewer.
+    Uri(String),
+}
+
+/// A clickable link region on a rendered page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageLink {
+    bounds: PageObjectBounds,
+    target: PageLinkTarget,
+}
+
+impl PageLink {
+    /// Creates a clickable link region.
+    pub const fn new(bounds: PageObjectBounds, target: PageLinkTarget) -> Self {
+        Self { bounds, target }
+    }
+
+    /// Returns the normalized clickable bounds.
+    pub const fn bounds(&self) -> PageObjectBounds {
+        self.bounds
+    }
+
+    /// Returns the link destination.
+    pub const fn target(&self) -> &PageLinkTarget {
+        &self.target
+    }
+}
+
 /// Selectable objects for one rendered page.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PageObjectPage {
@@ -214,6 +308,9 @@ pub struct PageObjectPage {
     width: f32,
     height: f32,
     objects: Vec<PageObject>,
+    text_glyphs: Vec<PageTextGlyph>,
+    text_lines: Vec<PageTextLine>,
+    links: Vec<PageLink>,
 }
 
 impl PageObjectPage {
@@ -224,12 +321,32 @@ impl PageObjectPage {
             width: width.max(1.0),
             height: height.max(1.0),
             objects: Vec::new(),
+            text_glyphs: Vec::new(),
+            text_lines: Vec::new(),
+            links: Vec::new(),
         }
     }
 
     /// Replaces the selectable objects.
     pub fn with_objects(mut self, objects: impl IntoIterator<Item = PageObject>) -> Self {
         self.objects = objects.into_iter().collect();
+        self
+    }
+
+    /// Replaces the positioned character layer used for text selection and highlighting.
+    pub fn with_text_layer(
+        mut self,
+        glyphs: impl IntoIterator<Item = PageTextGlyph>,
+        lines: impl IntoIterator<Item = PageTextLine>,
+    ) -> Self {
+        self.text_glyphs = glyphs.into_iter().collect();
+        self.text_lines = lines.into_iter().collect();
+        self
+    }
+
+    /// Replaces the clickable links on the page.
+    pub fn with_links(mut self, links: impl IntoIterator<Item = PageLink>) -> Self {
+        self.links = links.into_iter().collect();
         self
     }
 
@@ -251,6 +368,39 @@ impl PageObjectPage {
     /// Returns the selectable objects in paint/z order.
     pub fn objects(&self) -> &[PageObject] {
         &self.objects
+    }
+
+    /// Returns positioned characters in reading order.
+    pub fn text_glyphs(&self) -> &[PageTextGlyph] {
+        &self.text_glyphs
+    }
+
+    /// Returns visual text lines that map back to glyph ranges.
+    pub fn text_lines(&self) -> &[PageTextLine] {
+        &self.text_lines
+    }
+
+    /// Returns clickable links in PDF annotation order.
+    pub fn links(&self) -> &[PageLink] {
+        &self.links
+    }
+
+    /// Returns the topmost link containing a normalized point.
+    pub fn link_at(&self, x: f32, y: f32) -> Option<&PageLink> {
+        self.links
+            .iter()
+            .rev()
+            .find(|link| link.bounds().contains(x, y))
+    }
+
+    /// Returns the selected text for a half-open glyph range.
+    pub fn selected_text(&self, selected: Range<usize>) -> String {
+        let start = selected.start.min(self.text_glyphs.len());
+        let end = selected.end.min(self.text_glyphs.len()).max(start);
+        self.text_glyphs[start..end]
+            .iter()
+            .map(|glyph| glyph.text)
+            .collect()
     }
 
     /// Returns whether the page contains any selectable objects.
@@ -342,6 +492,7 @@ impl PageObjectPage {
 pub(crate) fn page_objects_from_pdf_page(
     page: &PdfPage<'_>,
     page_number: u32,
+    anchor_pages: &BTreeMap<String, u32>,
 ) -> Result<PageObjectPage, String> {
     let page_width = page.width().value.max(1.0);
     let page_height = page.height().value.max(1.0);
@@ -357,7 +508,9 @@ pub(crate) fn page_objects_from_pdf_page(
         }
         let id = format!("pdf-object-{index}");
         if let Some(text_object) = object.as_text_object() {
-            let text = text_object.text();
+            let text = text_object
+                .text()
+                .replace(crate::docx::BLANK_PARAGRAPH_MARKER, "");
             if text.trim().is_empty() {
                 continue;
             }
@@ -508,7 +661,134 @@ pub(crate) fn page_objects_from_pdf_page(
             );
         }
     }
-    Ok(PageObjectPage::new(page_number, page_width, page_height).with_objects(objects))
+    let (glyphs, lines) = pdf_text_layer(page, page_width, page_height);
+    let links = pdf_page_links(page, page_width, page_height, anchor_pages);
+    Ok(PageObjectPage::new(page_number, page_width, page_height)
+        .with_objects(objects)
+        .with_text_layer(glyphs, lines)
+        .with_links(links))
+}
+
+fn pdf_page_links(
+    page: &PdfPage<'_>,
+    page_width: f32,
+    page_height: f32,
+    anchor_pages: &BTreeMap<String, u32>,
+) -> Vec<PageLink> {
+    page.links()
+        .iter()
+        .filter_map(|link| {
+            let bounds = link
+                .rect()
+                .ok()
+                .map(|rect| normalized_pdf_rect(rect, page_width, page_height))
+                .filter(|bounds| bounds.is_visible())?;
+            let target = pdf_link_target(&link, anchor_pages)?;
+            Some(PageLink::new(bounds, target))
+        })
+        .collect()
+}
+
+fn pdf_link_target(
+    link: &PdfLink<'_>,
+    anchor_pages: &BTreeMap<String, u32>,
+) -> Option<PageLinkTarget> {
+    if let Some(page_index) = link
+        .destination()
+        .and_then(|destination| destination.page_index().ok())
+    {
+        return pdf_page_target(page_index);
+    }
+    match link.action()? {
+        PdfAction::LocalDestination(action) => {
+            let page_index = action.destination().ok()?.page_index().ok()?;
+            pdf_page_target(page_index)
+        }
+        PdfAction::Uri(action) => {
+            let uri = action.uri().ok()?;
+            if let Some(anchor) = uri.strip_prefix('#') {
+                anchor_pages
+                    .get(anchor.trim())
+                    .copied()
+                    .map(PageLinkTarget::Page)
+            } else {
+                (!uri.trim().is_empty()).then_some(PageLinkTarget::Uri(uri))
+            }
+        }
+        PdfAction::RemoteDestination(_)
+        | PdfAction::EmbeddedDestination(_)
+        | PdfAction::Launch(_)
+        | PdfAction::Unsupported(_) => None,
+    }
+}
+
+fn pdf_page_target(page_index: i32) -> Option<PageLinkTarget> {
+    let page_index = page_index.checked_add(1)?;
+    u32::try_from(page_index)
+        .ok()
+        .filter(|page| *page > 0)
+        .map(PageLinkTarget::Page)
+}
+
+fn pdf_text_layer(
+    page: &PdfPage<'_>,
+    page_width: f32,
+    page_height: f32,
+) -> (Vec<PageTextGlyph>, Vec<PageTextLine>) {
+    let Ok(text) = page.text() else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut glyphs = Vec::with_capacity(usize::try_from(text.len().max(0)).unwrap_or(0));
+    let mut lines = Vec::new();
+    let mut line_start = 0_usize;
+    let mut line_bounds: Option<PageObjectBounds> = None;
+    let mut line_text = String::new();
+
+    for character in text.chars().iter() {
+        let Some(value) = character.unicode_char() else {
+            continue;
+        };
+        if value == '\0' || value == crate::docx::BLANK_PARAGRAPH_MARKER {
+            continue;
+        }
+        let bounds = character
+            .tight_bounds()
+            .or_else(|_| character.loose_bounds())
+            .ok()
+            .map(|rect| normalized_pdf_rect(rect, page_width, page_height))
+            .unwrap_or_default();
+        let index = glyphs.len();
+        glyphs.push(PageTextGlyph::new(value, bounds));
+        if matches!(value, '\n' | '\r') {
+            if index > line_start || !line_text.is_empty() {
+                lines.push(PageTextLine::new(
+                    line_start,
+                    index,
+                    line_bounds.unwrap_or_default(),
+                    std::mem::take(&mut line_text),
+                ));
+            }
+            line_start = index.saturating_add(1);
+            line_bounds = None;
+            continue;
+        }
+        line_text.push(value);
+        if bounds.is_visible() {
+            line_bounds = Some(match line_bounds {
+                Some(current) => current.union(bounds),
+                None => bounds,
+            });
+        }
+    }
+    if glyphs.len() > line_start || !line_text.is_empty() {
+        lines.push(PageTextLine::new(
+            line_start,
+            glyphs.len(),
+            line_bounds.unwrap_or_default(),
+            line_text,
+        ));
+    }
+    (glyphs, lines)
 }
 
 pub(crate) fn page_objects_from_pptx_slide(
@@ -732,7 +1012,76 @@ pub(crate) fn page_objects_from_pptx_slide(
             Some(output)
         })
         .collect::<Vec<_>>();
-    PageObjectPage::new(page_number, width, height).with_objects(objects)
+    let page = PageObjectPage::new(page_number, width, height).with_objects(objects);
+    with_approximate_text_layer(page)
+}
+
+fn with_approximate_text_layer(mut page: PageObjectPage) -> PageObjectPage {
+    let mut glyphs = Vec::new();
+    let mut lines = Vec::new();
+    for object in &page.objects {
+        let text = match object.content() {
+            PageObjectContent::Text(body) => Some(body),
+            PageObjectContent::Shape(shape) => shape.text_body(),
+            _ => None,
+        };
+        let Some(body) = text else {
+            continue;
+        };
+        let raw = body.plain_text();
+        let text_lines = raw
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect::<Vec<_>>();
+        if text_lines.is_empty() {
+            continue;
+        }
+        let bounds = object.bounds();
+        let line_height = bounds.height() / text_lines.len() as f32;
+        for (line_index, text_line) in text_lines.into_iter().enumerate() {
+            let line_top = bounds.y() + line_height * line_index as f32;
+            let line_bounds =
+                PageObjectBounds::new(bounds.x(), line_top, bounds.width(), line_height);
+            let weights = text_line
+                .chars()
+                .map(approximate_character_width)
+                .collect::<Vec<_>>();
+            let total_weight = weights.iter().sum::<f32>().max(1.0);
+            let glyph_start = glyphs.len();
+            let mut cursor = bounds.x();
+            for (character, weight) in text_line.chars().zip(weights) {
+                let width = bounds.width() * weight / total_weight;
+                let glyph_bounds = PageObjectBounds::new(cursor, line_top, width, line_height);
+                glyphs.push(PageTextGlyph::new(character, glyph_bounds));
+                cursor += width;
+            }
+            let glyph_end = glyphs.len();
+            lines.push(PageTextLine::new(
+                glyph_start,
+                glyph_end,
+                line_bounds,
+                text_line.to_owned(),
+            ));
+            glyphs.push(PageTextGlyph::new('\n', PageObjectBounds::default()));
+        }
+    }
+    if !glyphs.is_empty() {
+        page.text_glyphs = glyphs;
+        page.text_lines = lines;
+    }
+    page
+}
+
+fn approximate_character_width(character: char) -> f32 {
+    if character.is_whitespace() {
+        0.35
+    } else if (character as u32) >= 0x2E80 {
+        1.0
+    } else if character.is_ascii_uppercase() {
+        0.72
+    } else {
+        0.58
+    }
 }
 
 #[derive(Debug, Clone)]

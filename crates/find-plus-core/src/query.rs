@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::OnceLock;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use icu_segmenter::{WordSegmenter, options::WordBreakInvariantOptions};
 use regex::{Regex, RegexBuilder};
 
 use crate::event::SearchError;
@@ -9,8 +11,18 @@ use crate::model::{HighlightSpan, Match, MatchMode, SearchKind, SearchQuery, Vie
 
 pub struct CompiledQuery {
     pub(crate) query: SearchQuery,
-    pub(crate) matcher: Regex,
+    matcher: QueryMatcher,
     path_filters: PathFilters,
+}
+
+enum QueryMatcher {
+    Pattern(Regex),
+    Tokens(Vec<QueryToken>),
+}
+
+struct QueryToken {
+    matcher: Regex,
+    recall: String,
 }
 
 #[derive(Debug)]
@@ -52,15 +64,39 @@ impl CompiledQuery {
             return Err(SearchError::EmptyPattern);
         }
 
-        let source = match query.mode() {
-            MatchMode::Literal => accent_insensitive_literal(pattern),
-            MatchMode::Regex => pattern.to_owned(),
+        let matcher = match query.mode() {
+            MatchMode::Literal => {
+                QueryMatcher::Pattern(compile_literal(pattern, query.match_case())?)
+            }
+            MatchMode::Regex => QueryMatcher::Pattern(
+                RegexBuilder::new(pattern)
+                    .case_insensitive(!query.match_case())
+                    .build()
+                    .map_err(SearchError::InvalidRegex)?,
+            ),
+            MatchMode::Tokenized => {
+                let mut tokens = Vec::new();
+                let mut seen = BTreeSet::new();
+                for term in segment_query_terms(pattern) {
+                    let source = accent_insensitive_literal(&term, query.match_case());
+                    if !seen.insert(source.clone()) {
+                        continue;
+                    }
+                    let matcher = RegexBuilder::new(&source)
+                        .case_insensitive(!query.match_case())
+                        .build()
+                        .map_err(SearchError::InvalidRegex)?;
+                    tokens.push(QueryToken {
+                        matcher,
+                        recall: term,
+                    });
+                }
+                if tokens.is_empty() {
+                    return Err(SearchError::EmptyPattern);
+                }
+                QueryMatcher::Tokens(tokens)
+            }
         };
-
-        let matcher = RegexBuilder::new(&source)
-            .case_insensitive(!query.match_case())
-            .build()
-            .map_err(SearchError::InvalidRegex)?;
 
         Ok(Self {
             matcher,
@@ -106,39 +142,90 @@ impl CompiledQuery {
         (!first_is_word || !before_is_word) && (!last_is_word || !after_is_word)
     }
 
+    pub(crate) fn requires_all_terms(&self) -> bool {
+        matches!(&self.matcher, QueryMatcher::Tokens(_))
+    }
+
+    pub(crate) fn contains_all_terms(&self, texts: &[&str]) -> bool {
+        let QueryMatcher::Tokens(tokens) = &self.matcher else {
+            return true;
+        };
+
+        tokens.iter().all(|token| {
+            texts.iter().any(|text| {
+                token
+                    .matcher
+                    .find_iter(text)
+                    .any(|matched| self.is_whole_word_match(text, matched.start(), matched.end()))
+            })
+        })
+    }
+
+    pub(crate) fn recall_expression(&self) -> Option<String> {
+        match (&self.matcher, self.query.mode()) {
+            (_, MatchMode::Regex) => None,
+            (QueryMatcher::Pattern(_), MatchMode::Literal) => {
+                if self.query.pattern().chars().count() < 2 {
+                    None
+                } else {
+                    Some(literal_recall_expression(self.query.pattern()))
+                }
+            }
+            (QueryMatcher::Tokens(tokens), MatchMode::Tokenized) => {
+                let terms = tokens
+                    .iter()
+                    .filter(|token| token.recall.chars().count() >= 2)
+                    .map(|token| quote_query_term(&token.recall))
+                    .collect::<Vec<_>>();
+                (!terms.is_empty()).then(|| terms.join(" AND "))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn matches_in_line(
         &self,
         line: &str,
         first_line_number: u64,
         line_byte_offset: u64,
     ) -> Vec<Match> {
-        self.matcher
-            .find_iter(line)
-            .filter(|matched| self.is_whole_word_match(line, matched.start(), matched.end()))
-            .map(|matched| {
-                let (preview, spans) = preview_for_match(line, matched.start(), matched.end());
-                Match::text_line(
-                    first_line_number,
-                    line[..matched.start()].chars().count() as u32 + 1,
-                    line_byte_offset + matched.start() as u64,
-                    line_byte_offset + matched.end() as u64,
-                    preview,
-                    spans,
-                )
-            })
-            .collect()
+        match &self.matcher {
+            QueryMatcher::Pattern(matcher) => {
+                self.matches_for_regex(matcher, line, first_line_number, line_byte_offset)
+            }
+            QueryMatcher::Tokens(tokens) => {
+                let mut matches = tokens
+                    .iter()
+                    .flat_map(|token| {
+                        self.matches_for_regex(
+                            &token.matcher,
+                            line,
+                            first_line_number,
+                            line_byte_offset,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                matches.sort_by_key(|matched| (matched.byte_start, matched.byte_end));
+                matches.dedup_by(|left, right| {
+                    left.byte_start == right.byte_start && left.byte_end == right.byte_end
+                });
+                matches
+            }
+        }
     }
 
     /// Returns UTF-8 byte spans for all matches on one line.
     pub fn highlight_spans(&self, line: &str) -> Vec<HighlightSpan> {
-        self.matcher
-            .find_iter(line)
-            .filter(|matched| self.is_whole_word_match(line, matched.start(), matched.end()))
-            .map(|matched| HighlightSpan {
-                start: matched.start(),
-                end: matched.end(),
-            })
-            .collect()
+        let mut spans = match &self.matcher {
+            QueryMatcher::Pattern(matcher) => self.spans_for_regex(matcher, line),
+            QueryMatcher::Tokens(tokens) => tokens
+                .iter()
+                .flat_map(|token| self.spans_for_regex(&token.matcher, line))
+                .collect(),
+        };
+        spans.sort_by_key(|span| (span.start, span.end));
+        spans.dedup_by(|left, right| left.start == right.start && left.end == right.end);
+        spans
     }
 
     pub(crate) fn matches_in_text(&self, text: &str, first_line_number: u64) -> Vec<Match> {
@@ -155,15 +242,80 @@ impl CompiledQuery {
         }
         matches
     }
+
+    fn matches_for_regex(
+        &self,
+        matcher: &Regex,
+        line: &str,
+        first_line_number: u64,
+        line_byte_offset: u64,
+    ) -> Vec<Match> {
+        matcher
+            .find_iter(line)
+            .filter(|matched| self.is_whole_word_match(line, matched.start(), matched.end()))
+            .map(|matched| {
+                let (preview, spans) = preview_for_match(line, matched.start(), matched.end());
+                Match::text_line(
+                    first_line_number,
+                    line[..matched.start()].chars().count() as u32 + 1,
+                    line_byte_offset + matched.start() as u64,
+                    line_byte_offset + matched.end() as u64,
+                    preview,
+                    spans,
+                )
+            })
+            .collect()
+    }
+
+    fn spans_for_regex(&self, matcher: &Regex, line: &str) -> Vec<HighlightSpan> {
+        matcher
+            .find_iter(line)
+            .filter(|matched| self.is_whole_word_match(line, matched.start(), matched.end()))
+            .map(|matched| HighlightSpan {
+                start: matched.start(),
+                end: matched.end(),
+            })
+            .collect()
+    }
 }
 
-fn accent_insensitive_literal(pattern: &str) -> String {
+fn compile_literal(pattern: &str, match_case: bool) -> Result<Regex, SearchError> {
+    RegexBuilder::new(&accent_insensitive_literal(pattern, match_case))
+        .case_insensitive(!match_case)
+        .build()
+        .map_err(SearchError::InvalidRegex)
+}
+
+fn segment_query_terms(pattern: &str) -> Vec<String> {
+    let segmenter = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+    let boundaries = segmenter.segment_str(pattern).collect::<Vec<_>>();
+    boundaries
+        .windows(2)
+        .filter_map(|pair| {
+            let segment = pattern.get(pair[0]..pair[1])?.trim();
+            segment
+                .chars()
+                .any(char::is_alphanumeric)
+                .then(|| segment.to_owned())
+        })
+        .collect()
+}
+
+fn accent_insensitive_literal(pattern: &str, match_case: bool) -> String {
     let mut source = String::with_capacity(pattern.len() * 2);
     for character in pattern.chars() {
-        let lowercase = character.to_lowercase().next().unwrap_or(character);
-        if let Some(variants) = latin_accents(lowercase) {
+        let lookup = character.to_lowercase().next().unwrap_or(character);
+        if let Some(variants) = latin_accents(lookup) {
+            let variants = if match_case && character.is_uppercase() {
+                variants
+                    .chars()
+                    .filter_map(|variant| variant.to_uppercase().next())
+                    .collect::<String>()
+            } else {
+                variants.to_owned()
+            };
             source.push('[');
-            source.push_str(variants);
+            source.push_str(&variants);
             source.push(']');
         } else {
             source.push_str(&regex::escape(&character.to_string()));
@@ -174,22 +326,35 @@ fn accent_insensitive_literal(pattern: &str) -> String {
 
 fn latin_accents(character: char) -> Option<&'static str> {
     match character {
-        'a' => Some("aàáâãäåāăą"),
-        'c' => Some("cçćč"),
-        'e' => Some("eèéêëēėę"),
-        'g' => Some("gğ"),
-        'i' => Some("iìíîïīį"),
-        'l' => Some("lł"),
-        'n' => Some("nñń"),
-        'o' => Some("oòóôõöøō"),
-        'r' => Some("rř"),
-        's' => Some("sśš"),
-        't' => Some("tť"),
-        'u' => Some("uùúûüū"),
-        'y' => Some("yýÿ"),
-        'z' => Some("zźž"),
+        'a' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => Some("aàáâãäåāăą"),
+        'c' | 'ç' | 'ć' | 'č' => Some("cçćč"),
+        'e' | 'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' => Some("eèéêëēėę"),
+        'g' | 'ğ' => Some("gğ"),
+        'i' | 'ì' | 'í' | 'î' | 'ï' | 'ī' | 'į' => Some("iìíîïīį"),
+        'l' | 'ł' => Some("lł"),
+        'n' | 'ñ' | 'ń' => Some("nñń"),
+        'o' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => Some("oòóôõöøō"),
+        'r' | 'ř' => Some("rř"),
+        's' | 'ś' | 'š' => Some("sśš"),
+        't' | 'ť' => Some("tť"),
+        'u' | 'ù' | 'ú' | 'û' | 'ü' | 'ū' => Some("uùúûüū"),
+        'y' | 'ý' | 'ÿ' => Some("yýÿ"),
+        'z' | 'ź' | 'ž' => Some("zźž"),
         _ => None,
     }
+}
+
+fn literal_recall_expression(pattern: &str) -> String {
+    let terms = pattern
+        .split(|character: char| !character.is_alphanumeric() && character != '_')
+        .filter(|term| !term.is_empty())
+        .map(quote_query_term)
+        .collect::<Vec<_>>();
+    terms.join(" AND ")
+}
+
+fn quote_query_term(term: &str) -> String {
+    format!("\"{}\"", term.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn compile_glob(pattern: Option<&str>) -> Result<Option<GlobSet>, SearchError> {
@@ -340,6 +505,14 @@ mod tests {
         assert_eq!(matches.len(), 1);
         let highlighted = &line[matches[0].spans[0].start..matches[0].spans[0].end];
         assert_eq!(highlighted, "española");
+
+        let accented =
+            CompiledQuery::compile(SearchQuery::new(std::path::PathBuf::from("."), "española"))
+                .expect("compile accented query");
+        assert_eq!(
+            accented.matches_in_line("La busqueda espanola", 1, 0).len(),
+            1
+        );
     }
 
     #[test]
@@ -375,5 +548,86 @@ mod tests {
         assert_eq!(preview, "SKU-001  Monitor  needle  ready");
         let span = &matches[0].spans[0];
         assert_eq!(&preview[span.start..span.end], "needle");
+    }
+
+    #[test]
+    fn tokenized_search_matches_segmented_words_in_all_supported_languages() {
+        let cases = [
+            ("这里讨论中文，并且提供分词搜索能力", "中文分词"),
+            ("繁體中文，也提供搜尋與功能", "繁體搜尋"),
+            ("日本語の検索機能", "日本語検索"),
+            ("local full text search", "full search"),
+            ("la búsqueda rápida y española", "busqueda rapida"),
+        ];
+
+        for (text, pattern) in cases {
+            let query = SearchQuery::new(std::path::PathBuf::from("."), pattern)
+                .with_mode(MatchMode::Tokenized);
+            let compiled = CompiledQuery::compile(query).expect("compile tokenized query");
+
+            assert!(
+                compiled.contains_all_terms(&[text]),
+                "{pattern} should match all segmented terms in {text}"
+            );
+            let matches = compiled.matches_in_text(text, 1);
+            assert!(
+                matches.len() >= 2,
+                "{pattern} should highlight each segmented term in {text}"
+            );
+            assert!(compiled.recall_expression().is_some());
+        }
+    }
+
+    #[test]
+    fn tokenized_search_requires_every_word_and_highlights_original_occurrences() {
+        let query = SearchQuery::new(std::path::PathBuf::from("."), "alpha beta")
+            .with_mode(MatchMode::Tokenized);
+        let compiled = CompiledQuery::compile(query).expect("compile tokenized query");
+        let line = "beta in the middle, then alpha";
+
+        assert!(compiled.contains_all_terms(&[line]));
+        assert!(!compiled.contains_all_terms(&["only alpha is present"]));
+
+        let matches = compiled.matches_in_line(line, 1, 0);
+        assert_eq!(matches.len(), 2);
+        let highlighted = matches
+            .iter()
+            .map(|matched| &line[matched.byte_start as usize..matched.byte_end as usize])
+            .collect::<Vec<_>>();
+        assert_eq!(highlighted, ["beta", "alpha"]);
+    }
+
+    #[test]
+    fn tokenized_recall_skips_single_character_terms_but_keeps_longer_terms() {
+        let query = SearchQuery::new(std::path::PathBuf::from("."), "繁體中文關鍵詞")
+            .with_mode(MatchMode::Tokenized);
+        let compiled = CompiledQuery::compile(query).expect("compile tokenized query");
+
+        let recall = compiled.recall_expression().expect("recall expression");
+        assert!(recall.contains("\"繁體\""));
+        assert!(recall.contains("\"中文\""));
+        assert!(recall.contains("\"關鍵\""));
+        assert!(!recall.contains("\"詞\""));
+    }
+
+    #[test]
+    fn case_sensitive_literal_search_preserves_query_case_and_accents() {
+        let query =
+            SearchQuery::new(std::path::PathBuf::from("."), "ESPAÑOLA").with_match_case(true);
+        let compiled = CompiledQuery::compile(query).expect("compile case-sensitive query");
+
+        assert_eq!(compiled.matches_in_line("ESPAÑOLA", 1, 0).len(), 1);
+        assert!(compiled.matches_in_line("española", 1, 0).is_empty());
+    }
+
+    #[test]
+    fn tokenized_search_rejects_queries_without_words() {
+        let query =
+            SearchQuery::new(std::path::PathBuf::from("."), "，。").with_mode(MatchMode::Tokenized);
+
+        assert!(matches!(
+            CompiledQuery::compile(query),
+            Err(SearchError::EmptyPattern)
+        ));
     }
 }

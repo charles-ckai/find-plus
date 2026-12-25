@@ -98,6 +98,7 @@ impl Scanner for ImageScanner {
                 source: PageSource::Ocr,
                 table: None,
             }],
+            outline: Vec::new(),
             media_segments: Vec::new(),
         }))
     }

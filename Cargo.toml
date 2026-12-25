@@ -3,6 +3,7 @@ members = [
     "crates/find-plus-core",
     "crates/find-plus-gpui",
     "crates/find-plus-project-helper",
+    "crates/find-plus-shell",
 ]
 resolver = "2"
 
@@ -21,6 +22,7 @@ encoding_rs = "0.8.44"
 fontique = { version = "0.11.1", features = ["fontconfig-dlopen"] }
 globset = "0.4.16"
 gpui-kit = "=0.12.0"
+icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 ignore = "0.4.23"
 jetdb = "0.4.0"

@@ -21,6 +21,18 @@ $ProjectHelper = if ($env:FIND_PLUS_PROJECT_HELPER_BINARY) {
 } else {
     Join-Path $ProjectRoot "target\$TargetTriple\release\find-plus-project-helper.exe"
 }
+$ShellExtension = if ($env:FIND_PLUS_SHELL_BINARY) {
+    $env:FIND_PLUS_SHELL_BINARY
+} else {
+    Join-Path $ProjectRoot "target\$TargetTriple\release\find_plus_shell.dll"
+}
+$ShellManifest = Join-Path $ProjectRoot "packaging\windows\AppxManifest.xml"
+$ShellAssets = Join-Path $ProjectRoot "packaging\windows\Assets"
+$ShellPackage = if ($env:FIND_PLUS_SHELL_MSIX) {
+    $env:FIND_PLUS_SHELL_MSIX
+} else {
+    Join-Path $ProjectRoot "target\$TargetTriple\release\find-plus-shell.msix"
+}
 $DistDir = Join-Path $ProjectRoot "dist\release"
 $LegalDir = Join-Path $ProjectRoot "dist\legal"
 $Notices = Join-Path $LegalDir "THIRD_PARTY_NOTICES.txt"
@@ -34,6 +46,18 @@ if (-not (Test-Path $Binary)) {
 }
 if (-not (Test-Path $ProjectHelper)) {
     throw "Project helper not found: $ProjectHelper"
+}
+if (-not (Test-Path $ShellExtension)) {
+    throw "Windows shell extension not found: $ShellExtension"
+}
+if (-not (Test-Path $ShellManifest)) {
+    throw "Windows sparse package manifest not found: $ShellManifest"
+}
+if (-not (Test-Path $ShellAssets)) {
+    throw "Windows sparse package assets not found: $ShellAssets"
+}
+if ($env:FIND_PLUS_SHELL_MSIX -and -not (Test-Path $ShellPackage)) {
+    throw "Windows sparse package not found: $ShellPackage"
 }
 if (-not (Test-Path $Notices)) {
     throw "generated third-party notices not found: $Notices"
@@ -78,6 +102,31 @@ foreach ($relative in $requiredRuntimeFiles) {
 
 Copy-Item $Binary (Join-Path $StageDir "find-plus.exe")
 Copy-Item $ProjectHelper (Join-Path $StageDir "find-plus-project-helper.exe")
+Copy-Item $ShellExtension (Join-Path $StageDir "find_plus_shell.dll")
+if ($Version -match "^(\d+)\.(\d+)\.(\d+)") {
+    $ManifestVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
+} else {
+    $ManifestVersion = "0.1.0.0"
+}
+$Publisher = if ($env:FIND_PLUS_WINDOWS_PUBLISHER) {
+    $env:FIND_PLUS_WINDOWS_PUBLISHER
+} else {
+    "CN=find+"
+}
+$EscapedPublisher = [System.Security.SecurityElement]::Escape($Publisher)
+$ManifestText = Get-Content -Raw -LiteralPath $ShellManifest
+$ManifestText = $ManifestText -replace 'Publisher="[^"]+"', "Publisher=`"$EscapedPublisher`""
+$ManifestText = $ManifestText -replace 'Version="[^"]+"', "Version=`"$ManifestVersion`""
+$ManifestText = $ManifestText -replace '<uap10:AllowExternalContent>true</uap10:AllowExternalContent>', ''
+[System.IO.File]::WriteAllText(
+    (Join-Path $StageDir "AppxManifest.xml"),
+    $ManifestText,
+    [System.Text.UTF8Encoding]::new($false)
+)
+Copy-Item $ShellAssets (Join-Path $StageDir "Assets") -Recurse -Force
+if (Test-Path $ShellPackage) {
+    Copy-Item $ShellPackage (Join-Path $StageDir "find-plus-shell.msix")
+}
 $stagedRuntime = Join-Path $StageDir "runtime"
 New-Item -ItemType Directory -Force -Path $stagedRuntime | Out-Null
 foreach ($item in @("bin", "fonts", "share", "runtime-manifest.json")) {

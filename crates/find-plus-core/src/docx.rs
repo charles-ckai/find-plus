@@ -14,7 +14,7 @@ use std::io::{Cursor, Read, Write as _};
 use std::str;
 
 use image::imageops::FilterType;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
+use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -29,6 +29,8 @@ const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 const WHITE_BORDER: &str = "FFFFFF";
 const INSERTION_COLOR: &str = "1B7F3B";
 const DELETION_COLOR: &str = "C62828";
+pub(crate) const BLANK_PARAGRAPH_MARKER: char = '\u{200B}';
+const BLANK_PARAGRAPH_MARKER_TEXT: &str = "\u{200B}";
 
 /// Errors that can prevent a DOCX package from being prepared.
 #[derive(Debug, thiserror::Error)]
@@ -580,6 +582,13 @@ fn transform_sequence(
                                 &mut inner,
                                 context.style_defaults,
                             );
+                            if paragraph_is_toc(&inner, context.style_defaults) {
+                                remove_toc_hyperlink_style(
+                                    &mut inner,
+                                    &context.style_defaults.hyperlink_character_styles,
+                                );
+                            }
+                            preserve_blank_paragraph_line(&start_output, &mut inner);
                         }
                         let end_name = if name == "delText"
                             && context.revision == Some(RevisionStyle::Deletion)
@@ -1100,13 +1109,16 @@ fn apply_default_paragraph_spacing(
     if let Some((start, end)) = ppr_range {
         let body = &children[start + 1..end];
         let paragraph_style = direct_child_attribute(body, "pStyle", "val");
-        let preserve_line_spacing = paragraph_style
-            .as_ref()
-            .is_some_and(|style| defaults.line_spaced_paragraph_styles.contains(style))
+        let preserve_toc_spacing = paragraph_is_toc(children, defaults);
+        let preserve_line_spacing = preserve_toc_spacing
+            || paragraph_style
+                .as_ref()
+                .is_some_and(|style| defaults.line_spaced_paragraph_styles.contains(style))
             || defaults.default_line_spacing;
-        let preserve_after_spacing = paragraph_style
-            .as_ref()
-            .is_some_and(|style| defaults.after_spaced_paragraph_styles.contains(style))
+        let preserve_after_spacing = preserve_toc_spacing
+            || paragraph_style
+                .as_ref()
+                .is_some_and(|style| defaults.after_spaced_paragraph_styles.contains(style))
             || defaults.default_after_spacing;
         if let Some(spacing_index) = direct_child_event_index(body, "spacing") {
             let mut attributes = Vec::new();
@@ -1188,6 +1200,216 @@ fn apply_default_paragraph_spacing(
             .unwrap_or(children.len());
         children.splice(insertion..insertion, properties);
     }
+}
+
+fn paragraph_is_toc(children: &[Event<'static>], defaults: &WordStyleDefaults) -> bool {
+    if let Some((start, end)) = direct_child_range(children, "pPr")
+        && direct_child_attribute(&children[start + 1..end], "pStyle", "val")
+            .is_some_and(|style| defaults.toc_paragraph_styles.contains(&style))
+    {
+        return true;
+    }
+    children.iter().any(|event| {
+        let element = match event {
+            Event::Start(element) | Event::Empty(element)
+                if local_name(element.name().as_ref()) == "hyperlink" =>
+            {
+                element
+            }
+            _ => return false,
+        };
+        attribute_value(element, "anchor")
+            .is_some_and(|anchor| anchor.trim().to_ascii_lowercase().starts_with("_toc"))
+    })
+}
+
+fn remove_toc_hyperlink_style(
+    events: &mut Vec<Event<'static>>,
+    hyperlink_styles: &HashSet<String>,
+) {
+    if hyperlink_styles.is_empty() {
+        return;
+    }
+    let mut output = Vec::with_capacity(events.len());
+    let mut index = 0_usize;
+    while index < events.len() {
+        let event = events[index].clone();
+        match &event {
+            Event::Start(element)
+                if matches!(local_name(element.name().as_ref()), "p" | "txbxContent") =>
+            {
+                let Some(end) = matching_end(events, index) else {
+                    output.push(event);
+                    index += 1;
+                    continue;
+                };
+                output.extend(events[index..=end].iter().cloned());
+                index = end + 1;
+            }
+            Event::Start(element) if local_name(element.name().as_ref()) == "rPr" => {
+                let Some(end) = matching_end(events, index) else {
+                    output.push(event);
+                    index += 1;
+                    continue;
+                };
+                output.extend(remove_hyperlink_rstyle(
+                    &events[index..=end],
+                    hyperlink_styles,
+                ));
+                index = end + 1;
+            }
+            _ => {
+                output.push(event);
+                index += 1;
+            }
+        }
+    }
+    *events = output;
+}
+
+fn remove_hyperlink_rstyle(
+    properties: &[Event<'static>],
+    hyperlink_styles: &HashSet<String>,
+) -> Vec<Event<'static>> {
+    let Some((start, end)) = matching_start_end(properties, 0) else {
+        return properties.to_vec();
+    };
+    let mut output = Vec::with_capacity(properties.len());
+    output.extend(properties[..=start].iter().cloned());
+    let mut index = start + 1;
+    while index < end {
+        let remove = match &properties[index] {
+            Event::Start(element) | Event::Empty(element)
+                if local_name(element.name().as_ref()) == "rStyle" =>
+            {
+                attribute_value(element, "val")
+                    .is_some_and(|style| hyperlink_styles.contains(&style))
+            }
+            _ => false,
+        };
+        if remove {
+            if matches!(&properties[index], Event::Start(_))
+                && let Some(item_end) = matching_end(properties, index)
+            {
+                index = item_end + 1;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        output.push(properties[index].clone());
+        index += 1;
+    }
+    output.extend(properties[end..].iter().cloned());
+    output
+}
+
+fn matching_start_end(events: &[Event<'static>], start: usize) -> Option<(usize, usize)> {
+    let event = events.get(start)?;
+    if !matches!(event, Event::Start(_)) {
+        return None;
+    }
+    matching_end(events, start).map(|end| (start, end))
+}
+
+fn preserve_blank_paragraph_line(
+    paragraph: &BytesStart<'static>,
+    children: &mut Vec<Event<'static>>,
+) {
+    if !paragraph_needs_blank_line(children) {
+        return;
+    }
+    let prefix = prefix_of(paragraph.name().as_ref()).map(str::to_owned);
+    let run_properties = paragraph_mark_run_properties(children).unwrap_or_default();
+    let run_name = prefixed(prefix.as_deref(), "r");
+    let text_name = prefixed(prefix.as_deref(), "t");
+    let mut text = BytesStart::new(text_name.clone());
+    text.push_attribute(("xml:space", "preserve"));
+    children.push(make_start(&run_name));
+    children.extend(run_properties);
+    children.push(Event::Start(text));
+    children.push(Event::Text(BytesText::new(BLANK_PARAGRAPH_MARKER_TEXT)));
+    children.push(make_end(&text_name));
+    children.push(make_end(&run_name));
+}
+
+fn paragraph_needs_blank_line(events: &[Event<'static>]) -> bool {
+    let mut in_text = false;
+    for event in events {
+        match event {
+            Event::Start(element) => {
+                let element_name = element.name();
+                let name = local_name(element_name.as_ref());
+                match name {
+                    "t" => in_text = true,
+                    "sectPr" | "drawing" | "pict" | "object" | "chart" | "sym" => return false,
+                    "br" if attribute_value(element, "type")
+                        .is_some_and(|kind| matches!(kind.as_str(), "page" | "column")) =>
+                    {
+                        return false;
+                    }
+                    _ => {}
+                }
+            }
+            Event::Empty(element) => {
+                let element_name = element.name();
+                let name = local_name(element_name.as_ref());
+                if matches!(
+                    name,
+                    "sectPr" | "drawing" | "pict" | "object" | "chart" | "sym"
+                ) || (name == "br"
+                    && attribute_value(element, "type")
+                        .is_some_and(|kind| matches!(kind.as_str(), "page" | "column")))
+                {
+                    return false;
+                }
+            }
+            Event::Text(text) if in_text => {
+                if text.chars().any(|character| !character.is_whitespace()) {
+                    return false;
+                }
+            }
+            Event::CData(text)
+                if in_text
+                    && text
+                        .as_ref()
+                        .chars()
+                        .any(|character| !character.is_whitespace()) =>
+            {
+                return false;
+            }
+            Event::End(element) if local_name(element.name().as_ref()) == "t" => {
+                in_text = false;
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+fn paragraph_mark_run_properties(events: &[Event<'static>]) -> Option<Vec<Event<'static>>> {
+    if let Some((start, end)) = direct_child_range(events, "pPr") {
+        let properties = &events[start + 1..end];
+        if let Some((start, end)) = direct_child_range(properties, "rPr") {
+            return Some(properties[start..=end].to_vec());
+        }
+    }
+    let mut depth = 0_usize;
+    for (index, event) in events.iter().enumerate() {
+        match event {
+            Event::Start(element) if depth == 0 && local_name(element.name().as_ref()) == "r" => {
+                let end = matching_end(events, index)?;
+                let body = &events[index + 1..end];
+                if let Some((start, end)) = direct_child_range(body, "rPr") {
+                    return Some(body[start..=end].to_vec());
+                }
+            }
+            Event::Start(_) => depth = depth.saturating_add(1),
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn paragraph_spacing_insertion_index(events: &[Event<'static>]) -> Option<usize> {
@@ -1661,6 +1883,8 @@ struct WordStyleDefaults {
     bordered_table_styles: HashSet<String>,
     line_spaced_paragraph_styles: HashSet<String>,
     after_spaced_paragraph_styles: HashSet<String>,
+    toc_paragraph_styles: HashSet<String>,
+    hyperlink_character_styles: HashSet<String>,
     default_line_spacing: bool,
     default_after_spacing: bool,
 }
@@ -1730,6 +1954,7 @@ impl WordStyleDefaults {
 
         let mut line_definitions = HashMap::new();
         let mut after_definitions = HashMap::new();
+        let mut toc_paragraph_styles = HashSet::new();
         for style in document.descendants().filter(|node| {
             node.is_element()
                 && node.tag_name().name() == "style"
@@ -1738,6 +1963,9 @@ impl WordStyleDefaults {
             let Some(id) = style.attribute((WORD_NS, "styleId")) else {
                 continue;
             };
+            if paragraph_style_is_toc(id, style_name(style).as_deref()) {
+                toc_paragraph_styles.insert(id.to_owned());
+            }
             let based_on = style
                 .children()
                 .find(|node| node.is_element() && node.tag_name().name() == "basedOn")
@@ -1770,15 +1998,56 @@ impl WordStyleDefaults {
             .filter_map(|(id, (_, has_after_spacing))| has_after_spacing.then_some(id.clone()))
             .collect::<HashSet<_>>();
         close_style_dependencies(&after_definitions, &mut after_spaced);
+        let hyperlink_character_styles = document
+            .descendants()
+            .filter(|node| {
+                node.is_element()
+                    && node.tag_name().name() == "style"
+                    && node.attribute((WORD_NS, "type")) == Some("character")
+            })
+            .filter_map(|style| {
+                let id = style.attribute((WORD_NS, "styleId"))?;
+                (id.trim().eq_ignore_ascii_case("hyperlink")
+                    || style_name(style)
+                        .is_some_and(|name| name.trim().eq_ignore_ascii_case("hyperlink")))
+                .then(|| id.to_owned())
+            })
+            .collect();
 
         Self {
             bordered_table_styles: bordered,
             line_spaced_paragraph_styles: line_spaced,
             after_spaced_paragraph_styles: after_spaced,
+            toc_paragraph_styles,
+            hyperlink_character_styles,
             default_line_spacing,
             default_after_spacing,
         }
     }
+}
+
+fn style_name(style: roxmltree::Node<'_, '_>) -> Option<String> {
+    style
+        .children()
+        .find(|node| node.is_element() && node.tag_name().name() == "name")
+        .and_then(|node| node.attribute((WORD_NS, "val")))
+        .map(str::to_owned)
+}
+
+fn paragraph_style_is_toc(id: &str, name: Option<&str>) -> bool {
+    let id = id.trim().to_ascii_lowercase();
+    let id_matches = id.strip_prefix("toc").is_some_and(|suffix| {
+        suffix.is_empty() || suffix.chars().all(|character| character.is_ascii_digit())
+    });
+    let name_matches = name.is_some_and(|name| {
+        let name = name.trim().to_ascii_lowercase();
+        let suffix = name
+            .strip_prefix("toc ")
+            .or_else(|| name.strip_prefix("toc"));
+        suffix.is_none_or(str::is_empty)
+            || suffix.is_some_and(|value| value.chars().all(|ch| ch.is_ascii_digit()))
+    });
+    id_matches || name_matches
 }
 
 fn close_style_dependencies(
@@ -2036,6 +2305,24 @@ mod tests {
       <w:pPr/>
       <w:r><w:t>Empty properties</w:t></w:r>
     </w:p>
+    <w:p>
+      <w:pPr>
+        <w:rPr><w:sz w:val="40"/><w:szCs w:val="40"/></w:rPr>
+      </w:pPr>
+    </w:p>
+    <w:p>
+      <w:pPr><w:pStyle w:val="TOC1"/></w:pPr>
+      <w:hyperlink w:anchor="Target">
+        <w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>TOC entry</w:t></w:r>
+        <w:r><w:tab/></w:r>
+        <w:r><w:t>2</w:t></w:r>
+      </w:hyperlink>
+    </w:p>
+    <w:p>
+      <w:hyperlink w:anchor="Target">
+        <w:r><w:rPr><w:rStyle w:val="Hyperlink"/></w:rPr><w:t>Body link</w:t></w:r>
+      </w:hyperlink>
+    </w:p>
     <w:tbl>
       <w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc></w:tr>
     </w:tbl>
@@ -2073,6 +2360,17 @@ mod tests {
   <w:style w:type="paragraph" w:styleId="Spaced">
     <w:name w:val="Spaced"/>
     <w:pPr><w:spacing w:after="240" w:line="360" w:lineRule="auto"/></w:pPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="TOC1">
+    <w:name w:val="toc 1"/>
+    <w:pPr>
+      <w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9000"/></w:tabs>
+      <w:ind w:left="420"/>
+    </w:pPr>
+  </w:style>
+  <w:style w:type="character" w:styleId="Hyperlink">
+    <w:name w:val="Hyperlink"/>
+    <w:rPr><w:color w:val="0563C1"/><w:u w:val="single"/></w:rPr>
   </w:style>
 </w:styles>"#;
 
@@ -2318,6 +2616,97 @@ mod tests {
         assert!(theme.contains("typeface=\"Liberation Serif\""));
         assert!(!theme.contains("typeface=\"Calibri\""));
         assert!(!theme.contains("typeface=\"Times New Roman\""));
+    }
+
+    #[test]
+    fn prepared_docx_preserves_blank_lines_and_toc_visual_styles() {
+        let original = test_docx();
+        let prepared = prepare_docx(&original).expect("prepare test package");
+        let document = rwml::Document::open(&prepared).expect("open prepared DOCX");
+        let model = document.model();
+        let paragraphs = model
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                rwml::Block::Paragraph(paragraph) => Some(paragraph),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        let blank = paragraphs
+            .iter()
+            .find(|paragraph| {
+                paragraph.runs.len() == 1 && paragraph.runs[0].text == BLANK_PARAGRAPH_MARKER_TEXT
+            })
+            .expect("blank paragraph keeps a zero-width layout marker");
+        assert_eq!(blank.runs[0].props.size_half_pt, Some(40));
+
+        let toc = paragraphs
+            .iter()
+            .find(|paragraph| {
+                paragraph
+                    .runs
+                    .iter()
+                    .any(|run| run.text.contains("TOC entry"))
+            })
+            .expect("TOC paragraph");
+        let toc_run = toc
+            .runs
+            .iter()
+            .find(|run| run.text.contains("TOC entry"))
+            .expect("TOC entry run");
+        assert!(!toc_run.props.underline);
+        assert_eq!(toc_run.props.color, None);
+        assert!(matches!(
+            &toc_run.field,
+            rwml::FieldRole::Hyperlink { url } if url == "#Target"
+        ));
+
+        let body = paragraphs
+            .iter()
+            .find(|paragraph| {
+                paragraph
+                    .runs
+                    .iter()
+                    .any(|run| run.text.contains("Body link"))
+            })
+            .expect("ordinary hyperlink paragraph");
+        let body_run = body
+            .runs
+            .iter()
+            .find(|run| run.text.contains("Body link"))
+            .expect("ordinary hyperlink run");
+        assert!(body_run.props.underline);
+        assert_eq!(
+            body_run.props.color,
+            Some(rwml::Color::rgb(0x05, 0x63, 0xC1))
+        );
+
+        let prepared_entries = zip_entries(&prepared);
+        let document_xml = String::from_utf8(prepared_entries["word/document.xml"].clone())
+            .expect("prepared document XML");
+        let document_xml =
+            roxmltree::Document::parse(&document_xml).expect("parse prepared document XML");
+        let toc_xml = document_xml
+            .descendants()
+            .find(|node| {
+                node.is_element()
+                    && node.tag_name().name() == "p"
+                    && paragraph_text(*node).contains("TOC entry")
+            })
+            .expect("TOC paragraph XML");
+        let toc_spacing = toc_xml
+            .children()
+            .find(|node| node.is_element() && node.tag_name().name() == "pPr")
+            .and_then(|properties| {
+                properties
+                    .children()
+                    .find(|node| node.is_element() && node.tag_name().name() == "spacing")
+            });
+        assert!(
+            toc_spacing.is_none(),
+            "TOC paragraphs must keep their Word spacing instead of receiving body defaults"
+        );
     }
 
     #[test]

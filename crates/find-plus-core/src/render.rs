@@ -1,19 +1,22 @@
 //! Local PDF page rasterization adapter.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use betteroffice_pptx::{PngTarget, Presentation, RenderOptions};
-use pdfium_render::prelude::{PdfRenderConfig, Pdfium, PdfiumError};
+use pdfium_render::prelude::{
+    PdfAction, PdfBookmark, PdfDocument, PdfRenderConfig, Pdfium, PdfiumError,
+};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::model::DocumentHeading;
 use crate::page_objects::{self, PageObjectPage};
 use crate::runtime_paths::pdfium_library;
 use crate::scanner::office;
 
-const WORD_CONVERSION_CACHE_VERSION: &str = "v7";
+const WORD_CONVERSION_CACHE_VERSION: &str = "v8";
 const PRESENTATION_CACHE_VERSION: &str = "v5";
 
 #[derive(Debug, Error)]
@@ -95,11 +98,109 @@ pub(crate) fn pdf_page_sizes(pdf_path: &Path) -> Result<Vec<(f32, f32)>, String>
     let document = pdfium
         .load_pdf_from_file(pdf_path, None)
         .map_err(|error| error.to_string())?;
-    Ok(document
+    Ok(pdf_page_dimensions(&document))
+}
+
+pub(crate) struct PdfPreviewMetadata {
+    pub(crate) page_sizes: Vec<(f32, f32)>,
+    pub(crate) outline: Vec<DocumentHeading>,
+}
+
+/// Reads preview metadata using one PDFium document handle.
+pub(crate) fn pdf_preview_metadata(pdf_path: &Path) -> Result<PdfPreviewMetadata, String> {
+    let pdfium = open_pdfium().map_err(|error| error.to_string())?;
+    let document = pdfium
+        .load_pdf_from_file(pdf_path, None)
+        .map_err(|error| error.to_string())?;
+    Ok(PdfPreviewMetadata {
+        page_sizes: pdf_page_dimensions(&document),
+        outline: pdf_outline(&document),
+    })
+}
+
+fn pdf_page_dimensions(document: &PdfDocument<'_>) -> Vec<(f32, f32)> {
+    document
         .pages()
         .iter()
         .map(|page| (page.width().value.max(1.0), page.height().value.max(1.0)))
-        .collect::<Vec<_>>())
+        .collect()
+}
+
+/// Extracts the complete PDF outline tree, preserving bookmark hierarchy.
+pub(crate) fn extract_pdf_outline(pdf_path: &Path) -> Vec<DocumentHeading> {
+    let Ok(pdfium) = open_pdfium() else {
+        return Vec::new();
+    };
+    let Ok(document) = pdfium.load_pdf_from_file(pdf_path, None) else {
+        return Vec::new();
+    };
+    pdf_outline(&document)
+}
+
+fn pdf_outline(document: &PdfDocument<'_>) -> Vec<DocumentHeading> {
+    let mut visited = HashSet::new();
+    let mut remaining = 10_000_usize;
+    let bookmarks = document.bookmarks();
+    collect_pdf_bookmark_siblings(bookmarks.root(), 1, None, &mut visited, &mut remaining)
+}
+
+fn collect_pdf_bookmark_siblings<'a>(
+    mut cursor: Option<PdfBookmark<'a>>,
+    level: u8,
+    inherited_page: Option<u32>,
+    visited: &mut HashSet<PdfBookmark<'a>>,
+    remaining: &mut usize,
+) -> Vec<DocumentHeading> {
+    let mut headings = Vec::new();
+    while let Some(bookmark) = cursor {
+        cursor = bookmark.next_sibling();
+        if *remaining == 0 {
+            break;
+        }
+        if !visited.insert(bookmark.clone()) {
+            continue;
+        }
+
+        let page = pdf_bookmark_page(&bookmark).or(inherited_page).unwrap_or(1);
+        let children = if level < 9 {
+            collect_pdf_bookmark_siblings(
+                bookmark.first_child(),
+                level + 1,
+                Some(page),
+                visited,
+                remaining,
+            )
+        } else {
+            Vec::new()
+        };
+        let title = bookmark.title().unwrap_or_default();
+        let title = title.trim();
+        if title.is_empty() {
+            headings.extend(children);
+            continue;
+        }
+        if *remaining == 0 {
+            break;
+        }
+
+        *remaining -= 1;
+        headings.push(DocumentHeading::new(title, page, level).with_children(children));
+    }
+    headings
+}
+
+fn pdf_bookmark_page(bookmark: &PdfBookmark<'_>) -> Option<u32> {
+    let page_index = match bookmark.destination() {
+        Some(destination) => destination.page_index().ok(),
+        None => match bookmark.action() {
+            Some(PdfAction::LocalDestination(action)) => action
+                .destination()
+                .ok()
+                .and_then(|destination| destination.page_index().ok()),
+            _ => None,
+        },
+    }?;
+    u32::try_from(page_index.checked_add(1)?).ok()
 }
 
 fn open_pdfium() -> Result<Pdfium, RenderError> {
@@ -192,7 +293,8 @@ fn ensure_word_pdf(document_path: &Path, cache_dir: &Path) -> Result<PathBuf, Re
         "word-{WORD_CONVERSION_CACHE_VERSION}-{}.pdf",
         cache_key(document_path)
     ));
-    if !converted.is_file() {
+    let anchor_pages = word_anchor_cache_path(&converted);
+    if !converted.is_file() || !anchor_pages.is_file() {
         let original_bytes = std::fs::read(document_path)?;
         let is_docx = document_path
             .extension()
@@ -215,9 +317,84 @@ fn ensure_word_pdf(document_path: &Path, cache_dir: &Path) -> Result<PathBuf, Re
                 .try_to_pdf_with_fonts(&fonts)
                 .map_err(|error| RenderError::OfficeRender(error.to_string()))?
         };
+        let anchors = word_bookmark_pages(&document, &fonts);
         write_atomic(&converted, &pdf)?;
+        let anchors = serde_json::to_vec(&anchors)
+            .map_err(|error| RenderError::OfficeRender(error.to_string()))?;
+        write_atomic(&anchor_pages, &anchors)?;
     }
     Ok(converted)
+}
+
+fn word_anchor_cache_path(converted_pdf: &Path) -> PathBuf {
+    let mut path = converted_pdf.to_path_buf();
+    path.set_extension("anchors.json");
+    path
+}
+
+fn word_bookmark_pages(document: &rwml::Document, fonts: &[Vec<u8>]) -> BTreeMap<String, u32> {
+    if fonts.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(layout) = document.layout_pages_with_fonts(fonts) else {
+        return BTreeMap::new();
+    };
+    bookmark_pages_from_layout(&document.model(), &layout)
+}
+
+fn bookmark_pages_from_layout(
+    model: &rwml::DocModel,
+    layout: &rwml::LayoutPages,
+) -> BTreeMap<String, u32> {
+    let mut anchors = BTreeMap::new();
+    for (block_index, block) in model.blocks.iter().enumerate() {
+        let Some(page) = layout
+            .block_pages
+            .get(block_index)
+            .copied()
+            .flatten()
+            .and_then(|page| u32::try_from(page).ok())
+            .filter(|page| *page > 0)
+        else {
+            continue;
+        };
+        collect_block_bookmarks(block, page, &mut anchors);
+    }
+    anchors
+}
+
+fn collect_block_bookmarks(block: &rwml::Block, page: u32, anchors: &mut BTreeMap<String, u32>) {
+    match block {
+        rwml::Block::Paragraph(paragraph) => {
+            for run in &paragraph.runs {
+                if let Some(bookmark) = run.bookmark.as_deref()
+                    && !bookmark.trim().is_empty()
+                {
+                    anchors.entry(bookmark.to_owned()).or_insert(page);
+                }
+            }
+        }
+        rwml::Block::Table(table) => {
+            for row in &table.rows {
+                for cell in &row.cells {
+                    for block in &cell.blocks {
+                        collect_block_bookmarks(block, page, anchors);
+                    }
+                }
+            }
+        }
+        rwml::Block::Image(_)
+        | rwml::Block::Chart(_)
+        | rwml::Block::PageBreak
+        | rwml::Block::SectionBreak(_) => {}
+    }
+}
+
+fn load_word_bookmark_pages(converted_pdf: &Path) -> BTreeMap<String, u32> {
+    std::fs::read(word_anchor_cache_path(converted_pdf))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 fn render_presentation_page(
@@ -266,6 +443,14 @@ pub fn extract_pdf_page_objects(
     pdf_path: &Path,
     page_number: u32,
 ) -> Result<PageObjectPage, RenderError> {
+    extract_pdf_page_objects_with_anchors(pdf_path, page_number, &BTreeMap::new())
+}
+
+fn extract_pdf_page_objects_with_anchors(
+    pdf_path: &Path,
+    page_number: u32,
+    anchor_pages: &BTreeMap<String, u32>,
+) -> Result<PageObjectPage, RenderError> {
     let pdfium = open_pdfium()?;
     let document = pdfium
         .load_pdf_from_file(pdf_path, None)
@@ -275,7 +460,8 @@ pub fn extract_pdf_page_objects(
     let requested_index = i32::try_from(page_number.saturating_sub(1)).unwrap_or(i32::MAX);
     let page_index = requested_index.min(last_page_index);
     let page = pages.get(page_index).map_err(pdfium_error)?;
-    page_objects::page_objects_from_pdf_page(&page, page_number).map_err(RenderError::Pdfium)
+    page_objects::page_objects_from_pdf_page(&page, page_number, anchor_pages)
+        .map_err(RenderError::Pdfium)
 }
 
 /// Extracts selectable page objects for one Word page or PowerPoint slide.
@@ -293,7 +479,8 @@ pub fn extract_office_page_objects(
     {
         Some("doc" | "docx") => {
             let converted = ensure_word_pdf(document_path, cache_dir)?;
-            extract_pdf_page_objects(&converted, page_number)
+            let anchor_pages = load_word_bookmark_pages(&converted);
+            extract_pdf_page_objects_with_anchors(&converted, page_number, &anchor_pages)
         }
         Some("pptx") => {
             let font_book = office::font_book()?;
@@ -488,7 +675,7 @@ mod tests {
 
     use super::*;
     use crate::clipboard::ClipboardImage;
-    use crate::page_objects::PageObjectKind;
+    use crate::page_objects::{PageLinkTarget, PageObjectKind};
 
     const WORD_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/word-source.docx");
     const PRESENTATION_FIXTURE: &[u8] = include_bytes!("../tests/fixtures/slides.pptx");
@@ -514,6 +701,27 @@ mod tests {
                 .into_dimensions()
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn pdf_outline_preserves_bookmark_hierarchy_and_pages() {
+        if crate::runtime_paths::pdfium_library().is_none() {
+            return;
+        }
+        let directory = tempdir().expect("outline workspace");
+        let pdf = directory.path().join("outline.pdf");
+        write_bookmarked_pdf(&pdf);
+
+        let outline = extract_pdf_outline(&pdf);
+
+        assert_eq!(outline.len(), 2);
+        assert_eq!(outline[0].title(), "Chapter 1");
+        assert_eq!(outline[0].page(), 1);
+        assert_eq!(outline[0].children().len(), 1);
+        assert_eq!(outline[0].children()[0].title(), "Section 1.1");
+        assert_eq!(outline[0].children()[0].page(), 2);
+        assert_eq!(outline[1].title(), "Chapter 2");
+        assert_eq!(outline[1].page(), 2);
     }
 
     #[test]
@@ -599,6 +807,20 @@ mod tests {
             .clipboard_bundle(&[shape_index], None)
             .expect("shape bundle");
         assert!(shape_bundle.svg().is_some_and(|svg| svg.contains("<path")));
+
+        let line = page
+            .text_lines()
+            .iter()
+            .find(|line| line.text().contains("Selectable office element"))
+            .expect("positioned PDF text line");
+        let selected = page.selected_text(line.glyph_range());
+        assert!(selected.contains("Selectable office element"));
+        assert!(line.bounds().is_visible());
+        assert!(
+            page.text_glyphs()
+                .iter()
+                .any(|glyph| glyph.text() == 'e' && glyph.bounds().is_visible())
+        );
     }
 
     #[test]
@@ -636,6 +858,89 @@ mod tests {
             .expect("annotation clipboard bundle");
         assert!(bundle.plain_text().contains("Annotation note"));
         assert!(bundle.image().is_some());
+    }
+
+    #[test]
+    fn pdf_links_expose_uris_and_resolve_internal_anchors() {
+        if crate::runtime_paths::pdfium_library().is_none() {
+            return;
+        }
+        let directory = tempdir().expect("link workspace");
+        let uri_pdf = directory.path().join("uri-link.pdf");
+        write_pdf_with_objects(
+            &uri_pdf,
+            "BT /F1 12 Tf 72 720 Td (Open documentation) Tj ET",
+            "/Annots [6 0 R]",
+            &[
+                "<< /Type /Annot /Subtype /Link /Rect [72 700 240 735] /Border [0 0 0] /A << /S /URI /URI (https://example.com/docs) >> >>",
+            ],
+        );
+        let page = extract_pdf_page_objects(&uri_pdf, 1).expect("extract URI link");
+        let link = page.links().first().expect("URI link");
+        assert_eq!(
+            link.target(),
+            &PageLinkTarget::Uri("https://example.com/docs".to_owned())
+        );
+        assert!(
+            page.link_at(
+                link.bounds().x() + link.bounds().width() / 2.0,
+                link.bounds().y() + link.bounds().height() / 2.0,
+            )
+            .is_some()
+        );
+
+        let anchor_pdf = directory.path().join("anchor-link.pdf");
+        write_pdf_with_objects(
+            &anchor_pdf,
+            "BT /F1 12 Tf 72 720 Td (Jump to chapter) Tj ET",
+            "/Annots [6 0 R]",
+            &[
+                "<< /Type /Annot /Subtype /Link /Rect [72 700 240 735] /Border [0 0 0] /A << /S /URI /URI (#TargetBookmark) >> >>",
+            ],
+        );
+        let anchors = BTreeMap::from([("TargetBookmark".to_owned(), 3)]);
+        let page = extract_pdf_page_objects_with_anchors(&anchor_pdf, 1, &anchors)
+            .expect("extract internal anchor link");
+        assert_eq!(
+            page.links().first().map(|link| link.target()),
+            Some(&PageLinkTarget::Page(3))
+        );
+    }
+
+    #[test]
+    fn word_bookmarks_map_to_their_first_physical_page() {
+        let mut first = rwml::Paragraph::default();
+        first.runs.push(rwml::Run {
+            bookmark: Some("_TocChapter".to_owned()),
+            ..Default::default()
+        });
+        let mut repeated = rwml::Paragraph::default();
+        repeated.runs.push(rwml::Run {
+            bookmark: Some("_TocChapter".to_owned()),
+            ..Default::default()
+        });
+        repeated.runs.push(rwml::Run {
+            bookmark: Some("_TocAppendix".to_owned()),
+            ..Default::default()
+        });
+        let model = rwml::DocModel {
+            blocks: vec![
+                rwml::Block::Paragraph(first),
+                rwml::Block::PageBreak,
+                rwml::Block::Paragraph(repeated),
+            ],
+            ..Default::default()
+        };
+        let layout = rwml::LayoutPages {
+            pages: 4,
+            block_pages: vec![Some(2), None, Some(4)],
+            page_fields: Vec::new(),
+        };
+
+        let anchors = bookmark_pages_from_layout(&model, &layout);
+
+        assert_eq!(anchors.get("_TocChapter"), Some(&2));
+        assert_eq!(anchors.get("_TocAppendix"), Some(&4));
     }
 
     #[test]
@@ -678,6 +983,12 @@ mod tests {
                 .iter()
                 .all(|object| object.bounds().is_visible())
         );
+        assert!(
+            page.text_lines()
+                .iter()
+                .any(|line| !line.text().trim().is_empty())
+        );
+        assert!(!page.text_glyphs().is_empty());
         let selected = (0..page.objects().len()).collect::<Vec<_>>();
         let bundle = page
             .clipboard_bundle(&selected, None)
@@ -707,6 +1018,35 @@ mod tests {
             ),
         ];
         objects.extend(extra_objects.iter().map(|object| (*object).to_owned()));
+        write_pdf_objects(path, &objects);
+    }
+
+    fn write_bookmarked_pdf(path: &Path) {
+        let first_stream = "BT /F1 12 Tf 72 720 Td (Chapter one) Tj ET";
+        let second_stream = "BT /F1 12 Tf 72 720 Td (Chapter two) Tj ET";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 8 0 R >> >> /Contents 5 0 R >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 8 0 R >> >> /Contents 7 0 R >>".to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{first_stream}\nendstream",
+                first_stream.len()
+            ),
+            "<< /Type /Outlines /First 9 0 R /Last 11 0 R /Count 3 >>".to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{second_stream}\nendstream",
+                second_stream.len()
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+            "<< /Title (Chapter 1) /Parent 6 0 R /Next 11 0 R /First 10 0 R /Last 10 0 R /Dest [3 0 R /Fit] >>".to_owned(),
+            "<< /Title (Section 1.1) /Parent 9 0 R /Dest [4 0 R /Fit] >>".to_owned(),
+            "<< /Title (Chapter 2) /Parent 6 0 R /Prev 9 0 R /Dest [4 0 R /Fit] >>".to_owned(),
+        ];
+        write_pdf_objects(path, &objects);
+    }
+
+    fn write_pdf_objects(path: &Path, objects: &[String]) {
         let mut bytes = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {

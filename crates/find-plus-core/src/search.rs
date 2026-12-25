@@ -248,7 +248,7 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use crate::{SearchEvent, SearchQuery, SearchSession};
+    use crate::{MatchMode, SearchEvent, SearchQuery, SearchSession};
 
     fn collect_events(session: SearchSession) -> Vec<SearchEvent> {
         let mut events = Vec::new();
@@ -520,5 +520,70 @@ mod tests {
         }
         session.wait();
         assert!(terminal);
+    }
+
+    #[test]
+    fn tokenized_search_matches_segmented_words_in_all_supported_languages() {
+        let cases = [
+            ("这里讨论中文，并且提供分词搜索能力", "中文分词"),
+            ("繁體中文，也提供搜尋與功能", "繁體搜尋"),
+            ("日本語の検索機能", "日本語検索"),
+            ("local full text search", "full search"),
+            ("la búsqueda rápida y española", "busqueda rapida"),
+        ];
+
+        for (text, pattern) in cases {
+            let directory = tempdir().unwrap();
+            fs::write(directory.path().join("multilingual.txt"), text).unwrap();
+            let query = SearchQuery::new(directory.path().to_path_buf(), pattern)
+                .with_mode(MatchMode::Tokenized);
+            let events = collect_events(SearchSession::start(query).unwrap());
+
+            assert!(
+                events
+                    .iter()
+                    .any(|event| matches!(event, SearchEvent::FileMatches { .. })),
+                "{pattern} should match {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn tokenized_search_requires_every_segmented_word() {
+        let directory = tempdir().unwrap();
+        fs::write(directory.path().join("partial.txt"), "alpha beta").unwrap();
+        let query = SearchQuery::new(directory.path().to_path_buf(), "alpha gamma")
+            .with_mode(MatchMode::Tokenized);
+        let events = collect_events(SearchSession::start(query).unwrap());
+
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, SearchEvent::FileMatches { .. }))
+        );
+    }
+
+    #[test]
+    fn tokenized_search_matches_segmented_words_across_lines() {
+        let directory = tempdir().unwrap();
+        fs::write(
+            directory.path().join("spread.txt"),
+            "alpha on the first line\nseparator\nbeta on the third line\n",
+        )
+        .unwrap();
+        let query = SearchQuery::new(directory.path().to_path_buf(), "alpha beta")
+            .with_mode(MatchMode::Tokenized);
+        let events = collect_events(SearchSession::start(query).unwrap());
+        let file = events
+            .iter()
+            .find_map(|event| match event {
+                SearchEvent::FileMatches { file, .. } => Some(file),
+                _ => None,
+            })
+            .expect("file match");
+
+        assert_eq!(file.matches.len(), 2);
+        assert_eq!(file.matches[0].line_number, 1);
+        assert_eq!(file.matches[1].line_number, 3);
     }
 }

@@ -383,20 +383,24 @@ impl WorkspaceIndex {
             return Ok(Vec::new());
         }
 
-        let recall_limit = limit.max(1).saturating_mul(8).max(100);
-        let recall_limit = recall_limit.min(searcher.num_docs() as usize);
         let parser = QueryParser::for_index(&self.index, vec![self.fields.body]);
-        let recall_text = recall_expression(query.pattern());
-        let recall_query: Box<dyn Query> = if recall_text.trim().is_empty()
-            || query.pattern().chars().count() < 2
-            || matches!(query.mode(), crate::MatchMode::Regex)
-        {
-            Box::new(AllQuery)
+        let parsed_recall = compiled.recall_expression().and_then(|expression| {
+            if expression.trim().is_empty() {
+                None
+            } else {
+                parser.parse_query(&expression).ok()
+            }
+        });
+        let recall_limit = if parsed_recall.is_some() {
+            limit
+                .max(1)
+                .saturating_mul(8)
+                .max(100)
+                .min(searcher.num_docs() as usize)
         } else {
-            parser
-                .parse_query(&recall_text)
-                .unwrap_or_else(|_| Box::new(AllQuery))
+            searcher.num_docs() as usize
         };
+        let recall_query: Box<dyn Query> = parsed_recall.unwrap_or_else(|| Box::new(AllQuery));
         let top_documents = searcher.search(
             recall_query.as_ref(),
             &TopDocs::with_limit(recall_limit).order_by_score(),
@@ -578,6 +582,7 @@ fn stored_document(stored: &TantivyDocument, fields: IndexFields) -> Option<Extr
         relative_path,
         viewer,
         pages,
+        outline: Vec::new(),
         media_segments,
     })
 }
@@ -587,15 +592,6 @@ fn text_value(document: &TantivyDocument, field: Field) -> Option<String> {
         .get_first(field)
         .and_then(|value| value.as_str())
         .map(str::to_owned)
-}
-
-fn recall_expression(pattern: &str) -> String {
-    let terms = pattern
-        .split(|character: char| !character.is_alphanumeric() && character != '_')
-        .filter(|term| !term.is_empty())
-        .map(|term| format!("\"{}\"", term.replace('"', "")))
-        .collect::<Vec<_>>();
-    terms.join(" AND ")
 }
 
 fn viewer_name(viewer: ViewerKind) -> &'static str {
@@ -890,6 +886,44 @@ mod tests {
             let results = index
                 .search(&SearchQuery::new(workspace.path().to_path_buf(), query), 20)
                 .unwrap_or_else(|error| panic!("search {query}: {error}"));
+            assert_eq!(results.len(), 1, "query {query} should find the file");
+        }
+    }
+
+    #[test]
+    fn indexed_tokenized_search_matches_segmented_words_in_all_supported_languages() {
+        let workspace = tempdir().expect("workspace");
+        let data = tempdir().expect("data");
+        fs::write(
+            workspace.path().join("languages.txt"),
+            "这里讨论中文，并且提供分词搜索能力\n\
+             繁體中文關鍵詞，也提供搜尋與功能\n\
+             日本語の検索機能\n\
+             local full text search\n\
+             la búsqueda rápida y española\n",
+        )
+        .expect("write multilingual text");
+        let mut index =
+            WorkspaceIndex::open_or_create(data.path(), ScannerRegistry::with_default_scanners())
+                .expect("open");
+        sync_index(&mut index, workspace.path());
+
+        for query in [
+            "中文分词",
+            "繁體搜尋",
+            "繁體中文關鍵詞",
+            "繁",
+            "日本語検索",
+            "full search",
+            "busqueda rapida",
+        ] {
+            let results = index
+                .search(
+                    &SearchQuery::new(workspace.path().to_path_buf(), query)
+                        .with_mode(crate::MatchMode::Tokenized),
+                    20,
+                )
+                .unwrap_or_else(|error| panic!("tokenized search {query}: {error}"));
             assert_eq!(results.len(), 1, "query {query} should find the file");
         }
     }

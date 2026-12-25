@@ -56,7 +56,9 @@ pub enum ModelDownloadState {
     NotInstalled,
     Downloading { bytes: u64, total: u64 },
     Installed,
+    Uninstalling,
     Failed(String),
+    UninstallFailed(String),
 }
 
 impl ModelDownloadState {
@@ -66,7 +68,11 @@ impl ModelDownloadState {
                 (*bytes as f32 / *total as f32).clamp(0.0, 1.0)
             }
             Self::Installed => 1.0,
-            Self::Downloading { .. } | Self::NotInstalled | Self::Failed(_) => 0.0,
+            Self::Downloading { .. }
+            | Self::Uninstalling
+            | Self::NotInstalled
+            | Self::Failed(_)
+            | Self::UninstallFailed(_) => 0.0,
         }
     }
 }
@@ -123,6 +129,11 @@ pub fn installed_state_in_environment(category: ModelCategory) -> ModelDownloadS
     ModelDownloadState::NotInstalled
 }
 
+/// Returns whether the model has files installed in the application-managed user data directory.
+pub fn user_model_installed(category: ModelCategory) -> bool {
+    installed_state(&model_root(), category) == ModelDownloadState::Installed
+}
+
 pub fn installed_state(root: &Path, category: ModelCategory) -> ModelDownloadState {
     let artifacts = artifacts(category);
     if artifacts.iter().all(|artifact| {
@@ -134,6 +145,28 @@ pub fn installed_state(root: &Path, category: ModelCategory) -> ModelDownloadSta
     } else {
         ModelDownloadState::NotInstalled
     }
+}
+
+/// Removes only the application-managed files for one model category.
+///
+/// Bundled runtime models and environment-variable overrides are never removed.
+pub fn uninstall_model(root: &Path, category: ModelCategory) -> Result<(), String> {
+    let mut removed_any = false;
+    for artifact in artifacts(category) {
+        let destination = root.join(artifact.relative_path);
+        let partial = partial_path(&destination);
+        for path in [&destination, &partial] {
+            match std::fs::remove_file(path) {
+                Ok(()) => removed_any = true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("could not remove {}: {error}", path.display())),
+            }
+        }
+    }
+    if removed_any {
+        prune_empty_model_directories(root, artifacts(category));
+    }
+    Ok(())
 }
 
 pub fn download_model(root: &Path, category: ModelCategory, sender: Sender<ModelDownloadEvent>) {
@@ -189,13 +222,7 @@ fn download_artifact(
     {
         return Ok(());
     }
-    let partial = destination.with_extension(format!(
-        "{}part",
-        destination
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .map_or(String::new(), |extension| format!("{extension}."))
-    ));
+    let partial = partial_path(&destination);
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -425,6 +452,40 @@ fn install_partial(partial: &Path, destination: &Path) -> Result<(), String> {
     std::fs::rename(partial, destination).map_err(|error| error.to_string())
 }
 
+fn partial_path(destination: &Path) -> PathBuf {
+    destination.with_extension(format!(
+        "{}part",
+        destination
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map_or(String::new(), |extension| format!("{extension}."))
+    ))
+}
+
+fn prune_empty_model_directories(root: &Path, artifacts: &[Artifact]) {
+    let mut directories = artifacts
+        .iter()
+        .filter_map(|artifact| {
+            root.join(artifact.relative_path)
+                .parent()
+                .map(Path::to_path_buf)
+        })
+        .collect::<Vec<_>>();
+    directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    directories.dedup();
+    for directory in directories {
+        if directory == root || !directory.starts_with(root) {
+            continue;
+        }
+        if directory
+            .read_dir()
+            .is_ok_and(|mut entries| entries.next().is_none())
+        {
+            let _ = std::fs::remove_dir(directory);
+        }
+    }
+}
+
 fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|error| error.to_string())?;
     let mut digest = Sha256::new();
@@ -583,6 +644,47 @@ mod tests {
             installed_state(directory.path(), ModelCategory::Image),
             ModelDownloadState::NotInstalled
         );
+    }
+
+    #[test]
+    fn uninstall_removes_only_the_selected_model_files() {
+        let directory = tempfile::tempdir().expect("model uninstall workspace");
+        for artifact in artifacts(ModelCategory::Image)
+            .iter()
+            .chain(artifacts(ModelCategory::Audio))
+        {
+            let path = directory.path().join(artifact.relative_path);
+            std::fs::create_dir_all(path.parent().expect("model parent")).expect("model directory");
+            std::fs::write(&path, b"fixture").expect("model file");
+        }
+        let partial = partial_path(
+            &directory
+                .path()
+                .join(artifacts(ModelCategory::Image)[0].relative_path),
+        );
+        std::fs::write(&partial, b"partial").expect("partial model file");
+
+        uninstall_model(directory.path(), ModelCategory::Image).expect("uninstall image model");
+
+        assert!(
+            artifacts(ModelCategory::Image)
+                .iter()
+                .all(|artifact| !directory.path().join(artifact.relative_path).exists())
+        );
+        assert!(!partial.exists());
+        assert!(
+            artifacts(ModelCategory::Audio)
+                .iter()
+                .all(|artifact| directory.path().join(artifact.relative_path).is_file())
+        );
+    }
+
+    #[test]
+    fn uninstall_ignores_missing_files() {
+        let directory = tempfile::tempdir().expect("empty model workspace");
+
+        uninstall_model(directory.path(), ModelCategory::Speech)
+            .expect("missing model files are already uninstalled");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use find_plus_core::{AppConfig, ThemePreference, config_path};
 use gpui_kit::{
-    AppContext as _, Bounds, WindowBounds, WindowDecorations, WindowOptions,
+    AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions,
     component::{Theme, ThemeMode, TitleBar},
     px, size,
 };
@@ -19,7 +19,7 @@ fn main() {
     let initial_config = AppConfig::load(&config_path()).unwrap_or_default();
     let initial_language = Language::from_config(&initial_config.language);
     i18n::set_language(initial_language);
-    shell_integration::install_in_background(initial_language);
+    shell_integration::apply_in_background(initial_config.folder_context_menu, initial_language);
     let initial_root = std::env::args_os().nth(1).map(PathBuf::from);
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -49,12 +49,29 @@ fn main() {
             register_keybindings(cx);
 
             let bounds = Bounds::centered(None, size(px(1280.), px(800.)), cx);
+            // Let AppKit own the macOS title bar; other platforms keep find+'s custom chrome.
+            let platform_options = if cfg!(target_os = "macos") {
+                WindowOptions {
+                    titlebar: Some(TitlebarOptions {
+                        title: None,
+                        appears_transparent: false,
+                        traffic_light_position: None,
+                    }),
+                    app_owns_titlebar_drag: false,
+                    window_decorations: Some(WindowDecorations::Server),
+                    ..WindowOptions::default()
+                }
+            } else {
+                WindowOptions {
+                    window_decorations: Some(WindowDecorations::Client),
+                    ..TitleBar::window_options()
+                }
+            };
             let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(900.), px(600.))),
-                window_decorations: Some(WindowDecorations::Client),
                 app_id: Some("com.findplus.desktop".to_owned()),
-                ..TitleBar::window_options()
+                ..platform_options
             };
             if let Some(titlebar) = &mut options.titlebar {
                 titlebar.title = Some(i18n::APP_TITLE.into());

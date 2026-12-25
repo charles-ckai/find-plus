@@ -1,8 +1,8 @@
 //! Runtime capability discovery without invoking user content.
 
 use std::path::PathBuf;
-use std::process::Command;
 
+use crate::process::hidden_command;
 use crate::runtime_paths::{configured_executable, pdfium_library};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,18 +26,47 @@ pub struct RuntimeCapabilities {
 }
 
 impl RuntimeCapabilities {
+    /// Detects capabilities without starting external engine processes.
+    pub fn detect_local() -> Self {
+        let tesseract = configured_executable("FIND_PLUS_TESSERACT", "tesseract");
+        let ffmpeg = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
+        Self {
+            pdf_renderer: detect_pdfium(),
+            office_converter: built_in_office_status(),
+            ocr: detect_executable_local(
+                "Tesseract OCR",
+                &tesseract,
+                "image and scanned-page text recognition",
+            ),
+            media: detect_executable_local(
+                "FFmpeg",
+                &ffmpeg,
+                "media probe, decode, subtitles, and keyframes",
+            ),
+            visual_model: detect_model_asset(
+                "Visual embedding model",
+                "FIND_PLUS_VISUAL_MODEL",
+                "siglip2/vision_model_int8.onnx",
+            ),
+            audio_model: detect_model_asset(
+                "Audio embedding model",
+                "FIND_PLUS_AUDIO_MODEL",
+                "clap/audio_model_quantized.onnx",
+            ),
+            speech_model: detect_model_asset(
+                "Speech recognition model",
+                "FIND_PLUS_SPEECH_MODEL",
+                "ggml-base.bin",
+            ),
+        }
+    }
+
     pub fn detect() -> Self {
         let tesseract = configured_executable("FIND_PLUS_TESSERACT", "tesseract");
         let ffmpeg = configured_executable("FIND_PLUS_FFMPEG", "ffmpeg");
         Self {
             pdf_renderer: detect_pdfium(),
-            office_converter: EngineStatus {
-                name: "Built-in Office parser",
-                available: true,
-                version: None,
-                detail: "Word, PowerPoint, Excel, and Access are built in; Project uses a separate helper"
-                    .to_owned(),
-            },
+            office_converter: built_in_office_status(),
             ocr: detect_version(
                 "Tesseract OCR",
                 &tesseract,
@@ -69,6 +98,29 @@ impl RuntimeCapabilities {
     }
 }
 
+fn built_in_office_status() -> EngineStatus {
+    EngineStatus {
+        name: "Built-in Office parser",
+        available: true,
+        version: None,
+        detail: "Word, PowerPoint, Excel, and Access are built in; Project uses a separate helper"
+            .to_owned(),
+    }
+}
+
+fn detect_executable_local(
+    name: &'static str,
+    executable: &std::path::Path,
+    purpose: &str,
+) -> EngineStatus {
+    EngineStatus {
+        name,
+        available: executable.is_file(),
+        version: None,
+        detail: purpose.to_owned(),
+    }
+}
+
 fn detect_pdfium() -> EngineStatus {
     match pdfium_library() {
         Some(path) => EngineStatus {
@@ -92,7 +144,7 @@ fn detect_version(
     args: &[&str],
     purpose: &str,
 ) -> EngineStatus {
-    match Command::new(executable).args(args).output() {
+    match hidden_command(executable).args(args).output() {
         Ok(output) if output.status.success() => {
             let stdout = String::from_utf8_lossy(&output.stdout);
             let stderr = String::from_utf8_lossy(&output.stderr);

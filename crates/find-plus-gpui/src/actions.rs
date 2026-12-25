@@ -20,6 +20,7 @@ actions!(
         ClearIndex,
         CopySelection,
         SelectAllViewer,
+        ActivateExplorerItem,
     ]
 );
 
@@ -45,5 +46,6 @@ pub fn register_keybindings(cx: &mut gpui_kit::App) {
         gpui_kit::KeyBinding::new("ctrl-c", CopySelection, Some("TextView")),
         gpui_kit::KeyBinding::new("cmd-a", SelectAllViewer, Some("DocumentViewer")),
         gpui_kit::KeyBinding::new("ctrl-a", SelectAllViewer, Some("DocumentViewer")),
+        gpui_kit::KeyBinding::new("enter", ActivateExplorerItem, Some("Tree")),
     ]);
 }

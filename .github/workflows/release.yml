@@ -92,6 +92,10 @@ jobs:
       - name: Build release
         run: cargo build --release --locked -p find-plus-gpui -p find-plus-project-helper --target ${{ matrix.target }}
 
+      - name: Build Windows shell extension
+        if: matrix.platform == 'windows'
+        run: cargo build --release --locked -p find-plus-shell --target ${{ matrix.target }}
+
       - name: Generate license and source notices
         shell: bash
         run: |

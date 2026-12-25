@@ -50,6 +50,7 @@ impl Scanner for TextScanner {
                 source: PageSource::TextLayer,
                 table: None,
             }],
+            outline: Vec::new(),
             media_segments: Vec::new(),
         }))
     }
