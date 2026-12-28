@@ -3,7 +3,10 @@ use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, WIN32_ERROR,
+};
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
     REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW,
@@ -18,7 +21,6 @@ const CONTEXT_MENU_DLL: &str = "find_plus_shell.dll";
 const CONTEXT_MENU_PACKAGE: &str = "find-plus-shell.msix";
 const CONTEXT_MENU_MANIFEST: &str = "AppxManifest.xml";
 const CONTEXT_MENU_PACKAGE_NAME: &str = "FindPlus.Desktop";
-const CONTEXT_MENU_CLSID: &str = "{63C58E48-6D45-49A7-9B4F-39D76C75C2A1}";
 const CONTEXT_MENU_CLSID_KEY: &str =
     r"Software\Classes\CLSID\{63C58E48-6D45-49A7-9B4F-39D76C75C2A1}";
 const CONTEXT_MENU_VERBS: [(&str, &str); 3] = [
@@ -35,19 +37,12 @@ const CONTEXT_MENU_VERBS: [(&str, &str); 3] = [
 
 /// Registers the folder context-menu entries for the current user.
 pub fn install(executable: &Path, label: &str, description: &str) -> Result<(), String> {
+    // Older builds registered an in-proc COM handler here. Removing it prevents
+    // a stale per-user CLSID from shadowing the package COM server.
+    delete_registry_tree(CONTEXT_MENU_CLSID_KEY)?;
     write_menu_metadata(executable, label, description)?;
-    if activate_sparse_package(executable) {
-        remove_classic_registry()?;
-        notify_shell_changed();
-        return Ok(());
-    }
-
-    let shell_dll = executable.with_file_name(CONTEXT_MENU_DLL);
-    if shell_dll.is_file() {
-        install_com(executable, &shell_dll, label)
-    } else {
-        install_command_fallback(executable, label)
-    }
+    let _ = activate_sparse_package(executable);
+    install_classic_commands(executable, label)
 }
 
 /// Removes all per-user folder context-menu registrations for find+.
@@ -68,23 +63,6 @@ pub fn uninstall() -> Result<(), String> {
     }
 }
 
-fn install_com(executable: &Path, shell_dll: &Path, label: &str) -> Result<(), String> {
-    let executable_text = executable.to_string_lossy();
-    let icon = format!("{executable_text},0");
-    install_com_class(shell_dll)?;
-
-    for (verb, _) in CONTEXT_MENU_VERBS {
-        delete_registry_tree(verb)?;
-        write_registry_string(verb, "", label)?;
-        write_registry_string(verb, "MUIVerb", label)?;
-        write_registry_string(verb, "NeverDefault", "")?;
-        write_registry_string(verb, "Icon", &icon)?;
-        write_registry_string(verb, "ExplorerCommandHandler", CONTEXT_MENU_CLSID)?;
-    }
-    notify_shell_changed();
-    Ok(())
-}
-
 fn write_menu_metadata(executable: &Path, label: &str, description: &str) -> Result<(), String> {
     let executable_text = executable.to_string_lossy();
     let icon = format!("{executable_text},0");
@@ -95,35 +73,10 @@ fn write_menu_metadata(executable: &Path, label: &str, description: &str) -> Res
     write_registry_dword(CONTEXT_MENU_CONFIG_KEY, "Enabled", 1)
 }
 
-fn install_com_class(shell_dll: &Path) -> Result<(), String> {
-    delete_registry_tree(CONTEXT_MENU_CLSID_KEY)?;
-    write_registry_string(CONTEXT_MENU_CLSID_KEY, "", "find+ folder context menu")?;
-    let inproc_key = format!(r"{CONTEXT_MENU_CLSID_KEY}\InprocServer32");
-    write_registry_string(&inproc_key, "", &shell_dll.to_string_lossy())?;
-    write_registry_string(&inproc_key, "ThreadingModel", "Apartment")
-}
-
-fn remove_classic_registry() -> Result<(), String> {
-    let mut first_error = None;
-    for key in std::iter::once(CONTEXT_MENU_CLSID_KEY)
-        .chain(CONTEXT_MENU_VERBS.into_iter().map(|(verb, _)| verb))
-    {
-        if let Err(error) = delete_registry_tree(key) {
-            first_error.get_or_insert(error);
-        }
-    }
-    match first_error {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
-}
-
-fn install_command_fallback(executable: &Path, label: &str) -> Result<(), String> {
+fn install_classic_commands(executable: &Path, label: &str) -> Result<(), String> {
     let executable_text = executable.to_string_lossy();
     let quoted_executable = format!("\"{executable_text}\"");
     let icon = format!("{quoted_executable},0");
-    delete_registry_tree(CONTEXT_MENU_CONFIG_KEY)?;
-    delete_registry_tree(CONTEXT_MENU_CLSID_KEY)?;
 
     for (verb, placeholder) in CONTEXT_MENU_VERBS {
         delete_registry_tree(verb)?;
@@ -141,6 +94,9 @@ fn install_command_fallback(executable: &Path, label: &str) -> Result<(), String
 }
 
 fn activate_sparse_package(executable: &Path) -> bool {
+    if has_package_identity() {
+        return true;
+    }
     if windows_build_number().unwrap_or(0) < 22_000
         || !executable.with_file_name(CONTEXT_MENU_DLL).is_file()
     {
@@ -153,7 +109,7 @@ fn activate_sparse_package(executable: &Path) -> bool {
             return false;
         };
         let command = package_registration_command(
-            "Add-AppxPackage -Path $env:FIND_PLUS_SHELL_PACKAGE -ExternalLocation $env:FIND_PLUS_SHELL_LOCATION",
+            "Add-AppxPackage -Path $env:FIND_PLUS_SHELL_PACKAGE -ExternalLocation $env:FIND_PLUS_SHELL_LOCATION -ForceUpdateFromAnyVersion -ForceApplicationShutdown",
         );
         if run_powershell(
             &command,
@@ -169,7 +125,7 @@ fn activate_sparse_package(executable: &Path) -> bool {
     let manifest = executable.with_file_name(CONTEXT_MENU_MANIFEST);
     if manifest.is_file() {
         let command = package_registration_command(
-            "Add-AppxPackage -Path $env:FIND_PLUS_SHELL_MANIFEST -Register",
+            "Add-AppxPackage -Path $env:FIND_PLUS_SHELL_MANIFEST -Register -ForceUpdateFromAnyVersion -ForceApplicationShutdown",
         );
         return run_powershell(
             &command,
@@ -180,9 +136,17 @@ fn activate_sparse_package(executable: &Path) -> bool {
     false
 }
 
+fn has_package_identity() -> bool {
+    let mut package_full_name_length = 0u32;
+    // SAFETY: the length pointer is valid for writes, and passing None asks
+    // Windows for the required buffer size without writing package data.
+    let status = unsafe { GetCurrentPackageFullName(&mut package_full_name_length, None) };
+    status == ERROR_INSUFFICIENT_BUFFER
+}
+
 fn package_registration_command(install_command: &str) -> String {
     format!(
-        "$ErrorActionPreference = 'Stop'; if (-not (Get-AppxPackage -Name '{CONTEXT_MENU_PACKAGE_NAME}' -ErrorAction SilentlyContinue)) {{ {install_command} }}"
+        "$ErrorActionPreference = 'Stop'; $p = Get-AppxPackage -Name '{CONTEXT_MENU_PACKAGE_NAME}' -ErrorAction SilentlyContinue; if ($p -and [string]$p.Status -ne 'Ok') {{ $p | Remove-AppxPackage -ErrorAction SilentlyContinue; $p = $null }}; if (-not $p) {{ {install_command} }}"
     )
 }
 

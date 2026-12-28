@@ -679,3 +679,17 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod manifest_tests {
+    const WINDOWS_MANIFEST: &str = include_str!("../../../packaging/windows/AppxManifest.xml");
+
+    #[test]
+    fn windows_sparse_package_manifest_keeps_valid_identity_and_target() {
+        assert!(WINDOWS_MANIFEST.starts_with("<?xml version=\"1.0\""));
+        assert!(WINDOWS_MANIFEST.contains("Publisher=\"CN=FindPlus\""));
+        assert!(WINDOWS_MANIFEST.contains("MinVersion=\"10.0.22000.0\""));
+        assert!(WINDOWS_MANIFEST.contains("windows.fileExplorerContextMenus"));
+        assert!(WINDOWS_MANIFEST.contains("desktop10:ItemType Type=\"Drive\""));
+    }
+}

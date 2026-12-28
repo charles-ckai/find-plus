@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_Ole",
     "Win32_System_Registry",

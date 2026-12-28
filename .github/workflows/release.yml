@@ -138,6 +138,12 @@ jobs:
         shell: pwsh
         env:
           PACKAGE_VERSION: ${{ github.event.release.tag_name || github.event.inputs.release_tag || github.sha }}
+          FIND_PLUS_STORE_PACKAGE_NAME: "${{ vars.FIND_PLUS_STORE_PACKAGE_NAME || secrets.FIND_PLUS_STORE_PACKAGE_NAME }}"
+          FIND_PLUS_STORE_PUBLISHER: "${{ vars.FIND_PLUS_STORE_PUBLISHER || secrets.FIND_PLUS_STORE_PUBLISHER }}"
+          FIND_PLUS_STORE_PUBLISHER_DISPLAY_NAME: "${{ vars.FIND_PLUS_STORE_PUBLISHER_DISPLAY_NAME }}"
+          FIND_PLUS_STORE_DISPLAY_NAME: "${{ vars.FIND_PLUS_STORE_DISPLAY_NAME }}"
+          FIND_PLUS_STORE_DESCRIPTION: "${{ vars.FIND_PLUS_STORE_DESCRIPTION }}"
+          FIND_PLUS_STORE_VERSION: "${{ vars.FIND_PLUS_STORE_VERSION }}"
         run: |
           ./scripts/package-release.ps1 `
             -TargetTriple "${{ matrix.target }}" `
@@ -154,6 +160,10 @@ jobs:
             dist/release/*.tar.gz.sha256
             dist/release/*.zip
             dist/release/*.zip.sha256
+            dist/release/*.msix
+            dist/release/*.msix.sha256
+            dist/release/*.msixupload
+            dist/release/*.msixupload.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -175,7 +185,7 @@ jobs:
       - name: Generate checksums
         working-directory: release-assets
         run: |
-          find . -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" \) \
+          find . -maxdepth 1 -type f \( -name "*.tar.gz" -o -name "*.zip" -o -name "*.msix" -o -name "*.msixupload" \) \
             -printf "%f\n" \
             | sort \
             | xargs -r sha256sum > SHA256SUMS.txt

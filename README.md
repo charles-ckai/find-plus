@@ -72,7 +72,7 @@ Windows x64 运行时由 [`runtime/windows-x64/download-runtime.ps1`](runtime/wi
 
 “使用 find+ 打开”默认开启，可在“设置 → 文件浏览器”中关闭或重新开启；关闭后立即移除当前用户范围内的菜单入口。
 
-- Windows Explorer：通过原生 `IExplorerCommand` 组件注册目录、磁盘和目录空白处菜单。Windows 11 使用稀疏包清单进入新式右键菜单；已签名 `find-plus-shell.msix`、开发者模式清单注册或经典 `ExplorerCommandHandler` 回退会按可用性自动选择。
+- Windows Explorer：经典菜单始终通过标准 `command` 注册，保证“显示更多选项”可用；Windows 11 新式菜单通过稀疏包清单 + 原生 `IExplorerCommand` 组件注册，在提供已签名 `find-plus-shell.msix` 或开发者模式清单注册成功后自动启用。
 - macOS Finder：注册接收文件夹的 Quick Action。
 - Linux：安装 Nautilus 脚本、Nemo Action 和 Dolphin Service Menu。
 
@@ -94,10 +94,12 @@ GPUI 无头 UI 测试位于 [`tests/ui.rs`](crates/find-plus-gpui/tests/ui.rs)�
 
 ## 发行包
 
-[`release.yml`](.github/workflows/release.yml) 在 GitHub Release 发布后构建并上传四个发行包：
+[`release.yml`](.github/workflows/release.yml) 在 GitHub Release 发布后构建并上传以下发行包：
 
 - `find-plus-<version>-linux-x64.tar.gz`
 - `find-plus-<version>-windows-x64.zip`
+- `find-plus-<version>-windows-x64.msix`
+- `find-plus-<version>-windows-x64.msixupload`
 - `find-plus-<version>-macos-arm64.zip`
 - `find-plus-<version>-macos-x64.zip`
 
@@ -135,8 +137,39 @@ Windows 包默认未签名，代码签名需要后续接入证书 secrets 和 `s
 `AppxManifest.xml` 和 `Assets/`，可在开发者模式下注册 Windows 11 稀疏包；打包前将
 已签名的 `find-plus-shell.msix` 放到 Windows release 输出目录，或通过
 `FIND_PLUS_SHELL_MSIX` 指定路径，会把该包一并打入发行包并自动启用 Windows 11 新式右键菜单。
+Windows 11 不允许无签名包进入新式一级菜单，因此未启用开发者模式且未提供签名包时，只会保留经典菜单入口。
 Windows 可执行文件嵌入应用图标和版本资源，Release 构建使用 Windows GUI
 子系统，不显示控制台窗口。
+
+Microsoft Store 使用独立的完整包清单
+[`packaging/windows/StoreAppxManifest.xml`](packaging/windows/StoreAppxManifest.xml)，
+由 `scripts/package-msix.ps1` 调用 Windows SDK 的 `MakeAppx.exe` 生成。`.msixupload`
+是 Partner Center 推荐的上传文件，内部只包含同版本的 `.msix`；两个文件在提交前保持
+未签名，由 Microsoft Store 认证后统一重签名，不应作为直接旁加载安装包分发。完整包
+包含应用、Project helper、`find_plus_shell.dll`、Windows 运行时、第三方声明和 LGPL
+helper 源码包，目标为 Windows 10 2004 及以上 x64，Windows 11 新式右键菜单随包清单
+直接注册。模型权重仍由设置页按需下载。
+
+Partner Center 的包身份与显示信息必须在仓库 Variables（包名和发布者也可使用
+Secrets）或本地环境变量中配置：
+
+```text
+FIND_PLUS_STORE_PACKAGE_NAME
+FIND_PLUS_STORE_PUBLISHER
+FIND_PLUS_STORE_PUBLISHER_DISPLAY_NAME
+FIND_PLUS_STORE_DISPLAY_NAME
+FIND_PLUS_STORE_DESCRIPTION
+FIND_PLUS_STORE_VERSION
+```
+
+`Identity/Name`、`Identity/Publisher` 和 `Properties/PublisherDisplayName` 必须与
+Partner Center 应用标识页逐字符一致。未配置时脚本使用
+`FindPlus.Desktop`、`CN=FindPlus` 和 `find+` 作为本地开发默认值。包版本默认取发布
+标签的前三段并补 `.0`；Microsoft Store 要求首段大于 `0` 且构建时第四段为 `0`，
+因此 `0.x` 或非数字标签需通过 `FIND_PLUS_STORE_VERSION` 显式指定。
+Partner Center 提交仍需提供隐私政策，并为 `runFullTrust` 受限能力填写桌面应用用途说明。
+Windows CI 需要包含 `MakeAppx.exe` 的 Windows SDK 10.0.22621 或更新版本；本地只需
+打便携包时可给 `package-release.ps1` 传入 `-SkipMsix`。
 
 ## 本地运行时
 
