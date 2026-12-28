@@ -183,8 +183,92 @@ fn explorer_expands_folders_and_opens_files_from_the_keyboard(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn active_search_exposes_a_labeled_stop_button_that_cancels_it(cx: &mut TestAppContext) {
+fn explorer_loads_folders_only_as_they_are_expanded(cx: &mut TestAppContext) {
     let _test_guard = ui_test_lock();
+    let workspace_directory = tempdir().expect("workspace");
+    std::fs::create_dir_all(workspace_directory.path().join("src/nested"))
+        .expect("create nested folder");
+    std::fs::create_dir(workspace_directory.path().join("empty")).expect("create empty folder");
+    std::fs::write(workspace_directory.path().join("notes.txt"), "root").expect("write root file");
+    std::fs::write(
+        workspace_directory.path().join("src/nested/child.txt"),
+        "nested",
+    )
+    .expect("write nested file");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        register_keybindings(cx);
+    });
+    let (handle, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+        )
+        .expect("open window")
+    });
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
+        });
+    });
+
+    cx.read(|cx| {
+        assert_eq!(
+            workspace
+                .read(cx)
+                .explorer_loaded_directory_count_for_test(),
+            1
+        );
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("activity-explorer", cx);
+        window.render_frame(cx);
+        assert!(window.find("explorer/folder/empty").visible());
+        assert!(window.find("explorer/folder/src").visible());
+        assert!(window.try_find("explorer/folder/src/nested").is_none());
+        assert!(window.try_find("explorer-src/nested/child.txt").is_none());
+
+        window.click("explorer/folder/src", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            workspace
+                .read(cx)
+                .explorer_loaded_directory_count_for_test(),
+            2
+        );
+        assert!(window.find("explorer/folder/src/nested").visible());
+        assert!(window.try_find("explorer-src/nested/child.txt").is_none());
+
+        window.click("explorer/folder/src/nested", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            workspace
+                .read(cx)
+                .explorer_loaded_directory_count_for_test(),
+            3
+        );
+        assert!(window.find("explorer-src/nested/child.txt").visible());
+    })
+    .expect("lazy-load explorer folders");
+}
+
+#[gpui_kit::test]
+#[expect(
+    clippy::await_holding_lock,
+    reason = "GPUI localization is process-global, so this async UI test must own the serial test lock for its full lifecycle"
+)]
+async fn stopping_search_preserves_results_until_a_new_search_starts(cx: &mut TestAppContext) {
+    let _test_guard = ui_test_lock();
+    cx.executor().allow_parking();
     let workspace_directory = tempdir().expect("workspace");
     std::fs::write(workspace_directory.path().join("notes.txt"), "needle\n").expect("write source");
 
@@ -221,16 +305,44 @@ fn active_search_exposes_a_labeled_stop_button_that_cancels_it(cx: &mut TestAppC
         window.click("query-input", cx);
         window.input("needle", cx);
         window.press("enter", cx);
+    })
+    .expect("start first search");
 
+    cx.wait_for(handle, Duration::from_secs(5), |window, _| {
+        window.try_find("result-file-notes.txt").is_some()
+            && window.try_find("cancel-search").is_none()
+    })
+    .await;
+
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_search_running_for_test(cx);
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("result-file-notes.txt").visible());
         let stop = window.find("cancel-search");
         assert!(stop.visible());
         assert_eq!(stop.label(), Some("停止搜索"));
         window.click("cancel-search", cx);
+        window.render_frame(cx);
 
         assert!(window.try_find("cancel-search").is_none());
         assert!(window.find("run-search").visible());
+        assert!(window.find("result-file-notes.txt").visible());
+
+        window.click("run-search", cx);
+        window.render_frame(cx);
+        assert!(window.find("cancel-search").visible());
+        assert!(window.try_find("result-file-notes.txt").is_none());
     })
-    .expect("show and activate the stop-search button");
+    .expect("preserve results while stopping and clear them when searching restarts");
+
+    cx.wait_for(handle, Duration::from_secs(5), |window, _| {
+        window.try_find("result-file-notes.txt").is_some()
+    })
+    .await;
 }
 
 #[gpui_kit::test]
@@ -705,6 +817,13 @@ async fn pdf_pages_scroll_continuously_and_navigation_can_hide_and_reopen(cx: &m
     );
 
     cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("rendered-page-image-linked.pdf-2")
+                .is_some_and(|image| image.visible()),
+            "PDF page 2 should be rendered before zooming"
+        );
         window.set_modifiers(Modifiers::control());
         window.scroll(
             "page-viewer-linked.pdf",
@@ -712,6 +831,19 @@ async fn pdf_pages_scroll_continuously_and_navigation_can_hide_and_reopen(cx: &m
             cx,
         );
         window.set_modifiers(Modifiers::none());
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("rendered-page-image-linked.pdf-2")
+                .is_some_and(|image| image.visible()),
+            "zooming must keep the rendered page visible while the new DPI renders"
+        );
+        assert!(
+            window
+                .try_find("page-render-placeholder-linked.pdf-2")
+                .is_none(),
+            "zooming must not replace the rendered page with a loading placeholder"
+        );
     })
     .expect("zoom PDF in with Ctrl and mouse wheel");
     let zoom_in = cx

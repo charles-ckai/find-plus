@@ -33,7 +33,10 @@ pub use config::{
     SpeechLanguage, ThemePreference, UnsupportedRecognitionLanguage, app_data_dir, config_path,
     model_data_dir,
 };
-pub use discovery::{DiscoveredFile, DiscoveryError, discover_supported_files};
+pub use discovery::{
+    DiscoveredDirectoryEntry, DiscoveredFile, DiscoveryError, discover_directory_entries,
+    discover_supported_files,
+};
 pub use event::{SearchError, SearchEvent, SearchSession, SearchStats};
 pub use formats::{FORMATS, FormatDefinition, FormatFamily, FormatInfo, FormatRegistry};
 pub use index::{IndexError, IndexStats, SyncReport, WorkspaceIndex, workspace_index_path};

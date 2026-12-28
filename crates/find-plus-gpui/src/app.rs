@@ -12,16 +12,17 @@ use std::time::{Duration, Instant};
 use find_plus_core::{
     AppConfig, ClipboardBundle, ClipboardContentKind, ClipboardError, ClipboardImage,
     ClipboardTable, ClipboardTextBody, ClipboardTextParagraph, ClipboardTextRun, CompiledQuery,
-    DiscoveredFile, DocumentHeading, DocumentId, DocumentPage, ExtractedDocument, FileMatch,
-    HighlightSpan, IndexError, IndexStats, Match, MatchLocation, MatchMode, OcrLanguage,
-    PageLinkTarget, PageObjectBounds, PageObjectContent, PageObjectPage, PageSource,
-    PersistentVectorIndex, QueryId, QueryMedia, RgbaColor, RuntimeCapabilities, ScannerRegistry,
-    SearchConfig, SearchEvent, SearchKind, SearchQuery, SearchSession, SearchStats,
-    SensitiveFilePolicy, SpeechLanguage, SyncReport, TableBorder, TableCell, TableCellKind,
-    TableCellStyle, TableHorizontalAlignment, TablePage, TableSelection, TableVerticalAlignment,
-    ViewerKind, WorkspaceIndex, app_data_dir, config_path, discover_supported_files,
-    extract_office_page_objects, extract_pdf_page_objects, render_office_page, render_pdf_page,
-    search_semantic_visual, search_similar_audio, search_similar_images, workspace_index_path,
+    DiscoveredDirectoryEntry, DiscoveredFile, DocumentHeading, DocumentId, DocumentPage,
+    ExtractedDocument, FileMatch, HighlightSpan, IndexError, IndexStats, Match, MatchLocation,
+    MatchMode, OcrLanguage, PageLinkTarget, PageObjectBounds, PageObjectContent, PageObjectPage,
+    PageSource, PersistentVectorIndex, QueryId, QueryMedia, RgbaColor, RuntimeCapabilities,
+    ScannerRegistry, SearchConfig, SearchEvent, SearchKind, SearchQuery, SearchSession,
+    SearchStats, SensitiveFilePolicy, SpeechLanguage, SyncReport, TableBorder, TableCell,
+    TableCellKind, TableCellStyle, TableHorizontalAlignment, TablePage, TableSelection,
+    TableVerticalAlignment, ViewerKind, WorkspaceIndex, app_data_dir, config_path,
+    discover_directory_entries, discover_supported_files, extract_office_page_objects,
+    extract_pdf_page_objects, render_office_page, render_pdf_page, search_semantic_visual,
+    search_similar_audio, search_similar_images, workspace_index_path,
 };
 use gpui_kit::base::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::base::{ElementExt as _, InteractiveElementExt as _, StyledExt as _};
@@ -49,7 +50,7 @@ use gpui_kit::{
         spinner::Spinner,
         switch::Switch,
         tooltip::Tooltip,
-        tree::{Tree, TreeItem, TreeState},
+        tree::{Tree, TreeEvent, TreeItem, TreeState},
         v_virtual_list,
     },
     container_query, div, img, point,
@@ -93,7 +94,7 @@ use crate::viewer::text::{
     render_inline_highlight_text, render_line_matches, render_syntax_line, search_spans_snapshot,
     syntax_color, syntax_snapshot, text_display_content, text_view_should_chunk,
 };
-use crate::workspace_tree::{WorkspaceTree, normalize_relative_path, workspace_tree};
+use crate::workspace_tree::{normalize_relative_path, workspace_tree};
 
 type FileBatchReceiver = Receiver<Result<Vec<FileMatch>, String>>;
 type QueryBatchReceiver = Option<(QueryId, FileBatchReceiver)>;
@@ -409,10 +410,11 @@ pub struct Workspace {
     config_save_generation: Arc<AtomicU64>,
     config_save_lock: Arc<Mutex<()>>,
     capabilities: RuntimeCapabilities,
-    explorer_files: Arc<Vec<DiscoveredFile>>,
+    explorer_directories: BTreeMap<String, Vec<DiscoveredDirectoryEntry>>,
+    explorer_expanded: BTreeSet<String>,
     explorer_file_index: Arc<BTreeMap<String, DiscoveredFile>>,
     explorer_tree: Entity<TreeState>,
-    explorer_receiver: Option<Receiver<Vec<DiscoveredFile>>>,
+    _scope_picker_task: Option<Task<()>>,
     index_poll_active: bool,
     index_phase: IndexPhase,
     index_receiver: Option<IndexTaskReceiver>,
@@ -481,6 +483,13 @@ impl Workspace {
                     this.start_search(window, cx);
                 }
             });
+        let explorer_subscription = cx.subscribe_in(
+            &explorer_tree,
+            window,
+            |this, _, event: &TreeEvent, window, cx| {
+                this.handle_explorer_tree_event(event, window, cx);
+            },
+        );
         let bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
             let maximized = matches!(
                 window.window_bounds(),
@@ -554,10 +563,11 @@ impl Workspace {
             config_save_generation: Arc::new(AtomicU64::new(0)),
             config_save_lock: Arc::new(Mutex::new(())),
             capabilities: RuntimeCapabilities::detect_local(),
-            explorer_files: Arc::new(Vec::new()),
+            explorer_directories: BTreeMap::new(),
+            explorer_expanded: BTreeSet::new(),
             explorer_file_index: Arc::new(BTreeMap::new()),
             explorer_tree,
-            explorer_receiver: None,
+            _scope_picker_task: None,
             index_poll_active: false,
             index_phase: IndexPhase::NotBuilt,
             index_receiver: None,
@@ -582,7 +592,11 @@ impl Workspace {
             pending_model_search: None,
             folder_task: None,
             pending_search_after_open: false,
-            _subscriptions: vec![query_subscription, bounds_subscription],
+            _subscriptions: vec![
+                query_subscription,
+                explorer_subscription,
+                bounds_subscription,
+            ],
             _poll_task: None,
             _index_task: None,
         };
@@ -668,6 +682,17 @@ impl Workspace {
     #[cfg(feature = "test-support")]
     pub fn tab_count_for_test(&self) -> usize {
         self.tabs.len()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn set_search_running_for_test(&mut self, cx: &mut Context<Self>) {
+        self.phase = SearchPhase::Running;
+        cx.notify();
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn explorer_loaded_directory_count_for_test(&self) -> usize {
+        self.explorer_directories.len()
     }
 
     #[cfg(feature = "test-support")]
@@ -759,33 +784,10 @@ impl Workspace {
 
     /// Opens a workspace path without invoking the native picker.
     pub fn open_workspace_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        #[cfg(feature = "test-support")]
-        {
-            let explorer_files = discover_supported_files(&path, 5000).unwrap_or_default();
-            self.apply_workspace_path(path, explorer_files, cx);
-        }
-        #[cfg(not(feature = "test-support"))]
-        {
-            self.apply_workspace_path(path.clone(), Vec::new(), cx);
-            let (sender, receiver) = std::sync::mpsc::channel();
-            std::thread::Builder::new()
-                .name("find-plus-workspace-discovery".to_owned())
-                .spawn(move || {
-                    let files = discover_supported_files(&path, 5000).unwrap_or_default();
-                    let _ = sender.send(files);
-                })
-                .ok();
-            self.explorer_receiver = Some(receiver);
-            self.spawn_index_poll(cx);
-        }
+        self.apply_workspace_path(path, cx);
     }
 
-    fn apply_workspace_path(
-        &mut self,
-        path: PathBuf,
-        explorer_files: Vec<DiscoveredFile>,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_workspace_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.cancel_active_search();
         self.stop_media_playback();
         self.document_load_requests.clear();
@@ -801,8 +803,8 @@ impl Workspace {
         }
         self.index_search_receiver = None;
         self.index_phase = IndexPhase::NotBuilt;
-        self.explorer_receiver = None;
-        self.set_explorer_files(explorer_files, cx);
+        self._scope_picker_task = None;
+        self.reset_explorer(cx);
         self.reset_results();
         self.screen = Screen::Search;
         self.sidebar_visible = true;
@@ -811,22 +813,75 @@ impl Workspace {
         cx.notify();
     }
 
-    fn set_explorer_files(&mut self, files: Vec<DiscoveredFile>, cx: &mut Context<Self>) {
-        let tree = workspace_tree(&files);
-        let file_index = files
-            .iter()
-            .map(|file| {
-                (
+    fn reset_explorer(&mut self, cx: &mut Context<Self>) {
+        self.explorer_directories.clear();
+        self.explorer_expanded.clear();
+        self.explorer_file_index = Arc::new(BTreeMap::new());
+        self.load_explorer_directory("");
+        self.rebuild_explorer_tree(cx);
+    }
+
+    fn load_explorer_directory(&mut self, relative_path: &str) {
+        let Some(root) = self.root.as_deref() else {
+            return;
+        };
+        let entries =
+            discover_directory_entries(root, Path::new(relative_path)).unwrap_or_default();
+        let file_index = Arc::make_mut(&mut self.explorer_file_index);
+        for entry in &entries {
+            if let DiscoveredDirectoryEntry::File(file) = entry {
+                file_index.insert(
                     explorer_file_id(&normalize_relative_path(&file.relative_path)),
                     file.clone(),
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        let items = explorer_tree_items(&tree);
-        self.explorer_files = Arc::new(files);
-        self.explorer_file_index = Arc::new(file_index);
-        self.explorer_tree
-            .update(cx, |tree, cx| tree.set_items(items, cx));
+                );
+            }
+        }
+        self.explorer_directories
+            .insert(relative_path.to_owned(), entries);
+    }
+
+    fn handle_explorer_tree_event(
+        &mut self,
+        event: &TreeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TreeEvent::Expanded(id) => {
+                let Some(relative_path) = explorer_folder_relative_path(id.as_str()) else {
+                    return;
+                };
+                let relative_path = relative_path.to_owned();
+                let needs_load = !self.explorer_directories.contains_key(&relative_path);
+                self.explorer_expanded.insert(relative_path.clone());
+                if needs_load {
+                    self.load_explorer_directory(&relative_path);
+                    cx.defer_in(window, |this, _, cx| this.rebuild_explorer_tree(cx));
+                }
+            }
+            TreeEvent::Collapsed(id) => {
+                if let Some(relative_path) = explorer_folder_relative_path(id.as_str()) {
+                    self.explorer_expanded.remove(relative_path);
+                }
+            }
+        }
+    }
+
+    fn rebuild_explorer_tree(&mut self, cx: &mut Context<Self>) {
+        let selected_id = self
+            .explorer_tree
+            .read(cx)
+            .selected_item()
+            .map(|item| item.id.clone());
+        let items = explorer_tree_items(&self.explorer_directories, &self.explorer_expanded);
+        self.explorer_tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+            if let Some(selected_id) = selected_id
+                && let Some(selected_ix) = tree.index_of(&selected_id)
+            {
+                tree.set_selected_index(Some(selected_ix), cx);
+            }
+        });
     }
 
     fn prompt_open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -851,18 +906,8 @@ impl Workspace {
                 });
                 return;
             };
-            let scan_path = path.clone();
-            let (sender, receiver) = std::sync::mpsc::channel();
-            std::thread::Builder::new()
-                .name("find-plus-workspace-discovery".to_owned())
-                .spawn(move || {
-                    let files = discover_supported_files(&scan_path, 5000).unwrap_or_default();
-                    let _ = sender.send(files);
-                })
-                .ok();
             let _ = this.update_in(cx, |this, window, cx| {
-                this.apply_workspace_path(path, Vec::new(), cx);
-                this.explorer_receiver = Some(receiver);
+                this.apply_workspace_path(path, cx);
                 this.spawn_index_poll(cx);
                 if this.pending_search_after_open {
                     this.pending_search_after_open = false;
@@ -884,7 +929,6 @@ impl Workspace {
     fn cancel_search(&mut self, _: &CancelSearch, _window: &mut Window, cx: &mut Context<Self>) {
         if self.is_searching() {
             self.cancel_active_search();
-            self.reset_results();
             self.phase = SearchPhase::Cancelled;
             cx.notify();
         }
@@ -2359,23 +2403,6 @@ impl Workspace {
     fn drain_index_events(&mut self, cx: &mut Context<Self>) -> bool {
         let mut pending = false;
         let mut changed = false;
-        let explorer_update = self
-            .explorer_receiver
-            .as_ref()
-            .map(|receiver| receiver.try_recv());
-        match explorer_update {
-            Some(Ok(files)) => {
-                self.explorer_receiver = None;
-                self.set_explorer_files(files, cx);
-                changed = true;
-            }
-            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => pending = true,
-            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
-                self.explorer_receiver = None;
-                changed = true;
-            }
-            None => {}
-        }
         if let Some(receiver) = &self.index_receiver {
             match receiver.try_recv() {
                 Ok(IndexTaskOutcome::Ready(stats)) => {
@@ -2447,7 +2474,7 @@ impl Workspace {
                         }
                         self.rebuild_rows();
                         self.phase = SearchPhase::Finished(SearchStats {
-                            files_scanned: self.explorer_files.len() as u64,
+                            files_scanned: self.explorer_file_index.len() as u64,
                             files_matched: file_count,
                             matches: match_count,
                             warnings: self.warning_count,
@@ -4242,7 +4269,34 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tree = workspace_tree(&self.explorer_files);
+        let Some(root) = self.root.clone() else {
+            self.present_scope_picker(target, Vec::new(), window, cx);
+            return;
+        };
+        let scan_root = root.clone();
+        self._scope_picker_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let files = cx
+                .background_executor()
+                .spawn(
+                    async move { discover_supported_files(&scan_root, 5000).unwrap_or_default() },
+                )
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.root.as_ref() == Some(&root) {
+                    this.present_scope_picker(target, files, window, cx);
+                }
+            });
+        }));
+    }
+
+    fn present_scope_picker(
+        &mut self,
+        target: ScopePickerTarget,
+        files: Vec<DiscoveredFile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tree = workspace_tree(&files);
         let selected = match target {
             ScopePickerTarget::Include => self.include_scopes.clone(),
             ScopePickerTarget::Exclude => self.exclude_scopes.clone(),
@@ -6163,11 +6217,17 @@ impl Workspace {
             .find(|page| page.page_number == page_number);
         let dark = theme::is_dark();
         let dpi = document_page_dpi(tab.paged().zoom);
-        let rendered = tab
+        let current_rendered = tab
             .paged()
             .rendered_pages
             .get(&page_number)
             .filter(|rendered| rendered.dark == dark && rendered.dpi == dpi);
+        let rendered_preview = current_rendered.or_else(|| {
+            tab.paged()
+                .rendered_pages
+                .get(&page_number)
+                .filter(|rendered| rendered.dark == dark)
+        });
         let active = tab.active_page == page_number;
         let highlight_overlays = if active {
             highlight_query.map_or_else(Vec::new, |query| {
@@ -6184,7 +6244,7 @@ impl Workspace {
         let focus_workspace = cx.entity().downgrade();
         let paper_focus = self.viewer_focus.clone();
         let document_id = tab.document_id.clone();
-        let page_object_layer = rendered
+        let page_object_layer = current_rendered
             .filter(|rendered| rendered.objects.is_some())
             .map(|_| {
                 let pointer_bounds = Rc::new(Cell::new(Bounds::default()));
@@ -6265,7 +6325,9 @@ impl Workspace {
                     .observe()
                     .into_any_element()
             });
-        let paper_content: gpui_kit::AnyElement = if let Some(rendered) = rendered {
+        // Keep the previous DPI raster visible while the replacement renders so
+        // every Ctrl+wheel notch does not swap the whole page for a spinner.
+        let paper_content: gpui_kit::AnyElement = if let Some(rendered) = rendered_preview {
             div()
                 .id(format!(
                     "rendered-page-image-{}-{page_number}",
@@ -7535,7 +7597,7 @@ impl Workspace {
             {
                 let paged = tab.paged_mut();
                 paged.page_render_generation = paged.page_render_generation.wrapping_add(1);
-                paged.rendered_pages.clear();
+                // Retain rendered_pages as the preview until the new DPI arrives.
                 paged.page_errors.clear();
                 paged.page_clipboard_image = None;
                 paged.page_objects = None;
@@ -7575,7 +7637,10 @@ impl Workspace {
             .as_ref()
             .map(|root| root.display().to_string())
             .unwrap_or_else(|| tr!("empty.no_workspace"));
-        let has_files = !self.explorer_files.is_empty();
+        let has_entries = self
+            .explorer_directories
+            .get("")
+            .is_some_and(|entries| !entries.is_empty());
         let file_index = Arc::clone(&self.explorer_file_index);
         let explorer_tree = self.explorer_tree.clone();
         let workspace = cx.entity().downgrade();
@@ -7631,7 +7696,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_h(px(0.))
-                    .when(!has_files, |this| {
+                    .when(!has_entries, |this| {
                         this.child(
                             div()
                                 .p_3()
@@ -7640,13 +7705,14 @@ impl Workspace {
                                 .child(tr!("empty.no_workspace")),
                         )
                     })
-                    .when(has_files, |this| {
+                    .when(has_entries, |this| {
                         this.child(Tree::new(&self.explorer_tree, move |_, entry, _, _, _| {
-                            let is_folder = entry.is_folder();
+                            let item_id = entry.item().id.clone();
+                            let is_folder = explorer_is_folder_id(item_id.as_str());
+                            let can_expand = entry.is_folder();
                             let expanded = entry.is_expanded();
                             let depth = entry.depth().min(12);
                             let indent = rems(0.75 + depth as f32);
-                            let item_id = entry.item().id.clone();
                             let label = entry.item().label.clone();
                             let detail = if is_folder {
                                 None
@@ -7655,7 +7721,7 @@ impl Workspace {
                                     .get(item_id.as_str())
                                     .map(|file| viewer_label(file.viewer))
                             };
-                            let disclosure = if is_folder {
+                            let disclosure = if can_expand {
                                 div()
                                     .size(rems(1.))
                                     .flex_shrink_0()
@@ -10353,29 +10419,44 @@ fn pointer_normalized_bounds(
     ))
 }
 
-fn explorer_tree_items(tree: &WorkspaceTree) -> Vec<TreeItem> {
-    tree.roots
-        .iter()
-        .map(|&node_index| explorer_tree_item(tree, node_index))
+const EXPLORER_FOLDER_PREFIX: &str = "explorer/folder/";
+const EXPLORER_PLACEHOLDER_PREFIX: &str = "explorer/placeholder/";
+
+fn explorer_tree_items(
+    directories: &BTreeMap<String, Vec<DiscoveredDirectoryEntry>>,
+    expanded: &BTreeSet<String>,
+) -> Vec<TreeItem> {
+    directories
+        .get("")
+        .into_iter()
+        .flatten()
+        .map(|entry| explorer_tree_item(entry, directories, expanded))
         .collect()
 }
 
-fn explorer_tree_item(tree: &WorkspaceTree, node_index: usize) -> TreeItem {
-    let node = &tree.nodes[node_index];
-    let id = if node.is_directory {
-        explorer_folder_id(&node.relative_path)
+fn explorer_tree_item(
+    entry: &DiscoveredDirectoryEntry,
+    directories: &BTreeMap<String, Vec<DiscoveredDirectoryEntry>>,
+    expanded: &BTreeSet<String>,
+) -> TreeItem {
+    let relative_path = normalize_relative_path(entry.relative_path());
+    let label = file_name_label(entry.path());
+    if entry.is_directory() {
+        let item = TreeItem::new(explorer_folder_id(&relative_path), label)
+            .expanded(expanded.contains(&relative_path));
+        if let Some(children) = directories.get(&relative_path) {
+            item.children(
+                children
+                    .iter()
+                    .map(|child| explorer_tree_item(child, directories, expanded)),
+            )
+        } else {
+            // gpui-kit 0.12 treats an item as a folder only when it has a child.
+            // This disabled placeholder is replaced from the expansion event before paint.
+            item.child(TreeItem::new(explorer_placeholder_id(&relative_path), "").disabled(true))
+        }
     } else {
-        explorer_file_id(&node.relative_path)
-    };
-    let item = TreeItem::new(id, node.name.clone());
-    if node.is_directory {
-        item.children(
-            node.children
-                .iter()
-                .map(|&child_index| explorer_tree_item(tree, child_index)),
-        )
-    } else {
-        item
+        TreeItem::new(explorer_file_id(&relative_path), label)
     }
 }
 
@@ -10384,12 +10465,26 @@ fn explorer_file_id(relative_path: &str) -> String {
 }
 
 fn explorer_folder_id(relative_path: &str) -> String {
-    format!("explorer/folder/{relative_path}")
+    format!("{EXPLORER_FOLDER_PREFIX}{relative_path}")
+}
+
+fn explorer_placeholder_id(relative_path: &str) -> String {
+    format!("{EXPLORER_PLACEHOLDER_PREFIX}{relative_path}")
+}
+
+fn explorer_folder_relative_path(item_id: &str) -> Option<&str> {
+    item_id
+        .strip_prefix(EXPLORER_FOLDER_PREFIX)
+        .filter(|relative_path| !relative_path.is_empty())
+}
+
+fn explorer_is_folder_id(item_id: &str) -> bool {
+    explorer_folder_relative_path(item_id).is_some()
 }
 
 fn explorer_item_tooltip(root: Option<&Path>, item_id: &str, label: &str) -> String {
     let relative_path = item_id
-        .strip_prefix("explorer/folder/")
+        .strip_prefix(EXPLORER_FOLDER_PREFIX)
         .or_else(|| item_id.strip_prefix("explorer-"));
     match (root, relative_path) {
         (Some(root), Some(relative_path)) if !relative_path.is_empty() => {
