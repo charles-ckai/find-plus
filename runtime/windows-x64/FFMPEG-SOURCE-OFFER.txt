@@ -1,0 +1,8 @@
+The authoritative FFmpeg source and build information is generated during
+runtime preparation and packaged as runtime/licenses/ffmpeg/SOURCE-OFFER.txt,
+runtime/licenses/ffmpeg/CONFIGURE.txt, and
+runtime/licenses/ffmpeg/BUILD-METADATA.txt. The same source offer is copied to
+licenses/FFMPEG-SOURCE-OFFER.txt. The exact archive URL and resolved SHA-256
+are recorded in runtime/runtime-manifest.json. Exact upstream FFmpeg source and
+FFmpeg-Builds build scripts are packaged under
+runtime/licenses/ffmpeg/source/.

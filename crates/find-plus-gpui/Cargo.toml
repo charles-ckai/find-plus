@@ -1,0 +1,30 @@
+[package]
+name = "find-plus-gpui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+test-support = ["gpui-kit/test-support"]
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1.12"
+
+[target.'cfg(windows)'.dependencies]
+find-plus-shell = { path = "../find-plus-shell" }
+
+[dependencies]
+find-plus-core = { path = "../find-plus-core" }
+gpui-kit.workspace = true
+image.workspace = true
+rfd.workspace = true
+rust-i18n.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+image.workspace = true
+tempfile.workspace = true

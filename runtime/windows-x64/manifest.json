@@ -1,0 +1,83 @@
+{
+  "target": "windows-x64",
+  "requirements": {
+    "powershell": "7 or later",
+    "sevenZip": "7z.exe on PATH",
+    "git": "git.exe on PATH for FFmpeg corresponding source archives",
+    "curl": "curl.exe on PATH for release metadata",
+    "tar": "tar.exe on PATH"
+  },
+  "artifacts": [
+    {
+      "name": "PDFium",
+      "url": "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/pdfium-win-x64.tgz",
+      "sha256": "7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f"
+    },
+    {
+      "name": "FFmpeg shared LGPL",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip",
+      "sha256": "",
+      "checksumUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/checksums.sha256"
+    },
+    {
+      "name": "whisper.cpp CPU",
+      "url": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+      "sha256": "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"
+    },
+    {
+      "name": "Tesseract OCR",
+      "url": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe",
+      "sha256": "094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8"
+    },
+    {
+      "name": "Tesseract SBOM",
+      "url": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.spdx.json",
+      "sha256": "a6c07334b7b1c1ace36bf34e449d35eb6425d49f344f92d506df080050ed9bc7"
+    },
+    {
+      "name": "ONNX Runtime",
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg",
+      "sha256": "a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db"
+    },
+    {
+      "name": "Noto Sans CJK SC Regular",
+      "url": "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b"
+    },
+    {
+      "name": "Noto Sans CJK SC Bold",
+      "url": "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Bold.otf",
+      "sha256": "b5f0d1a190a7f9b43c310a8850630af12553df32c4c050543f9059732d9b4c0a"
+    },
+    {
+      "name": "Liberation Fonts 2.1.5",
+      "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+      "sha256": "7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0"
+    },
+    {
+      "name": "Tesseract English fast data",
+      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata",
+      "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+    },
+    {
+      "name": "Tesseract Simplified Chinese fast data",
+      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/chi_sim.traineddata",
+      "sha256": "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730"
+    },
+    {
+      "name": "Tesseract Traditional Chinese fast data",
+      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/chi_tra.traineddata",
+      "sha256": "529c5b5797d64b126065cd55f2bb4c7fd7b15790798091b1ff259941a829330b"
+    },
+    {
+      "name": "Tesseract Spanish fast data",
+      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/spa.traineddata",
+      "sha256": "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
+    },
+    {
+      "name": "Tesseract Japanese fast data",
+      "url": "https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/jpn.traineddata",
+      "sha256": "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d"
+    }
+  ]
+}

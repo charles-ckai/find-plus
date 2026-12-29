@@ -1,0 +1,13 @@
+Tesseract tessdata_fast OCR models
+==================================
+
+Source: https://github.com/tesseract-ocr/tessdata_fast
+Revision: 87416418657359cb625c412a48b6e1d6d41c29bd
+License: Apache-2.0 (see LICENSE)
+
+Bundled files:
+- eng.traineddata
+- chi_sim.traineddata
+- chi_tra.traineddata
+- spa.traineddata
+- jpn.traineddata

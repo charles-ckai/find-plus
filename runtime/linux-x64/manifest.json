@@ -1,0 +1,345 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-19",
+  "target": {
+    "os": "linux",
+    "arch": "x86_64",
+    "testedOn": "Ubuntu 26.04.1 LTS",
+    "glibcAtLeast": "2.38"
+  },
+  "components": [
+    {
+      "id": "tesseract",
+      "name": "Tesseract OCR",
+      "version": "5.5.0",
+      "role": "OCR for images, scanned PDF pages, and video keyframes",
+      "source": "Ubuntu 26.04 packages: tesseract-ocr, tesseract-ocr-chi-sim, tesseract-ocr-eng, tesseract-ocr-osd, libtesseract5; tessdata_fast commit 87416418657359cb625c412a48b6e1d6d41c29bd for chi_tra, spa, and jpn",
+      "license": "Apache-2.0",
+      "licenseFiles": [
+        "share/doc/tesseract-ocr/copyright",
+        "licenses/models/APACHE-2.0.txt"
+      ],
+      "files": {
+        "bin/tesseract": "644efa639b77a21b1096a6ced155112f0c730d05c7db871d52f4b2eb16bdf42a",
+        "lib/libtesseract.so.5.0.5": "53b8de203802e1fa28fbea711ea27e8227111cbfc87f27e3392a1b6fa57d00a3",
+        "share/tesseract-ocr/5/tessdata/chi_sim.traineddata": "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730",
+        "share/tesseract-ocr/5/tessdata/chi_tra.traineddata": "529c5b5797d64b126065cd55f2bb4c7fd7b15790798091b1ff259941a829330b",
+        "share/tesseract-ocr/5/tessdata/eng.traineddata": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+        "share/tesseract-ocr/5/tessdata/jpn.traineddata": "1f5de9236d2e85f5fdf4b3c500f2d4926f8d9449f28f5394472d9e8d83b91b4d",
+        "share/tesseract-ocr/5/tessdata/osd.traineddata": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
+        "share/tesseract-ocr/5/tessdata/spa.traineddata": "6f2e04d02774a18f01bed44b1111f2cd7f3ba7ac9dc4373cd3f898a40ea6b464"
+      }
+    },
+    {
+      "id": "libtiff",
+      "name": "libtiff",
+      "version": "4.7.2 without JBIG-KIT",
+      "role": "TIFF decoding for Tesseract and Leptonica",
+      "source": "https://download.osgeo.org/libtiff/tiff-4.7.2.tar.gz (SHA-256 672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a); zlib 1.4 static from https://zlib.net/zlib-1.4.tar.xz (SHA-256 4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c)",
+      "license": "libtiff BSD-style and zlib licenses",
+      "licenseFiles": [
+        "licenses/tiff/LICENSE.md",
+        "licenses/zlib/LICENSE",
+        "licenses/tiff/BUILD-INFO.txt",
+        "licenses/tiff/source/tiff-4.7.2.tar.gz",
+        "licenses/tiff/source/zlib-1.4.tar.xz"
+      ],
+      "files": {
+        "lib/libtiff.so.6.3.0": "a0f41891fa78e4c2768225bd9c749154abb58243f38f713cf432804fb32a659c"
+      }
+    },
+    {
+      "id": "pdfium",
+      "name": "PDFium",
+      "version": "160.0.8193",
+      "role": "PDF page, text layer, and embedded content access",
+      "source": "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/pdfium-linux-x64.tgz",
+      "license": "BSD-3-Clause and bundled third-party licenses",
+      "licenseFiles": [
+        "licenses/pdfium/LICENSE",
+        "licenses/pdfium/pdfium.txt",
+        "licenses/pdfium/"
+      ],
+      "files": {
+        "lib/libpdfium.so": "1142a56ba73b59095b561a3e77748a7be9bf07fdf4b33cc1038b58e2f0c30120"
+      }
+    },
+    {
+      "id": "noto-sans-sc",
+      "name": "Noto Sans SC",
+      "version": "Regular",
+      "role": "Chinese glyph coverage for rich text and PDF layout",
+      "source": "Google Noto fonts, OFL-1.1",
+      "license": "OFL-1.1",
+      "licenseFiles": [
+        "licenses/fonts/OFL.txt"
+      ],
+      "files": {
+        "fonts/NotoSansSC-Regular.otf": "faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9"
+      }
+    },
+    {
+      "id": "liberation-fonts",
+      "name": "Liberation Fonts",
+      "version": "2.1.5",
+      "role": "Metric-compatible Latin fonts for Arial, Times New Roman, and Courier New layout",
+      "source": "Ubuntu 26.04 package fonts-liberation 1:2.1.5-3; upstream https://github.com/liberationfonts/liberation-fonts",
+      "license": "OFL-1.1",
+      "licenseFiles": [
+        "licenses/fonts/Liberation.txt",
+        "licenses/fonts/OFL.txt"
+      ],
+      "files": {
+        "fonts/LiberationMono-Bold.ttf": "50464e64aaadea741fb9516748aee296d570439406be11d63df22294e77ba867",
+        "fonts/LiberationMono-BoldItalic.ttf": "291872531f0e8013df602c412fc570241860e41b1fa1b7972537c27a19024d4d",
+        "fonts/LiberationMono-Italic.ttf": "35c3116d4366eb0e58494d8e432d4ee0c60c5735c7f775ffc096008bd2907c74",
+        "fonts/LiberationMono-Regular.ttf": "d18235f1e874771f4eaec3ddd6ddb4db849d334bdc6930c5c2185d9344834e62",
+        "fonts/LiberationSans-Bold.ttf": "b72c65e551d653b54217ffad0d1454ce0657e4e8d4a28bcc79e0acd2598f4bf3",
+        "fonts/LiberationSans-BoldItalic.ttf": "64263238517af60213cdb469165fc7e9acd0c09c35f4155f924a379f97125a57",
+        "fonts/LiberationSans-Italic.ttf": "4ccb79043bd3a6d131b5a53901abb21261b1417f6052b38a9fa9716a4e5a3d81",
+        "fonts/LiberationSans-Regular.ttf": "075e71be4c58beda172ecb574a799308f04c3d054c6a5b7434954d3b0f1b28d8",
+        "fonts/LiberationSerif-Bold.ttf": "bb033fae52dcbf67a55494a08829aaa788324624d72a195af7f93da3061c928f",
+        "fonts/LiberationSerif-BoldItalic.ttf": "10ec0fa22bc6f12a239d600c051752884d155997aafd19ebc24c4f4a8d2b98d0",
+        "fonts/LiberationSerif-Italic.ttf": "c1882fbb05e78537b9c39dad3c07c4f231c987a3747b20c8745737aed50cd488",
+        "fonts/LiberationSerif-Regular.ttf": "350f4ffd773cae53560c63dca3d89a5070595614fde12f772bf43feb63d81064"
+      }
+    },
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg",
+      "version": "N-131011-gd65878e7c9-20261228",
+      "role": "Media probe, decode, subtitles, audio extraction, and video keyframes",
+      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl.tar.xz",
+      "license": "LGPL-2.1-or-later",
+      "licenseFiles": [
+        "licenses/ffmpeg/LICENSE.txt",
+        "licenses/ffmpeg/SOURCE-OFFER.txt",
+        "licenses/ffmpeg/CONFIGURE.txt",
+        "licenses/ffmpeg/BUILD-METADATA.txt",
+        "licenses/ffmpeg/source/SOURCE-MANIFEST.json",
+        "licenses/ffmpeg/source/ffmpeg-d65878e7c9faa64797dcbed7d0a9ba478ac559fe.tar.gz",
+        "licenses/ffmpeg/source/ffmpeg-builds-a6222845551dbde93de4ada2df6b9e3b0057830a.tar.gz"
+      ],
+      "files": {
+        "bin/ffmpeg": "34ca9c17734ed35031a6e24cf20dcd5bdd43f68da721d1693b8d01bfbec3ee62",
+        "bin/ffplay": "36fcf598f3ddd3bb2540622bff725adc1e2c05d3d1750bc00f17731535b52a22",
+        "bin/ffprobe": "765d58d2cf5b1203b443587db7d1e0a041ed5bff0a5822077b10c2832ac0d344",
+        "downloads/ffmpeg-master-latest-linux64-lgpl.tar.xz": "71196335077368ac462d6a742b1144e7d8967492e50b0d5ddd68df1c31a1a2d7"
+      }
+    },
+    {
+      "id": "whisper-cpp",
+      "name": "whisper.cpp",
+      "version": "1.9.6, build b5907",
+      "role": "Offline speech recognition",
+      "source": "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-ubuntu-x64.tar.gz",
+      "license": "MIT",
+      "licenseFiles": [
+        "licenses/whisper.cpp/LICENSE"
+      ],
+      "files": {
+        "bin/whisper-cli": "83dc7b79be42a240583f83ee7f8ebfe7b5e06b527a8f217c18a1d4101d215dff",
+        "lib/libwhisper.so.1.9.6": "ce06f4d79c391f8128f8a51c885295db88be1ddba5be3efa6d4357d3265f2f1e",
+        "lib/libggml-cpu-x64.so": "e67fea5634b1300d56f2b5152b10ef882ee75c0f2ad66066b84462422914d7de",
+        "downloads/whisper-bin-ubuntu-x64-b5907.tar.gz": "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd"
+      }
+    },
+    {
+      "id": "whisper-base",
+      "name": "Whisper base model",
+      "version": "ggml-base",
+      "role": "Multilingual speech recognition weights",
+      "source": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+      "license": "MIT (whisper.cpp conversion repository) and Apache-2.0 (upstream OpenAI Whisper model card)",
+      "licenseFiles": [
+        "licenses/models/WHISPER-MIT.txt",
+        "licenses/models/APACHE-2.0.txt",
+        "licenses/models/NOTICE.txt"
+      ],
+      "files": {
+        "models/ggml-base.bin": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
+      }
+    },
+    {
+      "id": "onnxruntime",
+      "name": "ONNX Runtime",
+      "version": "1.32.0",
+      "role": "Local CPU inference for SigLIP 2 and CLAP",
+      "source": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg",
+      "license": "MIT",
+      "licenseFiles": [
+        "licenses/onnxruntime/LICENSE",
+        "licenses/onnxruntime/ThirdPartyNotices.txt"
+      ],
+      "files": {
+        "lib/libonnxruntime.so": "4213d6d8c42ac4754865849cb139d31fc39127db6a326babf90bbc81a6eb52fc",
+        "downloads/microsoft.ml.onnxruntime.1.32.0.nupkg": "a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db"
+      }
+    },
+    {
+      "id": "siglip2",
+      "name": "SigLIP 2 base patch16 224",
+      "version": "revision ba1f3b0843f24bc5417d38e19c37b287d719b2f4",
+      "role": "Image and text embeddings",
+      "source": "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX",
+      "license": "Apache-2.0",
+      "licenseFiles": [
+        "licenses/models/APACHE-2.0.txt"
+      ],
+      "files": {
+        "models/siglip2/vision_model_int8.onnx": "0dd31785a2713f1113ef2272472165c69d580473dae38d7b47568ac587795e70",
+        "models/siglip2/text_model_int8.onnx": "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400",
+        "models/siglip2/tokenizer.json": "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"
+      }
+    },
+    {
+      "id": "clap",
+      "name": "LAION CLAP larger general",
+      "version": "revision d78c3994912c441f0151a5cc44d86f6b7bf4c861",
+      "role": "Audio and text embeddings",
+      "source": "https://huggingface.co/Xenova/larger_clap_general",
+      "license": "Apache-2.0",
+      "licenseFiles": [
+        "licenses/models/APACHE-2.0.txt"
+      ],
+      "files": {
+        "models/clap/audio_model_quantized.onnx": "320b831d0043d36aa8cfad0f36b64b7c597fa9ff01a5a9b505e37632923cf9ac",
+        "models/clap/text_model_quantized.onnx": "045614ce697750cf8876cb965ebfad3ef2d0ae7900dda897d7569f7be86521cd",
+        "models/clap/tokenizer.json": "dc239041d98de27ffc3975473a1a23e3db4c937b23c138c38bbc66588bd247e5"
+      }
+    }
+  ],
+  "sourceArchives": [
+    {
+      "path": "downloads/LibreOffice_26.8.3_Linux_x86-64_deb.tar.gz",
+      "size": 221377373,
+      "sha256": "e7cd3538e85818ff9dd9bb65386769fde927011242aace5a144989f4000dcabf"
+    },
+    {
+      "path": "downloads/ffmpeg-master-latest-linux64-lgpl.tar.xz",
+      "size": 59719972,
+      "sha256": "71196335077368ac462d6a742b1144e7d8967492e50b0d5ddd68df1c31a1a2d7"
+    },
+    {
+      "path": "licenses/ffmpeg/source/ffmpeg-d65878e7c9faa64797dcbed7d0a9ba478ac559fe.tar.gz",
+      "size": 18973295,
+      "sha256": "11a567ef2b2bc37186e51b5d3c6cab05cbd27f825e454e67ba250fdd9786a95d"
+    },
+    {
+      "path": "licenses/ffmpeg/source/ffmpeg-builds-a6222845551dbde93de4ada2df6b9e3b0057830a.tar.gz",
+      "size": 128688,
+      "sha256": "dfce76cdecab727bcfa3643984630bf3dd6c30d979313b47e828d890b57cb0f7"
+    },
+    {
+      "path": "downloads/microsoft.ml.onnxruntime.1.32.0.nupkg",
+      "size": 184391411,
+      "sha256": "a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db"
+    },
+    {
+      "path": "downloads/pdfium-linux-x64.tgz",
+      "size": 3959400,
+      "sha256": "36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3"
+    },
+    {
+      "path": "licenses/tiff/source/tiff-4.7.2.tar.gz",
+      "size": 4083368,
+      "sha256": "672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a"
+    },
+    {
+      "path": "licenses/tiff/source/zlib-1.4.tar.xz",
+      "size": 1320316,
+      "sha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
+    },
+    {
+      "path": "downloads/whisper-bin-ubuntu-x64-b5907.tar.gz",
+      "size": 10413708,
+      "sha256": "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd"
+    }
+  ],
+  "verification": {
+    "date": "2026-12-19",
+    "coreTests": {
+      "command": "source runtime/linux-x64/env.sh && FIND_PLUS_OCR_TEST_IMAGE=/tmp/office-ocr.png cargo test -p find-plus-core",
+      "passed": 68,
+      "failed": 0
+    },
+    "gpuiLibTests": {
+      "passed": 25,
+      "failed": 0
+    },
+    "gpuiUiTests": {
+      "passed": 11,
+      "failed": 0
+    },
+    "gpuiScreenshotTests": {
+      "passed": 15,
+      "failed": 0,
+      "screenshots": 66,
+      "directory": "screenshots/final-v2"
+    },
+    "scopePickerScreenshotTests": {
+      "passed": 1,
+      "failed": 0,
+      "screenshots": 7,
+      "directory": "screenshots/scope-picker"
+    },
+    "runtimePacks": {
+      "fullDirectoryMb": 2400,
+      "liteDirectoryMb": 900,
+      "liteArchiveMb": 370,
+      "modelPackDirectoryMb": 785,
+      "modelPackArchiveMb": 536,
+      "liteDocumentRegressionPassed": true
+    },
+    "ocr": {
+      "languages": [
+        "chi_sim",
+        "chi_tra",
+        "eng",
+        "jpn",
+        "spa",
+        "osd"
+      ],
+      "autoSelectionUsesTsvConfidence": true,
+      "simplifiedChinesePageRecognized": true,
+      "traditionalChinesePageRecognized": true,
+      "englishPageRecognized": true,
+      "spanishPageRecognized": true,
+      "japanesePageRecognized": true
+    },
+    "libreOffice": {
+      "englishHtmlToPdf": true,
+      "chineseHtmlToPdf": true,
+      "notoSansScEmbedded": true
+    },
+    "pdfium": {
+      "libraryInitialized": true
+    },
+    "ffmpeg": {
+      "mp4Probe": true,
+      "keyframeExtracted": true,
+      "audioPipelineStarted": true,
+      "speakerOutputAudibleVerified": false,
+      "videoFrameRendered": true
+    },
+    "whisper": {
+      "cliVersion": "1.9.6",
+      "modelLoadedWithWavInput": true,
+      "backendPath": "lib/libggml-cpu-x64.so"
+    },
+    "onnxRuntime": {
+      "sessionsCreated": [
+        "models/siglip2/vision_model_int8.onnx",
+        "models/siglip2/text_model_int8.onnx",
+        "models/clap/audio_model_quantized.onnx",
+        "models/clap/text_model_quantized.onnx"
+      ]
+    },
+    "libtiff": {
+      "version": "4.7.2",
+      "jbig": false,
+      "tiffOcrPassed": true,
+      "verifiedOn": "2026-12-29"
+    }
+  }
+}

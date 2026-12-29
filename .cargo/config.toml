@@ -1,0 +1,3 @@
+[env]
+# Load fontconfig at runtime so Linux headless CI does not need libfontconfig-dev.
+RUST_FONTCONFIG_DLOPEN = "1"

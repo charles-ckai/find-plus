@@ -1,0 +1,264 @@
+Tesseract 5.5.6 Windows installer third-party notices
+=====================================================
+
+Official installer SBOM: SBOM.spdx.json (SHA-256 a6c07334b7b1c1ace36bf34e449d35eb6425d49f344f92d506df080050ed9bc7)
+Source package URLs and checksums for every listed component are in
+SOURCE-OFFER.txt and SBOM.spdx.json.
+
+Tesseract 5.5.6 uses a libtiff build without the GPL JBIG-KIT library.
+Components marked as installer/build-only are listed by the official SBOM
+for transparency but are not copied into the find+ runtime.
+
+jaxb-api 2.3.1 [installer/build-only]
+  Declared license: CDDL-1.1 OR GPL-2.0-only WITH Classpath-exception-2.0
+  Source: https://repo1.maven.org/maven2/javax/xml/bind/jaxb-api/2.3.1/jaxb-api-2.3.1.jar
+  License texts: licenses/GPL-2.0.txt
+
+libtiff 4.7.2 [runtime]
+  Declared license: libtiff
+  Source: https://mirror.msys2.org/mingw/sources/mingw-w64-libtiff-4.7.2-2.src.tar.zst
+  Source SHA-256: a4d55d313764640aaa2ba7b4b377af855877d31fe6fa040d63dc3647cc45622d
+  License texts: licenses/libtiff-copyright.txt
+
+llvm-mingw clang version 23.1.6 (https://github.com/llvm/llvm-project.git 5b10d2d74929eae78912771222c9855af97496f4) [installer/build-only]
+  Declared license: NOASSERTION
+  Source: https://github.com/mstorsjo/llvm-mingw (upstream project)
+  License texts: see source package
+
+mingw-w64-clang-x86_64-brotli 1.2.1-2 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-brotli-1.2.1-2-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/brotli-copyright.txt
+
+mingw-w64-clang-x86_64-bzip2 1.0.8-4 [runtime]
+  Declared license: bzip2
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-bzip2-1.0.8-4-any.pkg.tar.zst
+  License texts: licenses/bzip2-copyright.txt
+
+mingw-w64-clang-x86_64-cairo 1.18.6-2 [runtime]
+  Declared license: LGPL-2.1-or-later OR MPL-1.1
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-cairo-1.18.6-2-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt, licenses/MPL-1.1.txt, licenses/cairo-copyright.txt
+
+mingw-w64-clang-x86_64-crt 14.0.0.r777.g38da246f8-2 [installer/build-only]
+  Declared license: ZPL-2.1
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-crt-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst
+  License texts: see source package
+
+mingw-w64-clang-x86_64-curl-winssl 8.24.0-1 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-curl-winssl-8.24.0-1-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/curl-copyright.txt
+
+mingw-w64-clang-x86_64-expat 2.11.0-1 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-expat-2.11.0-1-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/expat-copyright.txt
+
+mingw-w64-clang-x86_64-fontconfig 2.18.4-1 [runtime]
+  Declared license: fontconfig
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-fontconfig-2.18.4-1-any.pkg.tar.zst
+  License texts: licenses/fontconfig-copyright.txt
+
+mingw-w64-clang-x86_64-freetype 2.15.0-1 [runtime]
+  Declared license: GPL-2.0-or-later OR FTL
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-freetype-2.15.0-1-any.pkg.tar.zst
+  License texts: licenses/GPL-2.0.txt, licenses/freetype-copyright.txt
+
+mingw-w64-clang-x86_64-fribidi 1.0.18-1 [runtime]
+  Declared license: LGPL-2.1-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-fribidi-1.0.18-1-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt, licenses/fribidi-copyright.txt
+
+mingw-w64-clang-x86_64-gettext-runtime 1.0-1 [runtime]
+  Declared license: GPL-3.0-or-later AND LGPL-2.1-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst
+  License texts: licenses/GPL-3.0.txt, licenses/LGPL-2.1.txt
+
+mingw-w64-clang-x86_64-giflib 6.1.3-2 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-giflib-6.1.3-2-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/libgif-copyright.txt
+
+mingw-w64-clang-x86_64-glib2 2.90.3-1 [runtime]
+  Declared license: LGPL-2.1-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-glib2-2.90.3-1-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt, licenses/glib-copyright.txt
+
+mingw-w64-clang-x86_64-graphite2 1.3.15-1 [runtime]
+  Declared license: LGPL-2.1-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-graphite2-1.3.15-1-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt, licenses/graphite2-copyright.txt
+
+mingw-w64-clang-x86_64-harfbuzz 15.2.0-2 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-harfbuzz-15.2.0-2-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/harfbuzz-copyright.txt
+
+mingw-w64-clang-x86_64-icu 79.1-1 [runtime]
+  Declared license: ICU
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-icu-79.1-1-any.pkg.tar.zst
+  License texts: licenses/icu-copyright.txt
+
+mingw-w64-clang-x86_64-leptonica 1.87.0-2 [runtime]
+  Declared license: BSD-2-Clause
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-leptonica-1.87.0-2-any.pkg.tar.zst
+  License texts: licenses/BSD-2-Clause.txt, licenses/leptonica-copyright.txt
+
+mingw-w64-clang-x86_64-lerc 4.3.1-1 [runtime]
+  Declared license: Apache-2.0
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-lerc-4.3.1-1-any.pkg.tar.zst
+  License texts: licenses/Apache-2.0.txt, licenses/lerc-copyright.txt
+
+mingw-w64-clang-x86_64-libarchive 3.8.11-3 [runtime]
+  Declared license: BSD-2-Clause
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libarchive-3.8.11-3-any.pkg.tar.zst
+  License texts: licenses/BSD-2-Clause.txt, licenses/libarchive-copyright.txt
+
+mingw-w64-clang-x86_64-libb2 0.98.1-3 [runtime]
+  Declared license: CC0-1.0
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libb2-0.98.1-3-any.pkg.tar.zst
+  License texts: licenses/CC0-1.0.txt, licenses/libb2-copyright.txt
+
+mingw-w64-clang-x86_64-libc++-runtime 23.1.8-1 [runtime]
+  Declared license: Apache-2.0 WITH LLVM-exception
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libc%2B%2B-runtime-23.1.8-1-any.pkg.tar.zst
+  License texts: licenses/Apache-2.0.txt, licenses/llvm-copyright.txt
+
+mingw-w64-clang-x86_64-libdatrie 0.2.14-1 [runtime]
+  Declared license: LGPL-2.1-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libdatrie-0.2.14-1-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt, licenses/libdatrie-copyright.txt
+
+mingw-w64-clang-x86_64-libdeflate 1.27-1 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libdeflate-1.27-1-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/libdeflate-copyright.txt
+
+mingw-w64-clang-x86_64-libffi 3.8.3-1 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libffi-3.8.3-1-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/libffi-copyright.txt
+
+mingw-w64-clang-x86_64-libiconv 1.19.1-1 [runtime]
+  Declared license: LGPL-2.1-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt
+
+mingw-w64-clang-x86_64-libidn2 2.3.8-5 [runtime]
+  Declared license: (GPL-2.0-or-later) AND (LGPL-3.0-or-later)
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libidn2-2.3.8-5-any.pkg.tar.zst
+  License texts: licenses/GPL-2.0.txt, licenses/GPL-3.0.txt, licenses/LGPL-3.0.txt, licenses/libidn2-copyright.txt
+
+mingw-w64-clang-x86_64-libjpeg-turbo 3.2.2-1 [runtime]
+  Declared license: BSD-3-Clause AND IJG AND Zlib
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libjpeg-turbo-3.2.2-1-any.pkg.tar.zst
+  License texts: licenses/BSD-3-Clause.txt, licenses/libjpeg-turbo-copyright.txt, licenses/zlib-copyright.txt
+
+mingw-w64-clang-x86_64-libpng 1.6.59-2 [runtime]
+  Declared license: libpng
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libpng-1.6.59-2-any.pkg.tar.zst
+  License texts: licenses/libpng-copyright.txt
+
+mingw-w64-clang-x86_64-libpsl 0.23.3-1 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libpsl-0.23.3-1-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/libpsl-copyright.txt
+
+mingw-w64-clang-x86_64-libssh2-wincng 1.11.1-4 [runtime]
+  Declared license: BSD-3-Clause
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libssh2-wincng-1.11.1-4-any.pkg.tar.zst
+  License texts: licenses/BSD-3-Clause.txt, licenses/libssh2-copyright.txt
+
+mingw-w64-clang-x86_64-libthai 0.1.30-1 [runtime]
+  Declared license: LGPL-2.1-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libthai-0.1.30-1-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt, licenses/libthai-copyright.txt
+
+mingw-w64-clang-x86_64-libunistring 1.5-1 [runtime]
+  Declared license: LGPL-3.0-or-later OR GPL-3.0-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libunistring-1.5-1-any.pkg.tar.zst
+  License texts: licenses/GPL-3.0.txt, licenses/LGPL-3.0.txt, licenses/libunistring-copyright.txt
+
+mingw-w64-clang-x86_64-libwebp 1.6.0-1 [runtime]
+  Declared license: BSD-3-Clause
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libwebp-1.6.0-1-any.pkg.tar.zst
+  License texts: licenses/BSD-3-Clause.txt, licenses/libwebp-copyright.txt
+
+mingw-w64-clang-x86_64-lz4 1.11.1-3 [runtime]
+  Declared license: BSD-2-Clause AND GPL-2.0-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-lz4-1.11.1-3-any.pkg.tar.zst
+  License texts: licenses/BSD-2-Clause.txt, licenses/GPL-2.0.txt, licenses/lz4-copyright.txt
+
+mingw-w64-clang-x86_64-openjpeg2 2.5.4-2 [runtime]
+  Declared license: BSD-2-Clause
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-openjpeg2-2.5.4-2-any.pkg.tar.zst
+  License texts: licenses/BSD-2-Clause.txt, licenses/openjpeg-copyright.txt
+
+mingw-w64-clang-x86_64-pango 1.59.0-1 [runtime]
+  Declared license: LGPL-2.1
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-pango-1.59.0-1-any.pkg.tar.zst
+  License texts: licenses/LGPL-2.1.txt, licenses/pango-copyright.txt
+
+mingw-w64-clang-x86_64-pcre2 10.50-2 [runtime]
+  Declared license: BSD-3-Clause
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-pcre2-10.50-2-any.pkg.tar.zst
+  License texts: licenses/BSD-3-Clause.txt, licenses/pcre2-copyright.txt
+
+mingw-w64-clang-x86_64-pixman 0.46.4-3 [runtime]
+  Declared license: MIT
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-pixman-0.46.4-3-any.pkg.tar.zst
+  License texts: licenses/MIT.txt, licenses/pixman-copyright.txt
+
+mingw-w64-clang-x86_64-xz 5.8.5-1 [runtime]
+  Declared license: 0BSD AND LGPL-2.1-or-later AND GPL-2.0-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-xz-5.8.5-1-any.pkg.tar.zst
+  License texts: licenses/GPL-2.0.txt, licenses/LGPL-2.1.txt, licenses/xz-copyright.txt
+
+mingw-w64-clang-x86_64-zlib 1.4-3 [runtime]
+  Declared license: Zlib
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-zlib-1.4-3-any.pkg.tar.zst
+  License texts: licenses/zlib-copyright.txt
+
+mingw-w64-clang-x86_64-zstd 1.6.0-1 [runtime]
+  Declared license: BSD-3-Clause OR GPL-2.0-or-later
+  Source: https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-zstd-1.6.0-1-any.pkg.tar.zst
+  License texts: licenses/BSD-3-Clause.txt, licenses/GPL-2.0.txt, licenses/zstd-copyright.txt
+
+nsis 3.09-4 [installer/build-only]
+  Declared license: NOASSERTION
+  Source: https://nsis.sourceforge.io/ (upstream project)
+  License texts: see source package
+
+nsis-plugin-INetC unknown [installer/build-only]
+  Declared license: NOASSERTION
+  Source: https://nsis.sourceforge.io/INetC_plug-in (upstream project)
+  License texts: see source package
+
+piccolo2d-core 3.0.1 [installer/build-only]
+  Declared license: BSD-3-Clause
+  Source: https://repo1.maven.org/maven2/org/piccolo2d/piccolo2d-core/3.0.1/piccolo2d-core-3.0.1.jar
+  License texts: licenses/BSD-3-Clause.txt
+
+piccolo2d-extras 3.0.1 [installer/build-only]
+  Declared license: BSD-3-Clause
+  Source: https://repo1.maven.org/maven2/org/piccolo2d/piccolo2d-extras/3.0.1/piccolo2d-extras-3.0.1.jar
+  License texts: licenses/BSD-3-Clause.txt
+
+tesseract 5.5.6.20261219 [runtime]
+  Declared license: Apache-2.0
+  Source: git+https://github.com/tesseract-ocr/tesseract.git@fd17c671c51d6f752f5497345b8cd789297042a6
+  License texts: licenses/Apache-2.0.txt
+
+tesseract-ocr-w64-setup-5.5.6.20261219 5.5.6.20261219 [installer/build-only]
+  Declared license: NOASSERTION
+  Source: https://github.com/tesseract-ocr/tesseract (upstream project)
+  License texts: see source package
+
+GCC/LLVM runtime DLLs
+---------------------
+The installer may also include compiler runtime DLLs such as
+libgcc_s_seh-1.dll, libstdc++-6.dll, libwinpthread-1.dll, and libc++.dll.
+Their notices are in licenses/gcc-runtime-copyright.txt and
+licenses/llvm-copyright.txt; GCC runtime components use GPL-3.0 with
+the GCC Runtime Library Exception.

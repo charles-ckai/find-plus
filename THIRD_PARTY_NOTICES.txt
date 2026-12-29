@@ -1,0 +1,57 @@
+find+ third-party notices
+=========================
+
+find+ is licensed under the Apache License, Version 2.0; see LICENSE. The
+license permits commercial use, modification, and redistribution without a
+separate paid license. Release packages keep LICENSE, this notice, and upstream
+license and notice files under runtime/licenses/ and licenses/.
+
+Bundled runtime components
+--------------------------
+PDFium 160.0.8193 (BSD-3-Clause and bundled third-party licenses; see
+runtime/licenses/pdfium/)
+FFmpeg LGPLv3 shared build (see runtime/licenses/ffmpeg/ and
+licenses/FFMPEG-SOURCE-OFFER.txt)
+Tesseract OCR (Apache-2.0; platform-specific component notices, SBOM, and
+source references are under runtime/licenses/tesseract/)
+libtiff 4.7.2 without JBIG-KIT (see runtime/licenses/tiff/ and the Windows
+Tesseract installer SBOM)
+zlib 1.4 (static library inside the Linux libtiff build; see
+runtime/licenses/zlib/)
+Tesseract tessdata_fast models (Apache-2.0; see runtime/licenses/tessdata_fast/)
+Noto Sans CJK SC and Liberation Fonts (SIL Open Font License 1.1; see
+runtime/licenses/noto/ and runtime/licenses/liberation/)
+whisper.cpp (MIT; see runtime/licenses/whisper.cpp/)
+ONNX Runtime 1.32.0 (MIT and Microsoft ThirdPartyNotices.txt; see
+runtime/licenses/onnxruntime/)
+Microsoft Visual C++ Redistributable runtime DLLs (Microsoft redistributable terms)
+
+Rust dependency boundary
+------------------------
+The main application links only permissive Rust dependencies and MPL-2.0
+dependencies. MPL-covered source remains available under MPL-2.0; the find+
+source remains under Apache-2.0.
+
+`mpxj-rs` is not linked into the main application. It is isolated in the
+separate `find-plus-project-helper` executable. The helper and `mpxj-rs` are
+distributed under LGPL-2.1-or-later. Source is included in:
+
+licenses/find-plus-project-helper-source.tar.gz
+
+Poppler, GPL/nonfree FFmpeg builds, and GPL JBIG-KIT runtime files are not
+accepted by the commercial packaging gates.
+
+Generated Rust dependency audit
+------------------------------
+The detailed package list and deduplicated upstream license texts follow this
+notice. Release generation refuses a main dependency closure that contains
+LGPL, GPL, or AGPL code.
+
+Optional models
+---------------
+Model weights are not included in the base package. The model list identifies
+the upstream source and the application verifies each download with SHA-256
+before installation. Model attribution, pinned revisions, and license texts are
+under runtime/licenses/models/. The model licenses allow commercial use:
+SigLIP 2, CLAP, and the OpenAI Whisper weights are Apache-2.0; the Whisper
+conversion repository is MIT.

@@ -1,0 +1,169 @@
+Tesseract 5.5.6 Windows installer source references
+===================================================
+
+Tesseract upstream: https://github.com/tesseract-ocr/tesseract/tree/5.5.6
+Official installer SBOM: SBOM.spdx.json
+Official installer SBOM SHA-256: a6c07334b7b1c1ace36bf34e449d35eb6425d49f344f92d506df080050ed9bc7
+
+The SBOM identifies the source package and SHA-256 for each component
+used to build the pinned Windows installer:
+
+jaxb-api 2.3.1
+  https://repo1.maven.org/maven2/javax/xml/bind/jaxb-api/2.3.1/jaxb-api-2.3.1.jar
+
+libtiff 4.7.2
+  https://mirror.msys2.org/mingw/sources/mingw-w64-libtiff-4.7.2-2.src.tar.zst
+  SHA-256: a4d55d313764640aaa2ba7b4b377af855877d31fe6fa040d63dc3647cc45622d
+
+llvm-mingw clang version 23.1.6 (https://github.com/llvm/llvm-project.git 5b10d2d74929eae78912771222c9855af97496f4)
+  https://github.com/mstorsjo/llvm-mingw (upstream project)
+
+mingw-w64-clang-x86_64-brotli 1.2.1-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-brotli-1.2.1-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-bzip2 1.0.8-4
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-bzip2-1.0.8-4-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-cairo 1.18.6-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-cairo-1.18.6-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-crt 14.0.0.r777.g38da246f8-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-crt-14.0.0.r777.g38da246f8-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-curl-winssl 8.24.0-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-curl-winssl-8.24.0-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-expat 2.11.0-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-expat-2.11.0-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-fontconfig 2.18.4-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-fontconfig-2.18.4-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-freetype 2.15.0-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-freetype-2.15.0-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-fribidi 1.0.18-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-fribidi-1.0.18-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-gettext-runtime 1.0-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-giflib 6.1.3-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-giflib-6.1.3-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-glib2 2.90.3-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-glib2-2.90.3-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-graphite2 1.3.15-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-graphite2-1.3.15-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-harfbuzz 15.2.0-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-harfbuzz-15.2.0-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-icu 79.1-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-icu-79.1-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-leptonica 1.87.0-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-leptonica-1.87.0-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-lerc 4.3.1-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-lerc-4.3.1-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libarchive 3.8.11-3
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libarchive-3.8.11-3-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libb2 0.98.1-3
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libb2-0.98.1-3-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libc++-runtime 23.1.8-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libc%2B%2B-runtime-23.1.8-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libdatrie 0.2.14-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libdatrie-0.2.14-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libdeflate 1.27-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libdeflate-1.27-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libffi 3.8.3-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libffi-3.8.3-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libiconv 1.19.1-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libidn2 2.3.8-5
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libidn2-2.3.8-5-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libjpeg-turbo 3.2.2-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libjpeg-turbo-3.2.2-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libpng 1.6.59-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libpng-1.6.59-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libpsl 0.23.3-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libpsl-0.23.3-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libssh2-wincng 1.11.1-4
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libssh2-wincng-1.11.1-4-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libthai 0.1.30-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libthai-0.1.30-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libunistring 1.5-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libunistring-1.5-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-libwebp 1.6.0-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-libwebp-1.6.0-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-lz4 1.11.1-3
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-lz4-1.11.1-3-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-openjpeg2 2.5.4-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-openjpeg2-2.5.4-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-pango 1.59.0-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-pango-1.59.0-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-pcre2 10.50-2
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-pcre2-10.50-2-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-pixman 0.46.4-3
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-pixman-0.46.4-3-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-xz 5.8.5-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-xz-5.8.5-1-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-zlib 1.4-3
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-zlib-1.4-3-any.pkg.tar.zst
+
+mingw-w64-clang-x86_64-zstd 1.6.0-1
+  https://mirror.msys2.org/mingw/clang64/mingw-w64-clang-x86_64-zstd-1.6.0-1-any.pkg.tar.zst
+
+nsis 3.09-4
+  https://nsis.sourceforge.io/ (upstream project)
+
+nsis-plugin-INetC unknown
+  https://nsis.sourceforge.io/INetC_plug-in (upstream project)
+
+piccolo2d-core 3.0.1
+  https://repo1.maven.org/maven2/org/piccolo2d/piccolo2d-core/3.0.1/piccolo2d-core-3.0.1.jar
+
+piccolo2d-extras 3.0.1
+  https://repo1.maven.org/maven2/org/piccolo2d/piccolo2d-extras/3.0.1/piccolo2d-extras-3.0.1.jar
+
+tesseract 5.5.6.20261219
+  git+https://github.com/tesseract-ocr/tesseract.git@fd17c671c51d6f752f5497345b8cd789297042a6
+
+tesseract-ocr-w64-setup-5.5.6.20261219 5.5.6.20261219
+  https://github.com/tesseract-ocr/tesseract (upstream project)
+
+Written source offer
+--------------------
+
+For at least three years after distribution, find+ offers the
+complete Corresponding Source for the LGPL- or GPL-covered components in
+this Tesseract runtime at no charge. The offer includes build
+scripts and the source package URLs and checksums listed above.
+Requests: https://github.com/charles-ckai/find-plus/issues
+
+The applicable open-source licenses permit commercial use without
+a license fee. Patent rights are separate from copyright licenses.

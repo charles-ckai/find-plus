@@ -1,0 +1,15 @@
+[package]
+name = "find-plus-project-helper"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "LGPL-2.1-or-later"
+description = "Isolated Microsoft Project reader for find+"
+publish = false
+
+[dependencies]
+mpxj-rs = "=0.1.1"
+thiserror = "=2.0.21"
+
+[dev-dependencies]
+tempfile = "=3.27.0"

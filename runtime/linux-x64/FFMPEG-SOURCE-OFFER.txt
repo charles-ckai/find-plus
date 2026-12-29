@@ -1,0 +1,17 @@
+FFmpeg source offer
+===================
+
+The Linux runtime installer writes the authoritative build-specific source
+information to runtime/licenses/ffmpeg/:
+
+- SOURCE-OFFER.txt
+- CONFIGURE.txt
+- BUILD-METADATA.txt
+- source/SOURCE-MANIFEST.json
+- source/ffmpeg-<commit>.tar.gz
+- source/ffmpeg-builds-<commit>.tar.gz
+
+The package includes these files under runtime/licenses/ffmpeg/ and copies the
+source offer to licenses/FFMPEG-SOURCE-OFFER.txt. The manifest records the
+verified binary archive, and the written offer remains valid for at least three
+years after distribution.

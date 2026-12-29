@@ -1,0 +1,35 @@
+Optional model notices
+======================
+
+Model weights are not bundled in the base application package. The application
+downloads them from Hugging Face or the configured Hugging Face mirrors and
+verifies each file with SHA-256 before use.
+
+SigLIP 2 (image and text embeddings)
+------------------------------------
+Source: https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX
+Revision: ba1f3b0843f24bc5417d38e19c37b287d719b2f4
+Base model: https://huggingface.co/google/siglip2-base-patch16-224
+Declared base-model license: Apache-2.0
+License text: APACHE-2.0.txt
+
+CLAP (audio and text embeddings)
+--------------------------------
+Source: https://huggingface.co/Xenova/larger_clap_general
+Revision: d78c3994912c441f0151a5cc44d86f6b7bf4c861
+Base model: https://huggingface.co/laion/larger_clap_general
+Declared base-model license: Apache-2.0
+License text: APACHE-2.0.txt
+
+Whisper base (speech recognition)
+---------------------------------
+Source: https://huggingface.co/ggerganov/whisper.cpp
+File: ggml-base.bin
+SHA-256: 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
+Repository license: MIT
+Upstream OpenAI Whisper model card license: Apache-2.0
+License texts: WHISPER-MIT.txt and APACHE-2.0.txt
+
+Both published licenses permit commercial use. find+ retains the conversion
+repository's MIT license, the upstream Apache-2.0 license, the pinned revision,
+and attribution so recipients receive both notices.
