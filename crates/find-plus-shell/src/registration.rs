@@ -1,12 +1,12 @@
-use std::ffi::c_void;
+use std::ffi::{OsStr, c_void};
+use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
 use windows::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, WIN32_ERROR,
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR,
 };
-use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
     REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW,
@@ -15,12 +15,12 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows::core::PCWSTR;
 
-use crate::CONTEXT_MENU_CONFIG_KEY;
+use crate::{CONTEXT_MENU_CONFIG_KEY, has_package_identity, read_shell_state, shell_state_dir};
 
 const CONTEXT_MENU_DLL: &str = "find_plus_shell.dll";
 const CONTEXT_MENU_PACKAGE: &str = "find-plus-shell.msix";
 const CONTEXT_MENU_MANIFEST: &str = "AppxManifest.xml";
-const CONTEXT_MENU_PACKAGE_NAME: &str = "FindPlus.Desktop";
+const CONTEXT_MENU_PACKAGE_NAME: &str = "FindPlus.Desktop.Shell";
 const CONTEXT_MENU_CLSID_KEY: &str =
     r"Software\Classes\CLSID\{63C58E48-6D45-49A7-9B4F-39D76C75C2A1}";
 const CONTEXT_MENU_VERBS: [(&str, &str); 3] = [
@@ -34,20 +34,61 @@ const CONTEXT_MENU_VERBS: [(&str, &str); 3] = [
     ),
     (r"Software\Classes\Drive\shell\FindPlus.OpenFolder", "%1"),
 ];
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn shell_package_fingerprint(executable: &Path) -> Option<String> {
+    let mut hash = FNV_OFFSET_BASIS;
+    let mut found = false;
+    for name in [CONTEXT_MENU_PACKAGE, CONTEXT_MENU_MANIFEST] {
+        let Ok(contents) = fs::read(executable.with_file_name(name)) else {
+            continue;
+        };
+        found = true;
+        for byte in name.bytes().chain([0]).chain(contents) {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(FNV_PRIME);
+        }
+    }
+    found.then(|| format!("{hash:016x}"))
+}
 
 /// Registers the folder context-menu entries for the current user.
 pub fn install(executable: &Path, label: &str, description: &str) -> Result<(), String> {
     // Older builds registered an in-proc COM handler here. Removing it prevents
     // a stale per-user CLSID from shadowing the package COM server.
     delete_registry_tree(CONTEXT_MENU_CLSID_KEY)?;
-    write_menu_metadata(executable, label, description)?;
-    let _ = activate_sparse_package(executable);
-    install_classic_commands(executable, label)
+    let previous_location = read_shell_state("package-location");
+    let previous_fingerprint = read_shell_state("package-fingerprint");
+    let package_fingerprint = shell_package_fingerprint(executable).unwrap_or_default();
+    write_shared_shell_state(executable, label, description, true, &package_fingerprint)?;
+
+    if has_package_identity() {
+        let _ = write_registry_metadata(executable, label, description);
+        let _ = remove_classic_commands();
+        notify_shell_changed();
+        return Ok(());
+    }
+
+    if activate_sparse_package(
+        executable,
+        previous_location.as_deref(),
+        previous_fingerprint.as_deref(),
+        &package_fingerprint,
+    ) {
+        let _ = write_registry_metadata(executable, label, description);
+        remove_classic_commands()?;
+    } else {
+        write_registry_metadata(executable, label, description)?;
+        install_classic_commands(executable, label)?;
+    }
+    notify_shell_changed();
+    Ok(())
 }
 
 /// Removes all per-user folder context-menu registrations for find+.
 pub fn uninstall() -> Result<(), String> {
-    let mut first_error = None;
+    let mut first_error = write_shared_enabled(false).err();
     for key in [CONTEXT_MENU_CONFIG_KEY, CONTEXT_MENU_CLSID_KEY]
         .into_iter()
         .chain(CONTEXT_MENU_VERBS.into_iter().map(|(verb, _)| verb))
@@ -63,7 +104,50 @@ pub fn uninstall() -> Result<(), String> {
     }
 }
 
-fn write_menu_metadata(executable: &Path, label: &str, description: &str) -> Result<(), String> {
+fn write_shared_shell_state(
+    executable: &Path,
+    label: &str,
+    description: &str,
+    enabled: bool,
+    package_fingerprint: &str,
+) -> Result<(), String> {
+    let directory = shell_state_dir().ok_or_else(|| "USERPROFILE is not set".to_owned())?;
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let executable_text = executable.to_string_lossy();
+    let icon_path = executable.with_file_name("find-plus.ico");
+    let icon_text = if icon_path.is_file() {
+        icon_path.to_string_lossy()
+    } else {
+        executable_text.clone()
+    };
+    let package_location = executable
+        .parent()
+        .map(|directory| directory.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    write_state_file(&directory, "title", label)?;
+    write_state_file(&directory, "description", description)?;
+    write_state_file(&directory, "executable", &executable_text)?;
+    write_state_file(&directory, "icon", &format!("{icon_text},0"))?;
+    write_state_file(&directory, "package-location", &package_location)?;
+    write_state_file(&directory, "package-fingerprint", package_fingerprint)?;
+    write_state_file(&directory, "enabled", if enabled { "1" } else { "0" })
+}
+
+fn write_shared_enabled(enabled: bool) -> Result<(), String> {
+    let directory = shell_state_dir().ok_or_else(|| "USERPROFILE is not set".to_owned())?;
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    write_state_file(&directory, "enabled", if enabled { "1" } else { "0" })
+}
+
+fn write_state_file(directory: &Path, name: &str, value: &str) -> Result<(), String> {
+    fs::write(directory.join(name), value.as_bytes()).map_err(|error| error.to_string())
+}
+
+fn write_registry_metadata(
+    executable: &Path,
+    label: &str,
+    description: &str,
+) -> Result<(), String> {
     let executable_text = executable.to_string_lossy();
     let icon = format!("{executable_text},0");
     write_registry_string(CONTEXT_MENU_CONFIG_KEY, "Title", label)?;
@@ -71,6 +155,21 @@ fn write_menu_metadata(executable: &Path, label: &str, description: &str) -> Res
     write_registry_string(CONTEXT_MENU_CONFIG_KEY, "Executable", &executable_text)?;
     write_registry_string(CONTEXT_MENU_CONFIG_KEY, "Icon", &icon)?;
     write_registry_dword(CONTEXT_MENU_CONFIG_KEY, "Enabled", 1)
+}
+
+fn remove_classic_commands() -> Result<(), String> {
+    let mut first_error = None;
+    for key in std::iter::once(CONTEXT_MENU_CLSID_KEY)
+        .chain(CONTEXT_MENU_VERBS.into_iter().map(|(verb, _)| verb))
+    {
+        if let Err(error) = delete_registry_tree(key) {
+            first_error.get_or_insert(error);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 fn install_classic_commands(executable: &Path, label: &str) -> Result<(), String> {
@@ -89,14 +188,15 @@ fn install_classic_commands(executable: &Path, label: &str) -> Result<(), String
             &format!("{quoted_executable} \"{placeholder}\""),
         )?;
     }
-    notify_shell_changed();
     Ok(())
 }
 
-fn activate_sparse_package(executable: &Path) -> bool {
-    if has_package_identity() {
-        return true;
-    }
+fn activate_sparse_package(
+    executable: &Path,
+    previous_location: Option<&str>,
+    previous_fingerprint: Option<&str>,
+    current_fingerprint: &str,
+) -> bool {
     if windows_build_number().unwrap_or(0) < 22_000
         || !executable.with_file_name(CONTEXT_MENU_DLL).is_file()
     {
@@ -116,6 +216,18 @@ fn activate_sparse_package(executable: &Path) -> bool {
             &[
                 ("FIND_PLUS_SHELL_PACKAGE", package.as_os_str()),
                 ("FIND_PLUS_SHELL_LOCATION", directory.as_os_str()),
+                (
+                    "FIND_PLUS_PREVIOUS_LOCATION",
+                    OsStr::new(previous_location.unwrap_or_default()),
+                ),
+                (
+                    "FIND_PLUS_PREVIOUS_FINGERPRINT",
+                    OsStr::new(previous_fingerprint.unwrap_or_default()),
+                ),
+                (
+                    "FIND_PLUS_CURRENT_FINGERPRINT",
+                    OsStr::new(current_fingerprint),
+                ),
             ],
         ) {
             return true;
@@ -124,29 +236,39 @@ fn activate_sparse_package(executable: &Path) -> bool {
 
     let manifest = executable.with_file_name(CONTEXT_MENU_MANIFEST);
     if manifest.is_file() {
+        let Some(directory) = executable.parent() else {
+            return false;
+        };
         let command = package_registration_command(
-            "Add-AppxPackage -Path $env:FIND_PLUS_SHELL_MANIFEST -Register -ForceUpdateFromAnyVersion -ForceApplicationShutdown",
+            "Add-AppxPackage -Path $env:FIND_PLUS_SHELL_MANIFEST -Register -ExternalLocation $env:FIND_PLUS_SHELL_LOCATION -ForceUpdateFromAnyVersion -ForceApplicationShutdown",
         );
         return run_powershell(
             &command,
-            &[("FIND_PLUS_SHELL_MANIFEST", manifest.as_os_str())],
+            &[
+                ("FIND_PLUS_SHELL_MANIFEST", manifest.as_os_str()),
+                ("FIND_PLUS_SHELL_LOCATION", directory.as_os_str()),
+                (
+                    "FIND_PLUS_PREVIOUS_LOCATION",
+                    OsStr::new(previous_location.unwrap_or_default()),
+                ),
+                (
+                    "FIND_PLUS_PREVIOUS_FINGERPRINT",
+                    OsStr::new(previous_fingerprint.unwrap_or_default()),
+                ),
+                (
+                    "FIND_PLUS_CURRENT_FINGERPRINT",
+                    OsStr::new(current_fingerprint),
+                ),
+            ],
         );
     }
 
     false
 }
 
-fn has_package_identity() -> bool {
-    let mut package_full_name_length = 0u32;
-    // SAFETY: the length pointer is valid for writes, and passing None asks
-    // Windows for the required buffer size without writing package data.
-    let status = unsafe { GetCurrentPackageFullName(&mut package_full_name_length, None) };
-    status == ERROR_INSUFFICIENT_BUFFER
-}
-
 fn package_registration_command(install_command: &str) -> String {
     format!(
-        "$ErrorActionPreference = 'Stop'; $p = Get-AppxPackage -Name '{CONTEXT_MENU_PACKAGE_NAME}' -ErrorAction SilentlyContinue; if ($p -and [string]$p.Status -ne 'Ok') {{ $p | Remove-AppxPackage -ErrorAction SilentlyContinue; $p = $null }}; if (-not $p) {{ {install_command} }}"
+        "$ErrorActionPreference = 'Stop'; $p = Get-AppxPackage -Name '{CONTEXT_MENU_PACKAGE_NAME}' -ErrorAction SilentlyContinue; $sameSource = [bool]$env:FIND_PLUS_PREVIOUS_LOCATION -and ([string]$env:FIND_PLUS_PREVIOUS_LOCATION -ieq [string]$env:FIND_PLUS_SHELL_LOCATION) -and [bool]$env:FIND_PLUS_PREVIOUS_FINGERPRINT -and ([string]$env:FIND_PLUS_PREVIOUS_FINGERPRINT -eq [string]$env:FIND_PLUS_CURRENT_FINGERPRINT); if ($p -and [string]$p.Status -eq 'Ok' -and $sameSource) {{ exit 0 }}; if ($p) {{ $p | Remove-AppxPackage -ErrorAction SilentlyContinue; $p = $null }}; if (-not $p) {{ {install_command} }}"
     )
 }
 
@@ -272,7 +394,7 @@ fn delete_registry_tree(subkey: &str) -> Result<(), String> {
     // SAFETY: subkey is null-terminated and the call only removes the named key tree.
     let status = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr())) };
     match status {
-        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
         _ => Err(registry_error("remove registry key", status)),
     }
 }

@@ -1,0 +1,30 @@
+FFmpeg LGPLv3 source and build information
+==========================================
+
+This is the fallback notice bundled with find+. Release packages include the
+exact FFmpeg upstream source and FFmpeg-Builds build script archives generated
+while preparing the runtime.
+
+The authoritative build-specific information is:
+
+- runtime/runtime-manifest.json: the downloaded archive URL and resolved
+  SHA-256 for the packaged build
+- runtime/licenses/ffmpeg/SOURCE-OFFER.txt: the build-specific source and
+  build-script references generated while preparing the runtime
+- runtime/licenses/ffmpeg/CONFIGURE.txt: the configure line extracted from
+  the packaged FFmpeg binaries
+- runtime/licenses/ffmpeg/source/SOURCE-MANIFEST.json: the included upstream
+  source and FFmpeg-Builds archives with their SHA-256 values
+- ffmpeg -hide_banner -version: the exact version string and upstream commit
+
+The packaged LGPL build must not enable --enable-gpl or --enable-nonfree.
+The FFmpeg-Builds scripts must remain available with the FFmpeg upstream source
+and the sources for all linked external libraries needed to rebuild the
+binaries. LGPLv3 and GPLv3 license texts are included in this directory.
+
+For at least three years after distribution, find+ offers the complete
+Corresponding Source for the packaged build at no charge. Requests:
+https://github.com/charles-ckai/find-plus/issues
+
+The LGPL permits commercial use without a license fee. Patent rights are
+separate from the copyright license.

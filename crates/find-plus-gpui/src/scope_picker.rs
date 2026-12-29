@@ -87,6 +87,7 @@ pub(crate) struct ScopePicker {
     expanded: BTreeSet<String>,
     selected: BTreeSet<ScopeSelection>,
     scroll_handle: VirtualListScrollHandle,
+    rows_generation: u64,
     on_apply: ApplyScopeSelection,
     _filter_subscription: Subscription,
 }
@@ -107,7 +108,7 @@ impl ScopePicker {
             cx.new(|cx| InputState::new(window, cx).placeholder(tr!("scope.filter_placeholder")));
         let filter_subscription = cx.subscribe(&filter, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
-                this.refresh_rows(cx);
+                this.schedule_rows_refresh(cx);
                 cx.notify();
             }
         });
@@ -119,6 +120,7 @@ impl ScopePicker {
             expanded,
             selected: selected.into_iter().collect(),
             scroll_handle: VirtualListScrollHandle::new(),
+            rows_generation: 0,
             on_apply: Rc::new(on_apply),
             _filter_subscription: filter_subscription,
         }
@@ -132,15 +134,37 @@ impl ScopePicker {
         (self.on_apply)(self.selected.iter().cloned().collect(), window, cx);
     }
 
-    fn refresh_rows(&mut self, cx: &mut Context<Self>) {
+    fn schedule_rows_refresh(&mut self, cx: &mut Context<Self>) {
+        let generation = self.rows_generation.wrapping_add(1);
+        self.rows_generation = generation;
         let query = self.filter.read(cx).value().trim().to_lowercase();
-        if !query.is_empty() {
-            self.expanded
-                .extend(self.tree.matching_expansion_paths(&query));
-        }
-        self.rows = Arc::new(self.tree.visible_rows(&query, &self.expanded));
-        self.scroll_handle
-            .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+        let tree = Arc::clone(&self.tree);
+        let expanded = self.expanded.clone();
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let (expanded, rows) = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut expanded = expanded;
+                    if !query.is_empty() {
+                        expanded.extend(tree.matching_expansion_paths(&query));
+                    }
+                    let rows = tree.visible_rows(&query, &expanded);
+                    (expanded, rows)
+                })
+                .await;
+            let _ = workspace.update(cx, |this, cx| {
+                if this.rows_generation != generation {
+                    return;
+                }
+                this.expanded = expanded;
+                this.rows = Arc::new(rows);
+                this.scroll_handle
+                    .scroll_to_item(0, gpui_kit::ScrollStrategy::Top);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn toggle_folder(&mut self, relative_path: &str, cx: &mut Context<Self>) {
@@ -148,7 +172,12 @@ impl ScopePicker {
             self.expanded.insert(relative_path.to_owned());
         }
         let query = self.filter.read(cx).value().trim().to_lowercase();
-        self.rows = Arc::new(self.tree.visible_rows(&query, &self.expanded));
+        if query.is_empty() {
+            self.rows_generation = self.rows_generation.wrapping_add(1);
+            self.rows = Arc::new(self.tree.visible_rows("", &self.expanded));
+        } else {
+            self.schedule_rows_refresh(cx);
+        }
         cx.notify();
     }
 

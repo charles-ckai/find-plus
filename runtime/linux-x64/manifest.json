@@ -31,6 +31,24 @@
       }
     },
     {
+      "id": "libtiff",
+      "name": "libtiff",
+      "version": "4.7.2 without JBIG-KIT",
+      "role": "TIFF decoding for Tesseract and Leptonica",
+      "source": "https://download.osgeo.org/libtiff/tiff-4.7.2.tar.gz (SHA-256 672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a); zlib 1.4 static from https://zlib.net/zlib-1.4.tar.xz (SHA-256 4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c)",
+      "license": "libtiff BSD-style and zlib licenses",
+      "licenseFiles": [
+        "licenses/tiff/LICENSE.md",
+        "licenses/zlib/LICENSE",
+        "licenses/tiff/BUILD-INFO.txt",
+        "licenses/tiff/source/tiff-4.7.2.tar.gz",
+        "licenses/tiff/source/zlib-1.4.tar.xz"
+      ],
+      "files": {
+        "lib/libtiff.so.6.3.0": "a0f41891fa78e4c2768225bd9c749154abb58243f38f713cf432804fb32a659c"
+      }
+    },
+    {
       "id": "pdfium",
       "name": "PDFium",
       "version": "160.0.8193",
@@ -89,19 +107,24 @@
     {
       "id": "ffmpeg",
       "name": "FFmpeg",
-      "version": "N-129547-gf9808ae2ce-20261205",
+      "version": "N-131011-gd65878e7c9-20261228",
       "role": "Media probe, decode, subtitles, audio extraction, and video keyframes",
       "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl.tar.xz",
       "license": "LGPL-2.1-or-later",
       "licenseFiles": [
         "licenses/ffmpeg/LICENSE.txt",
-        "FFMPEG-SOURCE-OFFER.txt"
+        "licenses/ffmpeg/SOURCE-OFFER.txt",
+        "licenses/ffmpeg/CONFIGURE.txt",
+        "licenses/ffmpeg/BUILD-METADATA.txt",
+        "licenses/ffmpeg/source/SOURCE-MANIFEST.json",
+        "licenses/ffmpeg/source/ffmpeg-d65878e7c9faa64797dcbed7d0a9ba478ac559fe.tar.gz",
+        "licenses/ffmpeg/source/ffmpeg-builds-a6222845551dbde93de4ada2df6b9e3b0057830a.tar.gz"
       ],
       "files": {
-        "bin/ffmpeg": "e173334a30671eba3841cae2da2e1ebe1ba6dccd988694764db3ba81cf246deb",
-        "bin/ffplay": "6bb110c1b578f7e8b1724718a8c43c9d8362b475335ae0f70c62c3105dad55ad",
-        "bin/ffprobe": "aec5f37730fdaf48e254559d6700742ba908c747687e20a63d9e4979f00aa042",
-        "downloads/ffmpeg-master-latest-linux64-lgpl.tar.xz": "8eefbb4c4f7fc1f5c3ea8e71a92b0d6df6c3bb2d0e692b6a4eca3b6e216c4f96"
+        "bin/ffmpeg": "34ca9c17734ed35031a6e24cf20dcd5bdd43f68da721d1693b8d01bfbec3ee62",
+        "bin/ffplay": "36fcf598f3ddd3bb2540622bff725adc1e2c05d3d1750bc00f17731535b52a22",
+        "bin/ffprobe": "765d58d2cf5b1203b443587db7d1e0a041ed5bff0a5822077b10c2832ac0d344",
+        "downloads/ffmpeg-master-latest-linux64-lgpl.tar.xz": "71196335077368ac462d6a742b1144e7d8967492e50b0d5ddd68df1c31a1a2d7"
       }
     },
     {
@@ -127,7 +150,12 @@
       "version": "ggml-base",
       "role": "Multilingual speech recognition weights",
       "source": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
-      "license": "See upstream whisper.cpp model card",
+      "license": "MIT (whisper.cpp conversion repository) and Apache-2.0 (upstream OpenAI Whisper model card)",
+      "licenseFiles": [
+        "licenses/models/WHISPER-MIT.txt",
+        "licenses/models/APACHE-2.0.txt",
+        "licenses/models/NOTICE.txt"
+      ],
       "files": {
         "models/ggml-base.bin": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"
       }
@@ -189,8 +217,18 @@
     },
     {
       "path": "downloads/ffmpeg-master-latest-linux64-lgpl.tar.xz",
-      "size": 59015548,
-      "sha256": "8eefbb4c4f7fc1f5c3ea8e71a92b0d6df6c3bb2d0e692b6a4eca3b6e216c4f96"
+      "size": 59719972,
+      "sha256": "71196335077368ac462d6a742b1144e7d8967492e50b0d5ddd68df1c31a1a2d7"
+    },
+    {
+      "path": "licenses/ffmpeg/source/ffmpeg-d65878e7c9faa64797dcbed7d0a9ba478ac559fe.tar.gz",
+      "size": 18973295,
+      "sha256": "11a567ef2b2bc37186e51b5d3c6cab05cbd27f825e454e67ba250fdd9786a95d"
+    },
+    {
+      "path": "licenses/ffmpeg/source/ffmpeg-builds-a6222845551dbde93de4ada2df6b9e3b0057830a.tar.gz",
+      "size": 128688,
+      "sha256": "dfce76cdecab727bcfa3643984630bf3dd6c30d979313b47e828d890b57cb0f7"
     },
     {
       "path": "downloads/microsoft.ml.onnxruntime.1.32.0.nupkg",
@@ -201,6 +239,16 @@
       "path": "downloads/pdfium-linux-x64.tgz",
       "size": 3959400,
       "sha256": "36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3"
+    },
+    {
+      "path": "licenses/tiff/source/tiff-4.7.2.tar.gz",
+      "size": 4083368,
+      "sha256": "672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a"
+    },
+    {
+      "path": "licenses/tiff/source/zlib-1.4.tar.xz",
+      "size": 1320316,
+      "sha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c"
     },
     {
       "path": "downloads/whisper-bin-ubuntu-x64-b5907.tar.gz",
@@ -286,6 +334,12 @@
         "models/clap/audio_model_quantized.onnx",
         "models/clap/text_model_quantized.onnx"
       ]
+    },
+    "libtiff": {
+      "version": "4.7.2",
+      "jbig": false,
+      "tiffOcrPassed": true,
+      "verifiedOn": "2026-12-29"
     }
   }
 }

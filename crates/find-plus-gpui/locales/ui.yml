@@ -822,11 +822,11 @@ settings.folder_context_menu:
   es: "Menú contextual de carpetas"
   ja: "フォルダーのコンテキスト メニュー"
 settings.folder_context_menu_description:
-  zh-CN: "在文件夹、文件夹背景和磁盘的右键菜单中显示“使用 find+ 打开”。Windows 11 优先使用新式菜单，不可用时回退到经典菜单。"
-  zh-TW: "在資料夾、資料夾背景和磁碟的右鍵選單中顯示「使用 find+ 開啟」。Windows 11 優先使用新式選單，無法使用時改用經典選單。"
-  en: "Show “Open with find+” on folders, folder backgrounds, and drives. Windows 11 uses the modern menu when available and falls back to the classic menu."
-  es: "Muestra «Abrir con find+» en carpetas, fondo de carpeta y unidades. En Windows 11 usa el menú moderno cuando está disponible y recurre al menú clásico si no lo está."
-  ja: "フォルダー、フォルダーの背景、ドライブのコンテキスト メニューに「find+ で開く」を表示します。Windows 11 では利用可能なら新式メニューを使用し、使用できない場合は従来のメニューにフォールバックします。"
+  zh-CN: "在文件夹、文件夹背景和磁盘的右键菜单中显示“使用 find+ 打开”。Windows 11 同时支持新式菜单和“显示更多选项”经典菜单。"
+  zh-TW: "在資料夾、資料夾背景和磁碟的右鍵選單中顯示「使用 find+ 開啟」。Windows 11 同時支援新式選單和「顯示更多選項」傳統選單。"
+  en: "Show “Open with find+” on folders, folder backgrounds, and drives. Windows 11 shows the command in both the modern menu and the “Show more options” classic menu."
+  es: "Muestra «Abrir con find+» en carpetas, fondo de carpeta y unidades. En Windows 11 aparece tanto en el menú moderno como en el menú clásico «Mostrar más opciones»."
+  ja: "フォルダー、フォルダーの背景、ドライブのコンテキスト メニューに「find+ で開く」を表示します。Windows 11 では新式メニューと「その他のオプションを表示」の従来型メニューの両方に表示されます。"
 settings.folder_context_menu_toggle:
   zh-CN: "启用“使用 find+ 打开”"
   zh-TW: "啟用「使用 find+ 開啟」"
@@ -1253,6 +1253,12 @@ model.not_installed:
   en: "Not installed · %{size}"
   es: "No instalado · %{size}"
   ja: "未インストール · %{size}"
+model.checking_status:
+  zh-CN: "正在检查模型…"
+  zh-TW: "正在檢查模型…"
+  en: "Checking models…"
+  es: "Comprobando modelos…"
+  ja: "モデルを確認中…"
 model.downloading_status:
   zh-CN: "下载中 %{percent}% · %{downloaded} / %{total}"
   zh-TW: "下載中 %{percent}% · %{downloaded} / %{total}"
@@ -1367,6 +1373,12 @@ viewer.office_page:
   en: "Office page"
   es: "Página de Office"
   ja: "Office ページ"
+viewer.navigation:
+  zh-CN: "导航"
+  zh-TW: "導覽"
+  en: "Navigation"
+  es: "Navegación"
+  ja: "ナビゲーション"
 viewer.page_navigation:
   zh-CN: "文档导航"
   zh-TW: "文件導覽"
@@ -1535,3 +1547,21 @@ viewer.select_all:
   en: "Select all"
   es: "Seleccionar todo"
   ja: "すべて選択"
+file_context_menu.copy:
+  zh-CN: "复制"
+  zh-TW: "複製"
+  en: "Copy"
+  es: "Copiar"
+  ja: "コピー"
+file_context_menu.open_with_system:
+  zh-CN: "从系统打开"
+  zh-TW: "從系統開啟"
+  en: "Open with system"
+  es: "Abrir con el sistema"
+  ja: "システムで開く"
+file_context_menu.reveal_in_file_manager:
+  zh-CN: "在资源管理器中浏览"
+  zh-TW: "在檔案總管中瀏覽"
+  en: "Browse in File Explorer"
+  es: "Mostrar en el Explorador de archivos"
+  ja: "エクスプローラーで表示"

@@ -27,12 +27,11 @@ use find_plus_core::{
 use gpui_kit::base::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::base::{ElementExt as _, InteractiveElementExt as _, StyledExt as _};
 use gpui_kit::{
-    Anchor, AppContext as _, Bounds, Context, DragMoveEvent, Entity, FocusHandle, Focusable as _,
-    ImageSource, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
-    PathPromptOptions, Pixels, Render, RenderImage, ScrollHandle, SharedString,
+    Anchor, AppContext as _, Bounds, ClipboardItem, Context, DragMoveEvent, Entity, FocusHandle,
+    Focusable as _, ImageSource, InteractiveElement, IntoElement, MouseButton, ObjectFit,
+    ParentElement, PathPromptOptions, Pixels, Render, RenderImage, ScrollHandle, SharedString,
     StatefulInteractiveElement, StyleRefinement, Styled, StyledImage, Subscription, Task, Window,
     WindowBounds, WindowControlArea,
-    assets::IconName as AssetsIconName,
     component::{
         ActiveTheme as _, Disableable, Icon, IconName, Selectable, Sizable,
         VirtualListScrollHandle, WindowExt,
@@ -41,7 +40,7 @@ use gpui_kit::{
         h_resizable,
         input::{Input, InputEvent, InputState},
         list::ListItem,
-        menu::{ContextMenuExt as _, DropdownMenu, PopupMenuItem},
+        menu::{ContextMenuExt as _, DropdownMenu, PopupMenu, PopupMenuItem},
         notification::Notification,
         popover::Popover,
         radio::{Radio, RadioGroup},
@@ -63,7 +62,10 @@ use crate::actions::{
     FocusSearch, NextResult, OpenFolder, OpenSelectedMatch, PauseIndex, PreviousResult, RunSearch,
     SelectAllViewer, ShowExplorer, ShowSearch, ShowSettings, ToggleTheme,
 };
+#[cfg(not(all(windows, not(feature = "test-support"))))]
 use crate::clipboard::write_bundle;
+#[cfg(all(windows, not(feature = "test-support")))]
+use crate::clipboard::write_bundle_worker;
 use crate::document_theme;
 use crate::i18n::{self, Language, tr};
 use crate::media::{self, MediaMetadata, MediaPlayback};
@@ -83,8 +85,8 @@ use crate::viewer::session::{
 use crate::viewer::table::geometry::{
     TABLE_COLUMN_HEADER_HEIGHT, TABLE_DEFAULT_FONT_SIZE_PX, TABLE_MIN_COLUMN_WIDTH,
     TABLE_MIN_ROW_HEIGHT, TABLE_RESIZE_HANDLE_SIZE, TABLE_ROW_HEADER_WIDTH, TABLE_TEXT_LINE_HEIGHT,
-    TableHitGrid, plain_table_clipboard, structured_table_match_cell, table_page_with_geometry,
-    table_select_all,
+    TableHitGrid, plain_table_clipboard, structured_table_match_cell, table_hit_grid,
+    table_page_with_geometry, table_select_all,
 };
 use crate::viewer::table::state::{
     TableResizeAxis, TableResizeDrag, TableResizeOrigin, TableSession,
@@ -92,9 +94,9 @@ use crate::viewer::table::state::{
 use crate::viewer::text::{
     hsla_to_rgba, line_byte_range, make_text_highlighter, markdown_code_blocks,
     render_inline_highlight_text, render_line_matches, render_syntax_line, search_spans_snapshot,
-    syntax_color, syntax_snapshot, text_display_content, text_view_should_chunk,
+    syntax_color, syntax_snapshot, text_display_content,
 };
-use crate::workspace_tree::{normalize_relative_path, workspace_tree};
+use crate::workspace_tree::{WorkspaceTree, normalize_relative_path, workspace_tree};
 
 type FileBatchReceiver = Receiver<Result<Vec<FileMatch>, String>>;
 type QueryBatchReceiver = Option<(QueryId, FileBatchReceiver)>;
@@ -135,11 +137,12 @@ struct DocumentLoadOutcome {
     syntax_spans: Arc<Vec<Vec<SyntaxSpan>>>,
     text_display: String,
     text_source: Option<String>,
-    text_chunked: bool,
     search_query: Option<SearchQuery>,
     search_spans: Arc<Vec<Vec<HighlightSpan>>>,
     media_metadata: MediaMetadata,
     image_frame: Option<Arc<RenderImage>>,
+    page_navigation_rows: Vec<(u32, String)>,
+    table_geometry: Option<(u32, TableHitGrid)>,
 }
 struct DocumentLoadRequest {
     request_id: u64,
@@ -347,10 +350,20 @@ fn scope_kind_icon(is_directory: bool) -> IconName {
     }
 }
 
+fn selected_control_button(button: Button, selected: bool) -> Button {
+    button.toggled(selected).when(selected, |button| {
+        button
+            .bg(theme::selected_control())
+            .border_color(theme::selected_control())
+            .text_color(theme::selected_control_foreground())
+    })
+}
+
 #[derive(Debug)]
 enum IndexTaskOutcome {
     Ready(IndexStats),
     Stale,
+    NotBuilt,
     Failed(String),
 }
 
@@ -409,12 +422,19 @@ pub struct Workspace {
     _shell_integration_task: Option<Task<()>>,
     config_save_generation: Arc<AtomicU64>,
     config_save_lock: Arc<Mutex<()>>,
+    #[cfg(all(windows, not(feature = "test-support")))]
+    clipboard_write_generation: Arc<AtomicU64>,
+    #[cfg(all(windows, not(feature = "test-support")))]
+    clipboard_write_lock: Arc<Mutex<()>>,
     capabilities: RuntimeCapabilities,
     explorer_directories: BTreeMap<String, Vec<DiscoveredDirectoryEntry>>,
     explorer_expanded: BTreeSet<String>,
+    explorer_loading: BTreeSet<String>,
+    explorer_load_generation: u64,
     explorer_file_index: Arc<BTreeMap<String, DiscoveredFile>>,
     explorer_tree: Entity<TreeState>,
     _scope_picker_task: Option<Task<()>>,
+    index_action_sequence: u64,
     index_poll_active: bool,
     index_phase: IndexPhase,
     index_receiver: Option<IndexTaskReceiver>,
@@ -430,12 +450,18 @@ pub struct Workspace {
     document_page_scroll_sequence: u64,
     document_load_sequence: u64,
     document_load_requests: Vec<DocumentLoadRequest>,
+    text_highlight_generation: u64,
+    media_playback_sequence: u64,
+    media_start_document: Option<DocumentId>,
     media_playback: Option<MediaPlayback>,
     media_poll_task: Option<Task<()>>,
     model_downloads: Vec<(ModelCategory, ModelDownloadState)>,
+    model_user_installed: Vec<(ModelCategory, bool)>,
     model_download_receiver: Option<Receiver<ModelDownloadEvent>>,
     model_download_category: Option<ModelCategory>,
     model_download_task: Option<Task<()>>,
+    _model_probe_task: Option<Task<()>>,
+    pending_model_probe_search: Option<ModelCategory>,
     pending_model_search: Option<ModelCategory>,
     folder_task: Option<Task<()>>,
     pending_search_after_open: bool,
@@ -450,6 +476,16 @@ impl Workspace {
             Ok(config) => (config, None),
             Err(error) => (AppConfig::default(), Some(error.to_string())),
         };
+        Self::new_with_config(window, config, config_error, cx)
+    }
+
+    /// Creates the workspace with configuration loaded before the UI loop starts.
+    pub fn new_with_config(
+        window: &mut Window,
+        config: AppConfig,
+        config_error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         i18n::set_language(Language::from_config(&config.language));
         let dark = matches!(
             config.theme,
@@ -474,7 +510,11 @@ impl Workspace {
         let explorer_tree = cx.new(|cx| TreeState::new(cx));
         let model_downloads = ModelCategory::ALL
             .into_iter()
-            .map(|category| (category, installed_state_in_environment(category)))
+            .map(|category| (category, ModelDownloadState::Checking))
+            .collect();
+        let model_user_installed = ModelCategory::ALL
+            .into_iter()
+            .map(|category| (category, false))
             .collect();
 
         let query_subscription =
@@ -513,7 +553,7 @@ impl Workspace {
         } else {
             MatchMode::Literal
         };
-        let workspace = Self {
+        let mut workspace = Self {
             root: None,
             window_width: f32::from(window.bounds().size.width),
             query_input,
@@ -562,12 +602,19 @@ impl Workspace {
             _shell_integration_task: None,
             config_save_generation: Arc::new(AtomicU64::new(0)),
             config_save_lock: Arc::new(Mutex::new(())),
-            capabilities: RuntimeCapabilities::detect_local(),
+            #[cfg(all(windows, not(feature = "test-support")))]
+            clipboard_write_generation: Arc::new(AtomicU64::new(0)),
+            #[cfg(all(windows, not(feature = "test-support")))]
+            clipboard_write_lock: Arc::new(Mutex::new(())),
+            capabilities: RuntimeCapabilities::pending(),
             explorer_directories: BTreeMap::new(),
             explorer_expanded: BTreeSet::new(),
+            explorer_loading: BTreeSet::new(),
+            explorer_load_generation: 0,
             explorer_file_index: Arc::new(BTreeMap::new()),
             explorer_tree,
             _scope_picker_task: None,
+            index_action_sequence: 0,
             index_poll_active: false,
             index_phase: IndexPhase::NotBuilt,
             index_receiver: None,
@@ -583,12 +630,18 @@ impl Workspace {
             document_page_scroll_sequence: 0,
             document_load_sequence: 0,
             document_load_requests: Vec::new(),
+            text_highlight_generation: 0,
+            media_playback_sequence: 0,
+            media_start_document: None,
             media_playback: None,
             media_poll_task: None,
             model_downloads,
+            model_user_installed,
             model_download_receiver: None,
             model_download_category: None,
             model_download_task: None,
+            _model_probe_task: None,
+            pending_model_probe_search: None,
             pending_model_search: None,
             folder_task: None,
             pending_search_after_open: false,
@@ -601,6 +654,7 @@ impl Workspace {
             _index_task: None,
         };
         Self::spawn_capabilities_probe(cx);
+        workspace.spawn_model_state_probe(window, cx);
         workspace
     }
 
@@ -617,6 +671,46 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    fn spawn_model_state_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._model_probe_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let states = cx
+                .background_executor()
+                .spawn(async {
+                    ModelCategory::ALL
+                        .into_iter()
+                        .map(|category| {
+                            (
+                                category,
+                                installed_state_in_environment(category),
+                                user_model_installed(category),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                for (category, state, user_installed) in states {
+                    if matches!(
+                        this.model_download_state(category),
+                        Some(ModelDownloadState::Checking)
+                    ) {
+                        this.set_model_download_state(category, state);
+                    }
+                    this.set_model_user_files_installed(category, user_installed);
+                }
+                let pending = this.pending_model_probe_search.take();
+                if let Some(category) = pending
+                    && this.model_download_receiver.is_none()
+                    && search_model_category(this.search_kind) == Some(category)
+                {
+                    this.begin_search(Some(window), cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     #[cfg(feature = "test-support")]
@@ -814,30 +908,52 @@ impl Workspace {
     }
 
     fn reset_explorer(&mut self, cx: &mut Context<Self>) {
+        self.explorer_load_generation = self.explorer_load_generation.wrapping_add(1);
         self.explorer_directories.clear();
         self.explorer_expanded.clear();
+        self.explorer_loading.clear();
         self.explorer_file_index = Arc::new(BTreeMap::new());
-        self.load_explorer_directory("");
         self.rebuild_explorer_tree(cx);
+        self.spawn_explorer_directory_load(String::new(), cx);
     }
 
-    fn load_explorer_directory(&mut self, relative_path: &str) {
-        let Some(root) = self.root.as_deref() else {
+    fn spawn_explorer_directory_load(&mut self, relative_path: String, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
             return;
         };
-        let entries =
-            discover_directory_entries(root, Path::new(relative_path)).unwrap_or_default();
-        let file_index = Arc::make_mut(&mut self.explorer_file_index);
-        for entry in &entries {
-            if let DiscoveredDirectoryEntry::File(file) = entry {
-                file_index.insert(
-                    explorer_file_id(&normalize_relative_path(&file.relative_path)),
-                    file.clone(),
-                );
-            }
+        if !self.explorer_loading.insert(relative_path.clone()) {
+            return;
         }
-        self.explorer_directories
-            .insert(relative_path.to_owned(), entries);
+        let generation = self.explorer_load_generation;
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let scan_path = relative_path.clone();
+            let entries = cx
+                .background_executor()
+                .spawn(async move {
+                    discover_directory_entries(&root, Path::new(&scan_path)).unwrap_or_default()
+                })
+                .await;
+            let _ = workspace.update(cx, |this, cx| {
+                if this.explorer_load_generation != generation {
+                    return;
+                }
+                this.explorer_loading.remove(&relative_path);
+                let file_index = Arc::make_mut(&mut this.explorer_file_index);
+                for entry in &entries {
+                    if let DiscoveredDirectoryEntry::File(file) = entry {
+                        file_index.insert(
+                            explorer_file_id(&normalize_relative_path(&file.relative_path)),
+                            file.clone(),
+                        );
+                    }
+                }
+                this.explorer_directories.insert(relative_path, entries);
+                this.rebuild_explorer_tree(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn handle_explorer_tree_event(
@@ -852,10 +968,11 @@ impl Workspace {
                     return;
                 };
                 let relative_path = relative_path.to_owned();
-                let needs_load = !self.explorer_directories.contains_key(&relative_path);
+                let needs_load = !self.explorer_directories.contains_key(&relative_path)
+                    && !self.explorer_loading.contains(&relative_path);
                 self.explorer_expanded.insert(relative_path.clone());
                 if needs_load {
-                    self.load_explorer_directory(&relative_path);
+                    self.spawn_explorer_directory_load(relative_path, cx);
                     cx.defer_in(window, |this, _, cx| this.rebuild_explorer_tree(cx));
                 }
             }
@@ -1034,7 +1151,17 @@ impl Workspace {
     }
 
     fn stop_media_playback(&mut self) {
+        self.media_playback_sequence = self.media_playback_sequence.wrapping_add(1);
         self.media_poll_task = None;
+        if let Some(document_id) = self.media_start_document.take()
+            && let Some(tab) = self
+                .tabs
+                .iter_mut()
+                .find(|tab| tab.document_id == document_id)
+            && let Some(media) = tab.session.media_mut()
+        {
+            media.media_playing = false;
+        }
         let Some(playback) = self.media_playback.take() else {
             return;
         };
@@ -1052,11 +1179,18 @@ impl Workspace {
     }
 
     fn toggle_media_playback(&mut self, document_id: DocumentId, cx: &mut Context<Self>) {
-        if self
+        let is_playing = self
             .media_playback
             .as_ref()
             .is_some_and(|playback| playback.document_id == document_id)
-        {
+            || self.media_start_document.as_ref() == Some(&document_id)
+            || self
+                .tabs
+                .iter()
+                .find(|tab| tab.document_id == document_id)
+                .and_then(|tab| tab.session.media())
+                .is_some_and(|media| media.media_playing);
+        if is_playing {
             self.stop_media_playback();
             cx.notify();
             return;
@@ -1078,7 +1212,9 @@ impl Workspace {
         let resume_after_drag = self
             .media_playback
             .as_ref()
-            .is_some_and(|playback| playback.document_id == document_id);
+            .is_some_and(|playback| playback.document_id == document_id)
+            || self.media_start_document.as_ref() == Some(&document_id)
+            || media.media_playing;
         self.stop_media_playback();
         if let Some(seek_state) = seek_state {
             seek_state.update(cx, |state, _| {
@@ -1167,41 +1303,74 @@ impl Workspace {
         let Some(media) = tab.session.media() else {
             return;
         };
+        let path = tab.path.clone();
         let is_video = tab.document.viewer == ViewerKind::Video;
-        let result = MediaPlayback::start(
-            document_id.clone(),
-            &tab.path,
-            is_video,
-            media.media_position_ms,
-            media.media_duration_ms,
-        );
-        match result {
-            Ok(playback) => {
-                self.media_playback = Some(playback);
-                if let Some(tab) = self
-                    .tabs
-                    .iter_mut()
-                    .find(|tab| tab.document_id == document_id)
-                    && let Some(media) = tab.session.media_mut()
-                {
-                    media.media_playing = true;
-                    media.media_error = None;
-                }
-                self.spawn_media_poll(cx);
-            }
-            Err(error) => {
-                if let Some(tab) = self
-                    .tabs
-                    .iter_mut()
-                    .find(|tab| tab.document_id == document_id)
-                    && let Some(media) = tab.session.media_mut()
-                {
-                    media.media_playing = false;
-                    media.media_error = Some(error);
-                }
-            }
+        let position_ms = media.media_position_ms;
+        let duration_ms = media.media_duration_ms;
+        let task_document_id = document_id.clone();
+        if let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.document_id == document_id)
+            && let Some(media) = tab.session.media_mut()
+        {
+            media.media_playing = true;
+            media.media_error = None;
         }
+        self.media_start_document = Some(document_id.clone());
+        let sequence = self.media_playback_sequence;
         cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    MediaPlayback::start(
+                        task_document_id,
+                        &path,
+                        is_video,
+                        position_ms,
+                        duration_ms,
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.media_playback_sequence != sequence {
+                    if let Ok(playback) = result {
+                        playback.stop();
+                    }
+                    return;
+                }
+                this.media_start_document = None;
+                match result {
+                    Ok(playback) => {
+                        this.media_playback = Some(playback);
+                        if let Some(tab) = this
+                            .tabs
+                            .iter_mut()
+                            .find(|tab| tab.document_id == document_id)
+                            && let Some(media) = tab.session.media_mut()
+                        {
+                            media.media_playing = true;
+                            media.media_error = None;
+                        }
+                        this.spawn_media_poll(cx);
+                    }
+                    Err(error) => {
+                        if let Some(tab) = this
+                            .tabs
+                            .iter_mut()
+                            .find(|tab| tab.document_id == document_id)
+                            && let Some(media) = tab.session.media_mut()
+                        {
+                            media.media_playing = false;
+                            media.media_error = Some(error);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn seek_media_position(
@@ -1213,7 +1382,14 @@ impl Workspace {
         let was_playing = self
             .media_playback
             .as_ref()
-            .is_some_and(|playback| playback.document_id == document_id);
+            .is_some_and(|playback| playback.document_id == document_id)
+            || self.media_start_document.as_ref() == Some(&document_id)
+            || self
+                .tabs
+                .iter()
+                .find(|tab| tab.document_id == document_id)
+                .and_then(|tab| tab.session.media())
+                .is_some_and(|media| media.media_playing);
         self.stop_media_playback();
         if let Some(tab) = self
             .tabs
@@ -1444,27 +1620,96 @@ impl Workspace {
         let Some(tab) = self.active_tab.and_then(|index| self.tabs.get(index)) else {
             return;
         };
-        let bundle = {
+        let source = {
             let app: &mut gpui_kit::App = cx.borrow_mut();
-            clipboard_bundle_for_tab(tab, window, app)
+            clipboard_source_for_tab(tab, window, app)
         };
+        match source {
+            Ok(source) => {
+                cx.spawn_in(window, async move |this, cx| {
+                    let bundle = cx
+                        .background_executor()
+                        .spawn(async move { source.into_bundle() })
+                        .await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.finish_clipboard_bundle(bundle, window, cx);
+                    });
+                })
+                .detach();
+            }
+            Err(error) => self.finish_clipboard_bundle(Err(error), window, cx),
+        }
+    }
+
+    fn finish_clipboard_bundle(
+        &mut self,
+        bundle: Result<ClipboardBundle, ClipboardError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match bundle {
             Ok(bundle) => {
                 let kind = bundle.kind();
-                match write_bundle(&bundle, cx.borrow_mut()) {
-                    Ok(()) => {
-                        window.push_notification(
-                            Notification::success(copy_success_message(kind)),
-                            cx.borrow_mut(),
-                        );
-                    }
-                    Err(error) => {
-                        window.push_notification(
-                            Notification::error(tr!("copy.failed", error = error.to_string())),
-                            cx.borrow_mut(),
-                        );
-                    }
+                #[cfg(all(windows, not(feature = "test-support")))]
+                {
+                    let generation = self
+                        .clipboard_write_generation
+                        .fetch_add(1, Ordering::AcqRel)
+                        .wrapping_add(1);
+                    let current_generation = Arc::clone(&self.clipboard_write_generation);
+                    let write_lock = Arc::clone(&self.clipboard_write_lock);
+                    cx.spawn_in(window, async move |this, cx| {
+                        let result = cx
+                            .background_executor()
+                            .spawn(async move {
+                                let _guard = write_lock
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                if current_generation.load(Ordering::Acquire) != generation {
+                                    return Ok(());
+                                }
+                                write_bundle_worker(bundle)
+                            })
+                            .await;
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            if this.clipboard_write_generation.load(Ordering::Acquire) == generation
+                            {
+                                this.show_clipboard_notification(result, kind, window, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                    return;
                 }
+                #[cfg(not(all(windows, not(feature = "test-support"))))]
+                {
+                    let result = write_bundle(&bundle, cx.borrow_mut());
+                    self.show_clipboard_notification(result, kind, window, cx);
+                }
+            }
+            Err(error) => {
+                window.push_notification(
+                    Notification::error(tr!("copy.failed", error = error.to_string())),
+                    cx.borrow_mut(),
+                );
+                cx.notify();
+            }
+        }
+    }
+
+    fn show_clipboard_notification(
+        &mut self,
+        result: Result<(), crate::clipboard::ClipboardWriteError>,
+        kind: ClipboardContentKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(()) => {
+                window.push_notification(
+                    Notification::success(copy_success_message(kind)),
+                    cx.borrow_mut(),
+                );
             }
             Err(error) => {
                 window.push_notification(
@@ -1989,7 +2234,7 @@ impl Workspace {
                         self.go_to_document_page(tab_index, page_number, cx);
                     }
                     PageLinkTarget::Uri(uri) => {
-                        let _ = open::that(uri);
+                        cx.open_url(&uri);
                     }
                 }
                 return;
@@ -2051,27 +2296,99 @@ impl Workspace {
         }
     }
 
-    fn refresh_text_search_highlighters(&mut self) {
+    fn refresh_text_search_highlighters(&mut self, cx: &mut Context<Self>) {
+        self.spawn_text_search_highlights(None, cx);
+    }
+
+    fn refresh_text_search_highlights_for_document(
+        &mut self,
+        document_id: DocumentId,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_text_search_highlights(Some(document_id), cx);
+    }
+
+    fn spawn_text_search_highlights(
+        &mut self,
+        document_id: Option<DocumentId>,
+        cx: &mut Context<Self>,
+    ) {
         let query = self.active_query.clone();
-        for tab in &mut self.tabs {
-            let Some(text) = tab.session.text_mut() else {
-                continue;
-            };
-            if text.text_view.is_none() {
-                continue;
-            }
-            text.text_search_spans = search_spans_snapshot(query.as_ref(), &text.text_display);
-            let selected_line = tab
-                .selected
-                .as_ref()
-                .map(|matched| matched.line_number.saturating_sub(1) as usize);
-            text.text_highlighter = Some(make_text_highlighter(
-                text.syntax_spans.clone(),
-                text.text_search_spans.clone(),
-                selected_line,
-            ));
-            text.text_theme_dark = theme::is_dark();
+        let jobs = self
+            .tabs
+            .iter()
+            .filter(|tab| {
+                document_id
+                    .as_ref()
+                    .is_none_or(|expected| &tab.document_id == expected)
+            })
+            .filter_map(|tab| {
+                let text = tab.session.text()?;
+                text.text_view.as_ref()?;
+                Some((tab.document_id.clone(), text.text_display.clone()))
+            })
+            .collect::<Vec<_>>();
+        if jobs.is_empty() {
+            return;
         }
+
+        let generation = self.text_highlight_generation.wrapping_add(1);
+        self.text_highlight_generation = generation;
+        let query_id = query.as_ref().map(SearchQuery::id);
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let results = cx
+                .background_executor()
+                .spawn(async move {
+                    jobs.into_iter()
+                        .map(|(document_id, text_display)| {
+                            let spans = search_spans_snapshot(query.as_ref(), &text_display);
+                            (document_id, text_display, spans)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = workspace.update(cx, |this, cx| {
+                if this.text_highlight_generation != generation
+                    || this.active_query.as_ref().map(SearchQuery::id) != query_id
+                {
+                    return;
+                }
+                let dark = theme::is_dark();
+                let mut changed = false;
+                for (document_id, text_display, search_spans) in results {
+                    let Some(tab) = this
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.document_id == document_id)
+                    else {
+                        continue;
+                    };
+                    let selected_line = tab
+                        .selected
+                        .as_ref()
+                        .map(|matched| matched.line_number.saturating_sub(1) as usize);
+                    let Some(text) = tab.session.text_mut() else {
+                        continue;
+                    };
+                    if text.text_view.is_none() || text.text_display != text_display {
+                        continue;
+                    }
+                    text.text_search_spans = search_spans;
+                    text.text_highlighter = Some(make_text_highlighter(
+                        text.syntax_spans.clone(),
+                        text.text_search_spans.clone(),
+                        selected_line,
+                    ));
+                    text.text_theme_dark = dark;
+                    changed = true;
+                }
+                if changed {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn refresh_page_images(&mut self, cx: &mut Context<Self>) {
@@ -2108,6 +2425,7 @@ impl Workspace {
         };
         if search_model_category(self.search_kind) != Some(category) {
             self.pending_model_search = None;
+            self.pending_model_probe_search = None;
             self.phase = SearchPhase::Idle;
         }
     }
@@ -2121,29 +2439,39 @@ impl Workspace {
     }
 
     fn choose_image_query(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(
-                tr!("dialog.images"),
-                &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
-            )
-            .pick_file()
-        else {
-            return;
-        };
-        self.set_query_media(QueryMedia::Image(path), cx);
+        let dialog = rfd::AsyncFileDialog::new().add_filter(
+            tr!("dialog.images"),
+            &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"],
+        );
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let Some(file) = dialog.pick_file().await else {
+                return;
+            };
+            let path = file.path().to_path_buf();
+            let _ = workspace.update(cx, |this, cx| {
+                this.set_query_media(QueryMedia::Image(path), cx);
+            });
+        })
+        .detach();
     }
 
     fn choose_audio_query(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(
-                tr!("dialog.audio"),
-                &["mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "wma"],
-            )
-            .pick_file()
-        else {
-            return;
-        };
-        self.set_query_media(QueryMedia::Audio(path), cx);
+        let dialog = rfd::AsyncFileDialog::new().add_filter(
+            tr!("dialog.audio"),
+            &["mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "wma"],
+        );
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let Some(file) = dialog.pick_file().await else {
+                return;
+            };
+            let path = file.path().to_path_buf();
+            let _ = workspace.update(cx, |this, cx| {
+                this.set_query_media(QueryMedia::Audio(path), cx);
+            });
+        })
+        .detach();
     }
 
     /// Sets the example image/audio used by a similarity query.
@@ -2232,6 +2560,7 @@ impl Workspace {
             return;
         }
 
+        self.index_action_sequence = self.index_action_sequence.wrapping_add(1);
         self.index_phase = IndexPhase::Building;
         cx.notify();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -2285,11 +2614,8 @@ impl Workspace {
         let Some(root) = self.root.clone() else {
             return;
         };
+        self.index_action_sequence = self.index_action_sequence.wrapping_add(1);
         let index_path = workspace_index_path(&app_data_dir(), &root);
-        if !index_path.exists() {
-            self.index_phase = IndexPhase::NotBuilt;
-            return;
-        }
         self.index_phase = IndexPhase::Building;
         let (sender, receiver) = std::sync::mpsc::channel();
         self.index_receiver = Some(receiver);
@@ -2297,12 +2623,16 @@ impl Workspace {
         std::thread::Builder::new()
             .name("find-plus-index-open".to_owned())
             .spawn(move || {
-                let result = match WorkspaceIndex::open_or_create(&index_path, scanners)
-                    .and_then(|index| index.stats())
-                {
-                    Ok(stats) => IndexTaskOutcome::Ready(stats),
-                    Err(IndexError::RebuildRequired(_)) => IndexTaskOutcome::Stale,
-                    Err(error) => IndexTaskOutcome::Failed(error.to_string()),
+                let result = if index_path.exists() {
+                    match WorkspaceIndex::open_or_create(&index_path, scanners)
+                        .and_then(|index| index.stats())
+                    {
+                        Ok(stats) => IndexTaskOutcome::Ready(stats),
+                        Err(IndexError::RebuildRequired(_)) => IndexTaskOutcome::Stale,
+                        Err(error) => IndexTaskOutcome::Failed(error.to_string()),
+                    }
+                } else {
+                    IndexTaskOutcome::NotBuilt
                 };
                 let _ = sender.send(result);
             })
@@ -2311,6 +2641,7 @@ impl Workspace {
     }
 
     fn pause_index(&mut self, _: &PauseIndex, _: &mut Window, cx: &mut Context<Self>) {
+        self.index_action_sequence = self.index_action_sequence.wrapping_add(1);
         if let Some(cancelled) = self.index_cancel.take() {
             cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
             self.index_receiver = None;
@@ -2326,6 +2657,7 @@ impl Workspace {
         if matches!(self.index_phase, IndexPhase::Building) {
             return;
         }
+        self.index_action_sequence = self.index_action_sequence.wrapping_add(1);
         self.index_phase = IndexPhase::Building;
         let (sender, receiver) = std::sync::mpsc::channel();
         self.index_receiver = Some(receiver);
@@ -2413,6 +2745,12 @@ impl Workspace {
                 }
                 Ok(IndexTaskOutcome::Stale) => {
                     self.index_phase = IndexPhase::Stale;
+                    self.index_receiver = None;
+                    self.index_cancel = None;
+                    changed = true;
+                }
+                Ok(IndexTaskOutcome::NotBuilt) => {
+                    self.index_phase = IndexPhase::NotBuilt;
                     self.index_receiver = None;
                     self.index_cancel = None;
                     changed = true;
@@ -2733,9 +3071,15 @@ impl Workspace {
             let state = self
                 .model_download_state(category)
                 .cloned()
-                .unwrap_or(ModelDownloadState::NotInstalled);
+                .unwrap_or(ModelDownloadState::Checking);
             match state {
                 ModelDownloadState::Installed => {}
+                ModelDownloadState::Checking => {
+                    self.pending_model_probe_search = Some(category);
+                    self.phase = SearchPhase::WaitingForModel(category);
+                    cx.notify();
+                    return;
+                }
                 ModelDownloadState::Downloading { .. } => {
                     self.pending_model_search = Some(category);
                     self.phase = SearchPhase::WaitingForModel(category);
@@ -2792,23 +3136,13 @@ impl Workspace {
             .with_exclude(exclude)
             .with_query_media(self.query_media.clone());
 
-        let compiled_query = if !similar_image && !similar_audio {
-            match CompiledQuery::compile(query.clone()) {
-                Ok(compiled) => Some(compiled),
-                Err(error) => {
-                    self.phase = SearchPhase::Failed(error.to_string());
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-
+        let query_id = query.id();
         self.reset_results();
         self.active_query = Some(query.clone());
-        self.active_compiled_query = compiled_query;
-        self.refresh_text_search_highlighters();
+        self.active_query_id = Some(query_id);
+        self.active_compiled_query = None;
+        self.phase = SearchPhase::Running;
+        self.refresh_text_search_highlighters(cx);
 
         if similar_image {
             self.start_similar_image_search(query, cx);
@@ -2818,8 +3152,37 @@ impl Workspace {
             self.start_similar_audio_search(query, cx);
             return;
         }
+
         if semantic_visual {
-            self.start_semantic_visual_search(query, cx);
+            let workspace = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let compiled = cx
+                    .background_executor()
+                    .spawn(async move {
+                        CompiledQuery::compile(query).map_err(|error| error.to_string())
+                    })
+                    .await;
+                let _ = workspace.update(cx, |this, cx| {
+                    if this.active_query_id != Some(query_id) {
+                        return;
+                    }
+                    match compiled {
+                        Ok(compiled) => {
+                            this.active_compiled_query = Some(compiled);
+                            if let Some(query) = this.active_query.clone() {
+                                this.start_semantic_visual_search(query, cx);
+                            }
+                        }
+                        Err(error) => {
+                            this.active_query_id = None;
+                            this.phase = SearchPhase::Failed(error);
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+            cx.notify();
             return;
         }
 
@@ -2830,20 +3193,43 @@ impl Workspace {
         };
         let registry = self.scanner_registry();
         let index_query = query.clone();
-        match SearchSession::start_with_registry(query, search_config, registry) {
-            Ok(session) => {
-                let query_id = session.query_id;
-                self.active_query_id = Some(query_id);
-                self.phase = SearchPhase::Running;
-                self.session = Some(session);
-                self.spawn_event_pump(cx);
-                self.start_index_search(query_id, index_query, cx);
-            }
-            Err(error) => {
-                self.phase = SearchPhase::Failed(error.to_string());
-            }
-        }
-
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let started = cx
+                .background_executor()
+                .spawn(async move {
+                    let compiled =
+                        CompiledQuery::compile(query.clone()).map_err(|error| error.to_string())?;
+                    let session =
+                        SearchSession::start_with_registry(query, search_config, registry)
+                            .map_err(|error| error.to_string())?;
+                    Ok((compiled, session))
+                })
+                .await;
+            let _ = workspace.update(cx, |this, cx| {
+                if this.active_query_id != Some(query_id) {
+                    if let Ok((_, session)) = started {
+                        session.cancel();
+                    }
+                    return;
+                }
+                match started {
+                    Ok((compiled, session)) => {
+                        this.active_compiled_query = Some(compiled);
+                        this.phase = SearchPhase::Running;
+                        this.session = Some(session);
+                        this.spawn_event_pump(cx);
+                        this.start_index_search(query_id, index_query, cx);
+                    }
+                    Err(error) => {
+                        this.active_query_id = None;
+                        this.phase = SearchPhase::Failed(error);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -3045,7 +3431,7 @@ impl Workspace {
     }
 
     fn start_model_uninstall(&mut self, category: ModelCategory, cx: &mut Context<Self>) {
-        if self.model_download_receiver.is_some() || !user_model_installed(category) {
+        if self.model_download_receiver.is_some() || !self.model_user_files_installed(category) {
             return;
         }
         let root = model_root();
@@ -3057,7 +3443,7 @@ impl Workspace {
             .name(format!("find-plus-model-uninstall-{}", category.id()))
             .spawn(move || {
                 let state = match uninstall_model(&root, category) {
-                    Ok(()) => ModelDownloadState::NotInstalled,
+                    Ok(()) => installed_state_in_environment(category),
                     Err(error) => ModelDownloadState::UninstallFailed(error),
                 };
                 let _ = sender.send(ModelDownloadEvent { category, state });
@@ -3110,7 +3496,11 @@ impl Workspace {
             }
         }
         for event in events {
-            let uninstalled = matches!(event.state, ModelDownloadState::NotInstalled)
+            let was_uninstalling = matches!(
+                self.model_download_state(event.category),
+                Some(ModelDownloadState::Uninstalling)
+            );
+            let uninstalled = matches!(&event.state, ModelDownloadState::NotInstalled)
                 && self.model_download_category == Some(event.category);
             terminal |= matches!(
                 &event.state,
@@ -3118,11 +3508,16 @@ impl Workspace {
                     | ModelDownloadState::Failed(_)
                     | ModelDownloadState::UninstallFailed(_)
             ) || uninstalled;
-            let state = if uninstalled {
-                installed_state_in_environment(event.category)
-            } else {
-                event.state
-            };
+            let state = event.state;
+            match &state {
+                ModelDownloadState::Installed => {
+                    self.set_model_user_files_installed(event.category, !was_uninstalling);
+                }
+                ModelDownloadState::NotInstalled if was_uninstalling || uninstalled => {
+                    self.set_model_user_files_installed(event.category, false);
+                }
+                _ => {}
+            }
             let pending = self.pending_model_search == Some(event.category);
             let installed = matches!(&state, ModelDownloadState::Installed);
             let not_installed = matches!(&state, ModelDownloadState::NotInstalled);
@@ -3182,6 +3577,23 @@ impl Workspace {
         self.model_downloads
             .iter()
             .find_map(|(candidate, state)| (*candidate == category).then_some(state))
+    }
+
+    fn set_model_user_files_installed(&mut self, category: ModelCategory, installed: bool) {
+        if let Some((_, existing)) = self
+            .model_user_installed
+            .iter_mut()
+            .find(|(candidate, _)| *candidate == category)
+        {
+            *existing = installed;
+        }
+    }
+
+    fn model_user_files_installed(&self, category: ModelCategory) -> bool {
+        self.model_user_installed
+            .iter()
+            .find_map(|(candidate, installed)| (*candidate == category).then_some(*installed))
+            .unwrap_or(false)
     }
 
     fn model_download_percent(&self, category: ModelCategory) -> u32 {
@@ -3505,8 +3917,6 @@ impl Workspace {
                     } else {
                         String::new()
                     };
-                    let text_chunked =
-                        viewer == ViewerKind::Text && text_view_should_chunk(&text_display);
                     let text_source =
                         (viewer == ViewerKind::Text).then(|| markdown_code_blocks(&text_display));
                     let search_spans = if viewer == ViewerKind::Text {
@@ -3523,17 +3933,36 @@ impl Workspace {
                     let image_frame = (viewer == ViewerKind::Image)
                         .then(|| load_image_frame(&load_path))
                         .flatten();
+                    let page_navigation_rows = document
+                        .pages
+                        .iter()
+                        .map(|page| (page.page_number, document_page_preview(page)))
+                        .collect::<Vec<_>>();
+                    let table_geometry = (viewer == ViewerKind::Table)
+                        .then(|| {
+                            document
+                                .pages
+                                .iter()
+                                .find(|page| page.page_number == target_page)
+                                .or_else(|| document.pages.first())
+                                .and_then(|page| {
+                                    table_hit_grid(Some(page), &BTreeMap::new(), &BTreeMap::new())
+                                        .map(|geometry| (page.page_number, geometry))
+                                })
+                        })
+                        .flatten();
                     DocumentLoadOutcome {
                         document,
                         syntax_mode,
                         syntax_spans,
                         text_display,
                         text_source,
-                        text_chunked,
                         search_query: active_query,
                         search_spans,
                         media_metadata,
                         image_frame,
+                        page_navigation_rows,
+                        table_geometry,
                     }
                 });
                 let _ = sender.send(result);
@@ -3700,11 +4129,12 @@ impl Workspace {
             syntax_spans,
             text_display,
             text_source,
-            text_chunked,
             search_query,
             search_spans,
             media_metadata,
             image_frame,
+            page_navigation_rows,
+            table_geometry,
         } = outcome;
         if document.pages.is_empty() {
             if let Some(tab) = self.tabs.get_mut(tab_index) {
@@ -3719,17 +4149,14 @@ impl Workspace {
             return;
         }
         let viewer = document.viewer;
-        let page_navigation_rows = document
-            .pages
-            .iter()
-            .map(|page| (page.page_number, document_page_preview(page)))
-            .collect::<Vec<_>>();
         let navigation_tree_items =
             document_navigation_tree_items(&document, &page_navigation_rows);
-        let search_spans = if search_query == self.active_query {
+        let refresh_text_search_highlights =
+            viewer == ViewerKind::Text && search_query != self.active_query;
+        let search_spans = if !refresh_text_search_highlights {
             search_spans
         } else {
-            search_spans_snapshot(self.active_query.as_ref(), &text_display)
+            Arc::new(Vec::new())
         };
         let selected_line =
             self.tabs[tab_index]
@@ -3797,7 +4224,6 @@ impl Workspace {
                     text.syntax_mode = syntax_mode;
                     text.syntax_spans = syntax_spans;
                     text.text_display = text_display;
-                    text.text_chunked = text_chunked;
                     text.text_search_spans = search_spans;
                     text.text_view = text_view.clone();
                     text.text_highlighter = text_highlighter;
@@ -3823,6 +4249,9 @@ impl Workspace {
                 }
                 ViewerSession::Table(table) => {
                     table.reset_for_loaded_document();
+                    if let Some((page_number, geometry)) = table_geometry {
+                        table.prime_geometry(page_number, geometry);
+                    }
                 }
                 ViewerSession::Image(image) => {
                     image.image_frame = image_frame;
@@ -3861,6 +4290,10 @@ impl Workspace {
             self.start_page_render(Some(tab_index), cx);
         } else if reveal_table {
             self.schedule_table_match_reveal(tab_index, cx);
+        }
+        if refresh_text_search_highlights {
+            let document_id = self.tabs[tab_index].document_id.clone();
+            self.refresh_text_search_highlights_for_document(document_id, cx);
         }
         cx.notify();
     }
@@ -3951,18 +4384,38 @@ impl Workspace {
         cx.notify();
     }
 
-    fn mark_recognition_index_stale(&mut self) {
-        let Some(root) = self.root.as_ref() else {
+    fn mark_recognition_index_stale(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root.clone() else {
             return;
         };
-        if !workspace_index_path(&app_data_dir(), root).exists() {
-            return;
-        }
+        self.index_action_sequence = self.index_action_sequence.wrapping_add(1);
+        let sequence = self.index_action_sequence;
         if let Some(cancelled) = self.index_cancel.take() {
             cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.index_receiver = None;
         }
-        self.index_phase = IndexPhase::Stale;
+        self.index_receiver = None;
+        let index_path = workspace_index_path(&app_data_dir(), &root);
+        let workspace = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let exists = cx
+                .background_executor()
+                .spawn(async move { index_path.exists() })
+                .await;
+            let _ = workspace.update(cx, |this, cx| {
+                if this.index_action_sequence != sequence
+                    || this.root.as_deref() != Some(root.as_path())
+                {
+                    return;
+                }
+                this.index_phase = if exists {
+                    IndexPhase::Stale
+                } else {
+                    IndexPhase::NotBuilt
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn set_ocr_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -3970,7 +4423,7 @@ impl Workspace {
             return;
         }
         self.config.ocr.enabled = enabled;
-        self.mark_recognition_index_stale();
+        self.mark_recognition_index_stale(cx);
         #[cfg(not(feature = "test-support"))]
         self.save_config(cx);
         cx.notify();
@@ -3999,7 +4452,7 @@ impl Workspace {
         if self.config.ocr.languages == previous {
             return;
         }
-        self.mark_recognition_index_stale();
+        self.mark_recognition_index_stale(cx);
         #[cfg(not(feature = "test-support"))]
         self.save_config(cx);
         cx.notify();
@@ -4010,7 +4463,7 @@ impl Workspace {
             return;
         }
         self.config.media.transcription = enabled;
-        self.mark_recognition_index_stale();
+        self.mark_recognition_index_stale(cx);
         #[cfg(not(feature = "test-support"))]
         self.save_config(cx);
         cx.notify();
@@ -4021,7 +4474,7 @@ impl Workspace {
             return;
         }
         self.config.media.transcription_language = language;
-        self.mark_recognition_index_stale();
+        self.mark_recognition_index_stale(cx);
         #[cfg(not(feature = "test-support"))]
         self.save_config(cx);
         cx.notify();
@@ -4270,20 +4723,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(root) = self.root.clone() else {
-            self.present_scope_picker(target, Vec::new(), window, cx);
+            self.present_scope_picker(target, workspace_tree(&[]), window, cx);
             return;
         };
         let scan_root = root.clone();
         self._scope_picker_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let files = cx
+            let tree = cx
                 .background_executor()
-                .spawn(
-                    async move { discover_supported_files(&scan_root, 5000).unwrap_or_default() },
-                )
+                .spawn(async move {
+                    let files = discover_supported_files(&scan_root, 5000).unwrap_or_default();
+                    workspace_tree(&files)
+                })
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.root.as_ref() == Some(&root) {
-                    this.present_scope_picker(target, files, window, cx);
+                    this.present_scope_picker(target, tree, window, cx);
                 }
             });
         }));
@@ -4292,11 +4746,10 @@ impl Workspace {
     fn present_scope_picker(
         &mut self,
         target: ScopePickerTarget,
-        files: Vec<DiscoveredFile>,
+        tree: WorkspaceTree,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tree = workspace_tree(&files);
         let selected = match target {
             ScopePickerTarget::Include => self.include_scopes.clone(),
             ScopePickerTarget::Exclude => self.exclude_scopes.clone(),
@@ -4830,6 +5283,7 @@ impl Workspace {
                                                         return div().into_any_element();
                                                     };
                                                     let file_name = file_name_label(&group.path);
+                                                    let menu_path = group.path.clone();
                                                     div()
                                                         .w_full()
                                                         .h(px(32.))
@@ -4946,6 +5400,12 @@ impl Workspace {
                                                                 ),
                                                         )
                                                         .observe()
+                                                        .context_menu(move |menu, _, _| {
+                                                            file_context_menu(
+                                                                menu,
+                                                                menu_path.clone(),
+                                                            )
+                                                        })
                                                         .into_any_element()
                                                 }
                                                 ResultRow::Match {
@@ -4959,6 +5419,7 @@ impl Workspace {
                                                     else {
                                                         return div().into_any_element();
                                                     };
+                                                    let menu_path = groups[group].path.clone();
                                                     let match_id = match_element_id(
                                                         &groups[group].document_id,
                                                         file_match,
@@ -5044,6 +5505,12 @@ impl Workspace {
                                                                 ),
                                                         )
                                                         .observe()
+                                                        .context_menu(move |menu, _, _| {
+                                                            file_context_menu(
+                                                                menu,
+                                                                menu_path.clone(),
+                                                            )
+                                                        })
                                                         .into_any_element()
                                                 }
                                             }
@@ -5082,11 +5549,15 @@ impl Workspace {
         ]
         .into_iter()
         .map(|(mode, id, label, description)| {
-            Button::new(id)
-                .label(label)
-                .accessibility_label(description.clone())
-                .tooltip(description)
-                .selected(self.match_mode == mode)
+            let selected = self.match_mode == mode;
+            selected_control_button(
+                Button::new(id)
+                    .label(label)
+                    .accessibility_label(description.clone())
+                    .tooltip(description)
+                    .selected(selected),
+                selected,
+            )
         });
         let workspace = cx.entity().downgrade();
 
@@ -5113,6 +5584,8 @@ impl Workspace {
     fn render_toggle_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let match_case = cx.entity().downgrade();
         let whole_word = match_case.clone();
+        let match_case_selected = self.match_case;
+        let whole_word_selected = self.whole_word;
 
         div()
             .flex()
@@ -5130,34 +5603,36 @@ impl Workspace {
                 div()
                     .flex()
                     .gap_1()
-                    .child(
+                    .child(selected_control_button(
                         Button::new("match-case-toggle")
                             .xsmall()
                             .label("Aa")
                             .accessibility_label(tr!("search.match_case"))
                             .tooltip(tr!("search.match_case"))
-                            .selected(self.match_case)
+                            .selected(match_case_selected)
                             .on_click(move |_, _, cx| {
                                 let _ = match_case.update(cx, |this, cx| {
                                     this.match_case = !this.match_case;
                                     cx.notify();
                                 });
                             }),
-                    )
-                    .child(
+                        match_case_selected,
+                    ))
+                    .child(selected_control_button(
                         Button::new("whole-word-toggle")
                             .xsmall()
                             .label("ab")
                             .accessibility_label(tr!("search.whole_word"))
                             .tooltip(tr!("search.whole_word"))
-                            .selected(self.whole_word)
+                            .selected(whole_word_selected)
                             .on_click(move |_, _, cx| {
                                 let _ = whole_word.update(cx, |this, cx| {
                                     this.whole_word = !this.whole_word;
                                     cx.notify();
                                 });
                             }),
-                    ),
+                        whole_word_selected,
+                    )),
             )
     }
 
@@ -5174,16 +5649,20 @@ impl Workspace {
         .into_iter()
         .map(|(kind, label)| {
             let workspace = cx.entity().downgrade();
-            Button::new(format!("search-kind-{kind:?}"))
-                .xsmall()
-                .label(label)
-                .selected(self.search_kind == kind)
-                .on_click(move |_, _, cx| {
-                    let _ = workspace.update(cx, |this, cx| {
-                        this.set_search_kind(kind, cx);
-                    });
-                })
-                .into_any_element()
+            let selected = self.search_kind == kind;
+            selected_control_button(
+                Button::new(format!("search-kind-{kind:?}"))
+                    .xsmall()
+                    .label(label)
+                    .selected(selected)
+                    .on_click(move |_, _, cx| {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.set_search_kind(kind, cx);
+                        });
+                    }),
+                selected,
+            )
+            .into_any_element()
         })
         .collect::<Vec<_>>();
         let choose_workspace = cx.entity().downgrade();
@@ -5631,31 +6110,28 @@ impl Workspace {
                         if let Some(highlighter) = tab.text().text_highlighter.clone() {
                             text_view = text_view.shared_code_block_highlighter(highlighter);
                         }
-                        if tab.text().text_chunked {
-                            let component_theme = cx.theme();
-                            let style =
-                                TextViewStyle::from_theme(&gpui_kit::base::Theme::global(cx))
-                                    .with_foreground(component_theme.foreground)
-                                    .with_muted_foreground(component_theme.muted_foreground)
-                                    .with_link(component_theme.link)
-                                    .with_link_hover(component_theme.link_hover)
-                                    .with_selection(component_theme.selection)
-                                    .with_code_background(component_theme.muted)
-                                    .with_border(component_theme.border)
-                                    .with_dark(component_theme.is_dark())
-                                    .with_paragraph_gap(rems(0.))
-                                    .with_code_block(
-                                        StyleRefinement::default()
-                                            .px_4()
-                                            .py_0()
-                                            .border_0()
-                                            .rounded_none(),
-                                    );
-                            text_view = text_view
-                                .style(style)
-                                .code_block_actions(|_, _, _| gpui_kit::Empty)
-                                .py_3();
-                        }
+                        let component_theme = cx.theme();
+                        let style = TextViewStyle::from_theme(&gpui_kit::base::Theme::global(cx))
+                            .with_foreground(component_theme.foreground)
+                            .with_muted_foreground(component_theme.muted_foreground)
+                            .with_link(component_theme.link)
+                            .with_link_hover(component_theme.link_hover)
+                            .with_selection(component_theme.selection)
+                            .with_code_background(theme::editor())
+                            .with_border(component_theme.border)
+                            .with_dark(component_theme.is_dark())
+                            .with_paragraph_gap(rems(0.))
+                            .with_code_block(
+                                StyleRefinement::default()
+                                    .px_4()
+                                    .py_0()
+                                    .border_0()
+                                    .rounded_none(),
+                            );
+                        text_view = text_view
+                            .style(style)
+                            .code_block_actions(|_, _, _| gpui_kit::Empty)
+                            .py_3();
                         div()
                             .id(format!("text-viewer-content-{}", tab.document_id))
                             .flex_1()
@@ -5762,11 +6238,6 @@ impl Workspace {
         let toolbar_copy_workspace = cx.entity().downgrade();
         let select_workspace = cx.entity().downgrade();
         let external_path = tab.path.clone();
-        let page_kind_label = if matches!(tab.document.viewer, ViewerKind::Pdf) {
-            tr!("viewer.pdf_page")
-        } else {
-            tr!("viewer.office_page")
-        };
         let zoom_label = format!("{:.0}%", tab.paged().zoom * 100.0);
         let paged = tab.paged();
         let selection_count = paged
@@ -5810,7 +6281,7 @@ impl Workspace {
                             Button::new("open-document-navigation")
                                 .outline()
                                 .small()
-                                .icon(AssetsIconName::LayoutPanelLeft)
+                                .icon(IconName::PanelLeft)
                                 .tooltip(open_label.clone())
                                 .accessibility_label(open_label)
                                 .on_click(move |_, _, cx| {
@@ -5920,11 +6391,11 @@ impl Workspace {
                         } else {
                             tr!("viewer.open_page_navigation")
                         };
+                        let navigation_label = tr!("viewer.navigation");
                         let toggle_navigation = Button::new("toggle-document-navigation")
                             .ghost()
                             .xsmall()
                             .flex_shrink_0()
-                            .icon(AssetsIconName::LayoutPanelLeft)
                             .selected(navigation_visible)
                             .tooltip(navigation_action_label.clone())
                             .accessibility_label(navigation_action_label.clone())
@@ -5934,9 +6405,9 @@ impl Workspace {
                                 });
                             });
                         let toggle_navigation = if compact {
-                            toggle_navigation
+                            toggle_navigation.icon(IconName::PanelLeft)
                         } else {
-                            toggle_navigation.label(navigation_action_label)
+                            toggle_navigation.label(navigation_label)
                         };
 
                         div()
@@ -6039,9 +6510,8 @@ impl Workspace {
                                         });
                                     }),
                             )
-                            .when(!compact, |this| this.child(page_kind_label))
-                            .child(open_external.on_click(move |_, _, _| {
-                                let _ = open::that(&external_path);
+                            .child(open_external.on_click(move |_, _, cx| {
+                                cx.open_with_system(&external_path);
                             }))
                     })),
             )
@@ -6506,8 +6976,8 @@ impl Workspace {
                             .ghost()
                             .xsmall()
                             .label(tr!("viewer.system_player"))
-                            .on_click(move |_, _, _| {
-                                let _ = open::that(&external_path);
+                            .on_click(move |_, _, cx| {
+                                cx.open_with_system(&external_path);
                             }),
                     ),
             )
@@ -7645,6 +8115,7 @@ impl Workspace {
         let explorer_tree = self.explorer_tree.clone();
         let workspace = cx.entity().downgrade();
         let root_path = self.root.clone();
+        let context_menu_root = root_path.clone();
         let root_tooltip = root_path.as_ref().map(|root| root.display().to_string());
 
         div()
@@ -7706,126 +8177,142 @@ impl Workspace {
                         )
                     })
                     .when(has_entries, |this| {
-                        this.child(Tree::new(&self.explorer_tree, move |_, entry, _, _, _| {
-                            let item_id = entry.item().id.clone();
-                            let is_folder = explorer_is_folder_id(item_id.as_str());
-                            let can_expand = entry.is_folder();
-                            let expanded = entry.is_expanded();
-                            let depth = entry.depth().min(12);
-                            let indent = rems(0.75 + depth as f32);
-                            let label = entry.item().label.clone();
-                            let detail = if is_folder {
-                                None
-                            } else {
-                                file_index
-                                    .get(item_id.as_str())
-                                    .map(|file| viewer_label(file.viewer))
-                            };
-                            let disclosure = if can_expand {
-                                div()
-                                    .size(rems(1.))
-                                    .flex_shrink_0()
-                                    .h_flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        Icon::new(if expanded {
-                                            IconName::ChevronDown
-                                        } else {
-                                            IconName::ChevronRight
-                                        })
-                                        .xsmall()
-                                        .text_color(theme::muted_foreground()),
-                                    )
-                            } else {
-                                div().size(rems(1.)).flex_shrink_0()
-                            };
-                            let icon = if is_folder {
-                                if expanded {
-                                    IconName::FolderOpen
+                        this.child(
+                            Tree::new(&self.explorer_tree, move |_, entry, _, _, _| {
+                                let item_id = entry.item().id.clone();
+                                let is_folder = explorer_is_folder_id(item_id.as_str());
+                                let can_expand = entry.is_folder();
+                                let expanded = entry.is_expanded();
+                                let depth = entry.depth().min(12);
+                                let indent = rems(0.75 + depth as f32);
+                                let label = entry.item().label.clone();
+                                let detail = if is_folder {
+                                    None
                                 } else {
-                                    IconName::Folder
-                                }
-                            } else {
-                                IconName::File
-                            };
-                            let row = ListItem::new(item_id.clone())
-                                .h(rems(1.75))
-                                .py_0()
-                                .pl(indent)
-                                .pr(rems(0.75))
-                                .tooltip({
-                                    let tooltip_label = explorer_item_tooltip(
-                                        root_path.as_deref(),
-                                        &item_id,
-                                        &label,
-                                    );
-                                    move |_, cx| {
-                                        cx.new(|_| {
-                                            Tooltip::new(tooltip_label.clone()).max_w(px(520.))
-                                        })
-                                        .into()
-                                    }
-                                })
-                                .child(
-                                    div()
-                                        .h_flex()
-                                        .w_full()
-                                        .min_w_0()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(disclosure)
-                                        .child(
-                                            div()
-                                                .size(rems(1.))
-                                                .flex_shrink_0()
-                                                .h_flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .child(
-                                                    Icon::new(icon)
-                                                        .xsmall()
-                                                        .text_color(theme::muted_foreground()),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_xs()
-                                                .text_color(theme::foreground())
-                                                .child(label),
-                                        )
-                                        .when_some(detail, |row, detail| {
-                                            row.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .text_xs()
-                                                    .text_color(theme::muted_foreground())
-                                                    .child(detail),
-                                            )
-                                        }),
-                                );
-
-                            let focus_tree = explorer_tree.clone();
-                            let clickable_index = Arc::clone(&file_index);
-                            let workspace = workspace.clone();
-                            let click_id = item_id;
-                            row.on_click(move |_, window, cx| {
-                                focus_tree.update(cx, |tree, cx| tree.focus(window, cx));
-                                if is_folder {
-                                    return;
-                                }
-                                let Some(file) = clickable_index.get(click_id.as_str()).cloned()
-                                else {
-                                    return;
+                                    file_index
+                                        .get(item_id.as_str())
+                                        .map(|file| viewer_label(file.viewer))
                                 };
-                                let _ = workspace.update(cx, |this, cx| {
-                                    this.open_explorer_file(&file, cx);
-                                });
+                                let disclosure = if can_expand {
+                                    div()
+                                        .size(rems(1.))
+                                        .flex_shrink_0()
+                                        .h_flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::new(if expanded {
+                                                IconName::ChevronDown
+                                            } else {
+                                                IconName::ChevronRight
+                                            })
+                                            .xsmall()
+                                            .text_color(theme::muted_foreground()),
+                                        )
+                                } else {
+                                    div().size(rems(1.)).flex_shrink_0()
+                                };
+                                let icon = if is_folder {
+                                    if expanded {
+                                        IconName::FolderOpen
+                                    } else {
+                                        IconName::Folder
+                                    }
+                                } else {
+                                    IconName::File
+                                };
+                                let row = ListItem::new(item_id.clone())
+                                    .h(rems(1.75))
+                                    .py_0()
+                                    .pl(indent)
+                                    .pr(rems(0.75))
+                                    .tooltip({
+                                        let tooltip_label = explorer_item_tooltip(
+                                            root_path.as_deref(),
+                                            &item_id,
+                                            &label,
+                                        );
+                                        move |_, cx| {
+                                            cx.new(|_| {
+                                                Tooltip::new(tooltip_label.clone()).max_w(px(520.))
+                                            })
+                                            .into()
+                                        }
+                                    })
+                                    .child(
+                                        div()
+                                            .h_flex()
+                                            .w_full()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(disclosure)
+                                            .child(
+                                                div()
+                                                    .size(rems(1.))
+                                                    .flex_shrink_0()
+                                                    .h_flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        Icon::new(icon)
+                                                            .xsmall()
+                                                            .text_color(theme::muted_foreground()),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .text_color(theme::foreground())
+                                                    .child(label),
+                                            )
+                                            .when_some(detail, |row, detail| {
+                                                row.child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_xs()
+                                                        .text_color(theme::muted_foreground())
+                                                        .child(detail),
+                                                )
+                                            }),
+                                    );
+
+                                let focus_tree = explorer_tree.clone();
+                                let clickable_index = Arc::clone(&file_index);
+                                let workspace = workspace.clone();
+                                let click_id = item_id;
+                                row.on_click(move |_, window, cx| {
+                                    focus_tree.update(cx, |tree, cx| tree.focus(window, cx));
+                                    if is_folder {
+                                        return;
+                                    }
+                                    let Some(file) =
+                                        clickable_index.get(click_id.as_str()).cloned()
+                                    else {
+                                        return;
+                                    };
+                                    let _ = workspace.update(cx, |this, cx| {
+                                        this.open_explorer_file(&file, cx);
+                                    });
+                                })
                             })
-                        }))
+                            .context_menu(
+                                move |_, entry, menu, _, _| {
+                                    let Some(root) = context_menu_root.as_deref() else {
+                                        return menu;
+                                    };
+                                    let Some(path) =
+                                        explorer_item_path(root, entry.item().id.as_str())
+                                    else {
+                                        return menu;
+                                    };
+                                    file_context_menu(menu, path)
+                                },
+                            ),
+                        )
                     }),
             )
     }
@@ -7891,6 +8378,7 @@ impl Workspace {
                 let uninstall_workspace = cx.entity().downgrade();
                 let progress = state.progress();
                 let status = match state {
+                    ModelDownloadState::Checking => tr!("model.checking_status"),
                     ModelDownloadState::NotInstalled => tr!(
                         "model.not_installed",
                         size = format_bytes(category.total_bytes())
@@ -7914,7 +8402,7 @@ impl Workspace {
                     }
                 };
                 let category = *category;
-                let user_installed = user_model_installed(category);
+                let user_installed = self.model_user_files_installed(category);
                 let failed = matches!(
                     state,
                     ModelDownloadState::Failed(_) | ModelDownloadState::UninstallFailed(_)
@@ -7936,6 +8424,13 @@ impl Workspace {
                         Button::new(format!("model-download-{}", category.id()))
                             .xsmall()
                             .label(tr!("common.installed"))
+                            .disabled(true)
+                            .into_any_element()
+                    }
+                    ModelDownloadState::Checking => {
+                        Button::new(format!("model-download-{}", category.id()))
+                            .xsmall()
+                            .label(tr!("model.checking_status"))
                             .disabled(true)
                             .into_any_element()
                     }
@@ -9000,40 +9495,28 @@ fn same_match(left: &Match, right: &Match) -> bool {
     left.location == right.location && left.preview == right.preview && left.kind == right.kind
 }
 
-fn document_text_body(tab: &DocumentTab) -> ClipboardTextBody {
-    let session = tab.text();
-    let text = tab
-        .document
-        .pages
-        .first()
-        .map(|page| page.text.as_str())
-        .unwrap_or_default();
+fn document_text_body(
+    text: &str,
+    font_family: &str,
+    syntax_spans: &[Vec<SyntaxSpan>],
+    search_spans: &[Vec<HighlightSpan>],
+    selected_line: Option<usize>,
+) -> ClipboardTextBody {
     if text.is_empty() {
         return ClipboardTextBody::default();
     }
-    let font_family = if session.syntax_mode.uses_monospace() {
-        theme::MONO_FONT_FAMILY
-    } else {
-        theme::UI_FONT_FAMILY
-    };
     if text.lines().count() > 5000 {
         return ClipboardTextBody::styled(text, font_family, 11.0);
     }
-    let selected_line = match tab.selected.as_ref().map(|matched| matched.location) {
-        Some(MatchLocation::TextLine { line, .. }) => Some(line as usize),
-        _ => None,
-    };
     let paragraphs = text
         .lines()
         .enumerate()
         .map(|(line_index, line)| {
-            let syntax_spans = session
-                .syntax_spans
+            let syntax_spans = syntax_spans
                 .get(line_index)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let search_spans = session
-                .text_search_spans
+            let search_spans = search_spans
                 .get(line_index)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
@@ -9196,32 +9679,6 @@ fn selected_table_match_cell(
     Some((x, y))
 }
 
-fn table_bundle_for_tab(tab: &DocumentTab) -> Result<ClipboardBundle, ClipboardError> {
-    let page = tab
-        .document
-        .pages
-        .iter()
-        .find(|page| page.page_number == tab.active_page)
-        .or_else(|| tab.document.pages.first())
-        .ok_or(ClipboardError::EmptySelection)?;
-    let table = if let Some(table) = page.table.as_ref() {
-        let geometry = tab.table_geometry();
-        let effective = geometry
-            .as_ref()
-            .map(|geometry| table_page_with_geometry(table, geometry));
-        let source = effective.as_ref().unwrap_or(table);
-        let selection = tab
-            .session
-            .table()
-            .and_then(TableSession::selection)
-            .unwrap_or_else(|| TableSelection::all(source));
-        ClipboardTable::from_table_page(source, selection)
-    } else {
-        plain_table_clipboard(page, tab.session.table().and_then(TableSession::selection))?
-    };
-    ClipboardBundle::from_table(&table)
-}
-
 fn image_clipboard_bundle(path: &Path) -> Result<ClipboardBundle, ClipboardError> {
     let is_svg = path
         .extension()
@@ -9244,11 +9701,89 @@ fn image_clipboard_bundle(path: &Path) -> Result<ClipboardBundle, ClipboardError
     ClipboardImage::from_rgba(width, height, image.into_raw()).map(ClipboardBundle::from_image)
 }
 
-fn clipboard_bundle_for_tab(
+enum ClipboardSource {
+    Text {
+        text: String,
+        monospace: bool,
+    },
+    DocumentText {
+        text: String,
+        font_family: &'static str,
+        syntax_spans: Arc<Vec<Vec<SyntaxSpan>>>,
+        search_spans: Arc<Vec<Vec<HighlightSpan>>>,
+        selected_line: Option<usize>,
+    },
+    Table {
+        page: DocumentPage,
+        geometry: Option<TableHitGrid>,
+        selection: Option<TableSelection>,
+    },
+    ImageFile(PathBuf),
+    PageObjects {
+        page: PageObjectPage,
+        selected: Vec<usize>,
+        image: Option<ClipboardImage>,
+    },
+    Image(ClipboardImage),
+}
+
+impl ClipboardSource {
+    fn into_bundle(self) -> Result<ClipboardBundle, ClipboardError> {
+        match self {
+            Self::Text { text, monospace } => Ok(ClipboardBundle::text(&text, monospace)),
+            Self::DocumentText {
+                text,
+                font_family,
+                syntax_spans,
+                search_spans,
+                selected_line,
+            } => {
+                let body = document_text_body(
+                    &text,
+                    font_family,
+                    &syntax_spans,
+                    &search_spans,
+                    selected_line,
+                );
+                if body.is_empty() {
+                    Err(ClipboardError::EmptySelection)
+                } else {
+                    Ok(ClipboardBundle::from_text_body(body))
+                }
+            }
+            Self::Table {
+                page,
+                geometry,
+                selection,
+            } => {
+                let table = if let Some(table) = page.table.as_ref() {
+                    let effective = geometry
+                        .as_ref()
+                        .map(|geometry| table_page_with_geometry(table, geometry));
+                    let source = effective.as_ref().unwrap_or(table);
+                    let selection = selection.unwrap_or_else(|| TableSelection::all(source));
+                    ClipboardTable::from_table_page(source, selection)
+                } else {
+                    plain_table_clipboard(&page, selection)?
+                };
+                ClipboardBundle::from_table(&table)
+            }
+            Self::ImageFile(path) => image_clipboard_bundle(&path),
+            Self::PageObjects {
+                page,
+                selected,
+                image,
+            } => page.clipboard_bundle(&selected, image.as_ref()),
+            Self::Image(image) => Ok(ClipboardBundle::from_image(image)),
+        }
+    }
+}
+
+fn clipboard_source_for_tab(
     tab: &DocumentTab,
     window: &mut Window,
     app: &mut gpui_kit::App,
-) -> Result<ClipboardBundle, ClipboardError> {
+) -> Result<ClipboardSource, ClipboardError> {
     match tab.document.viewer {
         ViewerKind::Text => {
             let selected = tab
@@ -9262,26 +9797,71 @@ fn clipboard_bundle_for_tab(
                     (!text.is_empty()).then_some(text)
                 });
             if let Some(selected) = selected {
-                return Ok(ClipboardBundle::text(
-                    &selected,
-                    tab.text().syntax_mode.uses_monospace(),
-                ));
+                let selected = if selected.trim_end_matches('\n')
+                    == tab.text().text_display.trim_end_matches('\n')
+                {
+                    tab.text().text_display.clone()
+                } else {
+                    selected
+                };
+                return Ok(ClipboardSource::Text {
+                    text: selected,
+                    monospace: tab.text().syntax_mode.uses_monospace(),
+                });
             }
-            let body = document_text_body(tab);
-            if body.is_empty() {
+            let text = tab
+                .document
+                .pages
+                .first()
+                .map(|page| page.text.clone())
+                .unwrap_or_default();
+            if text.is_empty() {
                 Err(ClipboardError::EmptySelection)
             } else {
-                Ok(ClipboardBundle::from_text_body(body))
+                let session = tab.text();
+                let font_family = if session.syntax_mode.uses_monospace() {
+                    theme::MONO_FONT_FAMILY
+                } else {
+                    theme::UI_FONT_FAMILY
+                };
+                let selected_line = match tab.selected.as_ref().map(|matched| matched.location) {
+                    Some(MatchLocation::TextLine { line, .. }) => Some(line as usize),
+                    _ => None,
+                };
+                Ok(ClipboardSource::DocumentText {
+                    text,
+                    font_family,
+                    syntax_spans: session.syntax_spans.clone(),
+                    search_spans: session.text_search_spans.clone(),
+                    selected_line,
+                })
             }
         }
-        ViewerKind::Table => table_bundle_for_tab(tab),
-        ViewerKind::Image => image_clipboard_bundle(&tab.path),
+        ViewerKind::Table => {
+            let page = tab
+                .document
+                .pages
+                .iter()
+                .find(|page| page.page_number == tab.active_page)
+                .or_else(|| tab.document.pages.first())
+                .cloned()
+                .ok_or(ClipboardError::EmptySelection)?;
+            Ok(ClipboardSource::Table {
+                page,
+                geometry: tab.table_geometry(),
+                selection: tab.session.table().and_then(TableSession::selection),
+            })
+        }
+        ViewerKind::Image => Ok(ClipboardSource::ImageFile(tab.path.clone())),
         ViewerKind::Pdf | ViewerKind::Office => {
             if let Some(page) = tab.paged().page_objects.as_ref() {
                 if let Some(selection) = tab.paged().page_text_selection.clone() {
                     let text = page.selected_text(selection);
                     if !text.is_empty() {
-                        return Ok(ClipboardBundle::text(&text, false));
+                        return Ok(ClipboardSource::Text {
+                            text,
+                            monospace: false,
+                        });
                     }
                 }
                 let selected = tab
@@ -9290,9 +9870,13 @@ fn clipboard_bundle_for_tab(
                     .iter()
                     .copied()
                     .collect::<Vec<_>>();
-                page.clipboard_bundle(&selected, tab.paged().page_clipboard_image.as_ref())
+                Ok(ClipboardSource::PageObjects {
+                    page: page.clone(),
+                    selected,
+                    image: tab.paged().page_clipboard_image.clone(),
+                })
             } else if let Some(image) = tab.paged().page_clipboard_image.as_ref() {
-                Ok(ClipboardBundle::from_image(image.clone()))
+                Ok(ClipboardSource::Image(image.clone()))
             } else {
                 let text = tab
                     .document
@@ -9303,7 +9887,10 @@ fn clipboard_bundle_for_tab(
                     .map(|page| page.text.clone())
                     .unwrap_or_default();
                 (!text.is_empty())
-                    .then(|| ClipboardBundle::text(&text, false))
+                    .then_some(ClipboardSource::Text {
+                        text,
+                        monospace: false,
+                    })
                     .ok_or(ClipboardError::EmptySelection)
             }
         }
@@ -9332,7 +9919,10 @@ fn clipboard_bundle_for_tab(
             if text.is_empty() {
                 text = tab.path.display().to_string();
             }
-            Ok(ClipboardBundle::text(&text, false))
+            Ok(ClipboardSource::Text {
+                text,
+                monospace: false,
+            })
         }
         ViewerKind::Unsupported => Err(ClipboardError::EmptySelection),
     }
@@ -9527,8 +10117,8 @@ fn render_document_loading(tab: &DocumentTab, error: Option<&str>) -> gpui_kit::
                     .ghost()
                     .small()
                     .label(tr!("viewer.system_open"))
-                    .on_click(move |_, _, _| {
-                        let _ = open::that(&external_path);
+                    .on_click(move |_, _, cx| {
+                        cx.open_with_system(&external_path);
                     }),
             )
             .into_any_element()
@@ -10015,12 +10605,16 @@ fn setting_row(
         .gap_4()
         .child(
             div()
+                .w_full()
+                .max_w_full()
                 .flex_1()
                 .min_w(px(0.))
                 .v_flex()
                 .gap_1()
                 .child(
                     div()
+                        .w_full()
+                        .max_w_full()
                         .min_w(px(0.))
                         .whitespace_normal()
                         .text_sm()
@@ -10029,6 +10623,8 @@ fn setting_row(
                 )
                 .child(
                     div()
+                        .w_full()
+                        .max_w_full()
                         .min_w(px(0.))
                         .whitespace_normal()
                         .text_xs()
@@ -10482,16 +11078,22 @@ fn explorer_is_folder_id(item_id: &str) -> bool {
     explorer_folder_relative_path(item_id).is_some()
 }
 
+fn explorer_item_relative_path(item_id: &str) -> Option<&str> {
+    explorer_folder_relative_path(item_id).or_else(|| {
+        item_id
+            .strip_prefix("explorer-")
+            .filter(|relative_path| !relative_path.is_empty())
+    })
+}
+
+fn explorer_item_path(root: &Path, item_id: &str) -> Option<PathBuf> {
+    explorer_item_relative_path(item_id).map(|relative_path| root.join(relative_path))
+}
+
 fn explorer_item_tooltip(root: Option<&Path>, item_id: &str, label: &str) -> String {
-    let relative_path = item_id
-        .strip_prefix(EXPLORER_FOLDER_PREFIX)
-        .or_else(|| item_id.strip_prefix("explorer-"));
-    match (root, relative_path) {
-        (Some(root), Some(relative_path)) if !relative_path.is_empty() => {
-            root.join(relative_path).display().to_string()
-        }
-        _ => label.to_owned(),
-    }
+    root.and_then(|root| explorer_item_path(root, item_id))
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| label.to_owned())
 }
 
 fn viewer_label(viewer: ViewerKind) -> String {
@@ -10512,6 +11114,34 @@ fn file_name_label(path: &Path) -> String {
         .and_then(|name| name.to_str())
         .map(str::to_owned)
         .unwrap_or_else(|| path.display().to_string())
+}
+
+fn file_context_menu(menu: PopupMenu, path: PathBuf) -> PopupMenu {
+    let copy_path = path.display().to_string();
+    let open_path = path.clone();
+    let reveal_path = path;
+
+    menu.item(
+        PopupMenuItem::new(tr!("file_context_menu.copy"))
+            .icon(IconName::Copy)
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copy_path.clone()));
+            }),
+    )
+    .item(
+        PopupMenuItem::new(tr!("file_context_menu.open_with_system"))
+            .icon(IconName::ExternalLink)
+            .on_click(move |_, _, cx| {
+                cx.open_with_system(&open_path);
+            }),
+    )
+    .item(
+        PopupMenuItem::new(tr!("file_context_menu.reveal_in_file_manager"))
+            .icon(IconName::FolderOpen)
+            .on_click(move |_, _, cx| {
+                cx.reveal_path(&reveal_path);
+            }),
+    )
 }
 
 fn relative_parent_label(relative_path: &str) -> Option<String> {

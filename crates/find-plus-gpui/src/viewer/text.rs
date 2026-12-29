@@ -42,10 +42,6 @@ pub(crate) fn text_display_content(document: &ExtractedDocument) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn text_view_should_chunk(text: &str) -> bool {
-    text.lines().count() > TEXT_VIEW_CHUNK_LINES
-}
-
 pub(crate) fn markdown_code_blocks(text: &str) -> String {
     let text = text.trim_end_matches('\n');
     let lines = text.split('\n').collect::<Vec<_>>();
@@ -400,7 +396,6 @@ mod tests {
             .join("\n");
         let source = markdown_code_blocks(&text);
 
-        assert!(text_view_should_chunk(&text));
         assert_eq!(source.matches("```find-plus-line-").count(), 3, "{source}");
         assert!(source.contains("```find-plus-line-0\n"));
         assert!(source.contains("```find-plus-line-64\n"));

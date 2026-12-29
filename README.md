@@ -72,7 +72,7 @@ Windows x64 运行时由 [`runtime/windows-x64/download-runtime.ps1`](runtime/wi
 
 “使用 find+ 打开”默认开启，可在“设置 → 文件浏览器”中关闭或重新开启；关闭后立即移除当前用户范围内的菜单入口。
 
-- Windows Explorer：经典菜单始终通过标准 `command` 注册，保证“显示更多选项”可用；Windows 11 新式菜单通过稀疏包清单 + 原生 `IExplorerCommand` 组件注册，在提供已签名 `find-plus-shell.msix` 或开发者模式清单注册成功后自动启用。
+- Windows Explorer：便携版通过 `HKCU` 的 `command` 键注册经典菜单；稀疏包和 Microsoft Store 完整 MSIX 通过 `desktop4:FileExplorerContextMenus` 注册 `IExplorerCommand`，同一套命令会同时显示在 Windows 11 新式菜单和“显示更多选项”传统菜单中。菜单标题、说明、图标和执行路径同步到 `%USERPROFILE%\.find-plus\shell-menu`，标题支持五种界面语言，完整包还会清理旧版残留的 HKCU 静态菜单注册。
 - macOS Finder：注册接收文件夹的 Quick Action。
 - Linux：安装 Nautilus 脚本、Nemo Action 和 Dolphin Service Menu。
 
@@ -104,8 +104,8 @@ GPUI 无头 UI 测试位于 [`tests/ui.rs`](crates/find-plus-gpui/tests/ui.rs)�
 - `find-plus-<version>-macos-x64.zip`
 
 工作流也支持手动触发，此时只保留 Actions artifacts，不修改 GitHub Release。
-发行包包含应用二进制、Project helper、`runtime/` 依赖、完整
-`THIRD_PARTY_NOTICES.txt` 和 LGPL helper 源码包。README、设计文档和旧发布说明
+发行包包含应用二进制、Project helper、`runtime/` 依赖、`LICENSE`、`PRIVACY.md`、
+完整 `THIRD_PARTY_NOTICES.txt` 和 LGPL helper 源码包。设计文档和旧发布说明
 不进入包。模型权重由设置页按需下载到用户数据目录。
 
 本地打商业包前先生成法律清单和 LGPL 源码包：
@@ -147,8 +147,7 @@ Microsoft Store 使用独立的完整包清单
 是 Partner Center 推荐的上传文件，内部只包含同版本的 `.msix`；两个文件在提交前保持
 未签名，由 Microsoft Store 认证后统一重签名，不应作为直接旁加载安装包分发。完整包
 包含应用、Project helper、`find_plus_shell.dll`、Windows 运行时、第三方声明和 LGPL
-helper 源码包，目标为 Windows 10 2004 及以上 x64，Windows 11 新式右键菜单随包清单
-直接注册。模型权重仍由设置页按需下载。
+helper 源码包，目标为 Windows 10 2004 及以上 x64。Windows 11 新式右键菜单和“显示更多选项”传统菜单由同一套包内 `IExplorerCommand` 命令提供，标题与描述跟随应用界面语言，并显示 `find-plus.ico` 图标。模型权重仍由设置页按需下载。
 
 Partner Center 的包身份与显示信息必须在仓库 Variables（包名和发布者也可使用
 Secrets）或本地环境变量中配置：
@@ -167,6 +166,8 @@ Partner Center 应用标识页逐字符一致。未配置时脚本使用
 `FindPlus.Desktop`、`CN=FindPlus` 和 `find+` 作为本地开发默认值。包版本默认取发布
 标签的前三段并补 `.0`；Microsoft Store 要求首段大于 `0` 且构建时第四段为 `0`，
 因此 `0.x` 或非数字标签需通过 `FIND_PLUS_STORE_VERSION` 显式指定。
+完整包声明 `unvirtualizedResources` 并关闭 HKCU 写入虚拟化，用于清理旧版残留的
+`HKCU\Software\Classes` 静态菜单注册；提交 Partner Center 时需说明该受限能力用途。
 Partner Center 提交仍需提供隐私政策，并为 `runFullTrust` 受限能力填写桌面应用用途说明。
 Windows CI 需要包含 `MakeAppx.exe` 的 Windows SDK 10.0.22621 或更新版本；本地只需
 打便携包时可给 `package-release.ps1` 传入 `-SkipMsix`。
@@ -213,7 +214,7 @@ Windows CI 需要包含 `MakeAppx.exe` 的 Windows SDK 10.0.22621 或更新版�
 - 包含与排除规则支持手输 glob/精确路径，以及从当前工作区递归树多选文件和文件夹；侧栏以单行摘要加 Popover 管理已选项，文件夹映射为 `<path>/**`，特殊字符按字面转义后与手输规则合并。同一规则约束实时文本搜索、持久化索引搜索、语义搜索和相似图片/相似音频搜索，且排除优先于包含。
 - 自然语言图片/视频语义检索使用本地 SigLIP 2 模型；语音关键词使用 Whisper，并可显式指定中文、英文、西班牙文或日文；未配置模型时不会伪造语义相似结果。
 - Tantivy 使用 Unicode 2–3 字 n-gram 和重音折叠，中文、繁体中文、日文和西班牙语正文可直接参与持久化索引检索；`espanola` 也能命中 `española`。
-- 默认使用分词搜索，搜索页工具栏提供“普通 / 分词 / 正则”三态快速切换；分词模式使用 ICU4X 内置词典处理简体中文、繁体中文和日文，并按 Unicode 词边界处理英文和西班牙文。查询中的每个词都必须命中，词组可以在正文中分开出现；实时扫描和 Tantivy 索引共用同一语义，且无需重建已有索引。
+- 默认使用普通搜索，搜索页工具栏提供“普通 / 分词 / 正则”三态快速切换；分词模式使用 ICU4X 内置词典处理简体中文、繁体中文和日文，并按 Unicode 词边界处理英文和西班牙文。查询中的每个词都必须命中，词组可以在正文中分开出现；实时扫描和 Tantivy 索引共用同一语义，且无需重建已有索引。
 
 ## 数据位置
 
@@ -223,3 +224,13 @@ Windows CI 需要包含 `MakeAppx.exe` 的 Windows SDK 10.0.22621 或更新版�
 - 页面和媒体缓存：`find-plus/cache/`。
 
 敏感文件默认不持久化正文。索引重建或策略改变时应删除并重建旧索引。
+
+## 许可证与合规
+
+- 主应用使用 Apache License 2.0，完整条款见 [`LICENSE`](LICENSE)。该许可允许免费商用、修改和再分发，不需要单独购买商业授权或接受附加 EULA。
+- `find-plus-project-helper` 和 `mpxj-rs` 使用 LGPL-2.1-or-later，独立进程运行，发行包含完整源码归档和构建说明。
+- 运行时许可证统一放在 [`packaging/licenses/`](packaging/licenses/) 并随发行包复制到 `runtime/licenses/`，覆盖 PDFium、ONNX Runtime、whisper.cpp、Tesseract、libtiff、zlib、FFmpeg LGPLv3、字体和模型通知。
+- Windows Tesseract 5.5.6 使用不带 GPL JBIG-KIT 的 libtiff 构建，并随包提供官方安装器 SBOM、第三方通知、组件源码 URL 与校验和，以及至少三年的免费源码交付承诺；打包脚本会拒绝 `libjbig` 文件。
+- Linux 使用 `runtime/linux-x64/install-libtiff-no-jbig.sh` 构建的 libtiff 4.7.2，关闭 JBIG、JPEG、LERC、LZMA、Zstandard、WebP 和 libdeflate，保留内置 TIFF 编解码器与静态 zlib 1.4；包内同时包含 libtiff 和 zlib 源码。
+- FFmpeg 的 LGPLv3/GPLv3 文本、实际 configure 参数、上游源码和 FFmpeg-Builds 构建脚本归档见 [`packaging/licenses/ffmpeg/`](packaging/licenses/ffmpeg/)。发行包提供至少三年的免费源码交付承诺，不需要支付版权许可费；软件专利不属于 LGPL 授权范围，需按发行地区单独评估。
+- 隐私政策见 [`PRIVACY.md`](PRIVACY.md)，Microsoft Store 的隐私政策地址和受限能力提交文本见 [`docs/11-microsoft-store-submission.md`](docs/11-microsoft-store-submission.md)。

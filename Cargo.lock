@@ -2506,7 +2506,6 @@ dependencies = [
  "find-plus-shell",
  "gpui-kit",
  "image",
- "open",
  "rfd",
  "rust-i18n",
  "sha2 0.11.3",

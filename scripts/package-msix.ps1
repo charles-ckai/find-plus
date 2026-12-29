@@ -218,17 +218,72 @@ $requiredFiles = @(
     "find-plus.exe",
     "find-plus-project-helper.exe",
     "find_plus_shell.dll",
+    "find-plus.ico",
     "Assets\Square150x150Logo.png",
     "Assets\Square44x44Logo.png",
     "Assets\StoreLogo.png",
     "runtime\bin\ffmpeg.exe",
+    "LICENSE",
+    "PRIVACY.md",
     "THIRD_PARTY_NOTICES.txt",
-    "licenses\find-plus-project-helper-source.tar.gz"
+    "licenses\LGPL-SOURCE-OFFER.txt",
+    "licenses\find-plus-project-helper-source.tar.gz",
+    "licenses\FFMPEG-SOURCE-OFFER.txt",
+    "runtime\licenses\pdfium\LICENSE",
+    "runtime\licenses\pdfium\pdfium.txt",
+    "runtime\licenses\onnxruntime\LICENSE",
+    "runtime\licenses\onnxruntime\ThirdPartyNotices.txt",
+    "runtime\licenses\whisper.cpp\LICENSE",
+    "runtime\licenses\tesseract\LICENSE",
+    "runtime\licenses\tesseract\THIRD_PARTY_NOTICES.txt",
+    "runtime\licenses\tesseract\SOURCE-OFFER.txt",
+    "runtime\licenses\tesseract\SBOM.spdx.json",
+    "runtime\licenses\ffmpeg\LICENSE.txt",
+    "runtime\licenses\ffmpeg\COPYING.GPLv3",
+    "runtime\licenses\ffmpeg\SOURCE-OFFER.txt",
+    "runtime\licenses\ffmpeg\CONFIGURE.txt",
+    "runtime\licenses\ffmpeg\BUILD-METADATA.txt",
+    "runtime\licenses\ffmpeg\source\SOURCE-MANIFEST.json",
+    "runtime\licenses\models\NOTICE.txt",
+    "runtime\licenses\models\APACHE-2.0.txt",
+    "runtime\licenses\models\WHISPER-MIT.txt",
+    "runtime\licenses\tessdata_fast\LICENSE",
+    "runtime\licenses\tessdata_fast\NOTICE.txt",
+    "runtime\licenses\noto\OFL.txt",
+    "runtime\licenses\liberation\LICENSE",
+    "runtime\licenses\liberation\Liberation.txt"
 )
 foreach ($relative in $requiredFiles) {
     $candidate = Join-Path $StageFull $relative
     if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
         throw "required MSIX payload file is missing: $candidate"
+    }
+}
+$ffmpegLicenseRoot = Join-Path $StageFull "runtime\licenses\ffmpeg"
+$ffmpegSourceManifest = Get-Content `
+    (Join-Path $ffmpegLicenseRoot "source\SOURCE-MANIFEST.json") `
+    -Raw |
+    ConvertFrom-Json
+$ffmpegLicensePrefix = [System.IO.Path]::GetFullPath($ffmpegLicenseRoot) +
+    [System.IO.Path]::DirectorySeparatorChar
+foreach ($relativeArchive in @(
+    $ffmpegSourceManifest.ffmpeg.upstreamSourceArchive,
+    $ffmpegSourceManifest.buildScripts.archive
+)) {
+    if ([string]::IsNullOrWhiteSpace($relativeArchive)) {
+        throw "FFmpeg source manifest contains an empty archive path"
+    }
+    $candidate = [System.IO.Path]::GetFullPath(
+        (Join-Path $ffmpegLicenseRoot $relativeArchive)
+    )
+    if (-not $candidate.StartsWith(
+        $ffmpegLicensePrefix,
+        [System.StringComparison]::OrdinalIgnoreCase
+    )) {
+        throw "FFmpeg source manifest escapes the license directory: $relativeArchive"
+    }
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        throw "required MSIX FFmpeg source archive is missing: $candidate"
     }
 }
 
@@ -371,6 +426,26 @@ if (-not $ValidatedManifest.SelectSingleNode(
     "/*[local-name()='Package']/*[local-name()='Capabilities']/*[local-name()='Capability' and @Name='runFullTrust']"
 )) {
     throw "generated Store manifest is missing the runFullTrust capability"
+}
+if (-not $ValidatedManifest.SelectSingleNode(
+    "/*[local-name()='Package']/*[local-name()='Capabilities']/*[local-name()='Capability' and @Name='unvirtualizedResources']"
+)) {
+    throw "generated Store manifest is missing the unvirtualizedResources capability"
+}
+if (-not $ValidatedManifest.SelectSingleNode(
+    "/*[local-name()='Package']/*[local-name()='Properties']/*[local-name()='RegistryWriteVirtualization' and text()='disabled']"
+)) {
+    throw "generated Store manifest must disable HKCU write virtualization for legacy menu cleanup"
+}
+if (-not $ValidatedManifest.SelectSingleNode(
+    "//*[local-name()='Verb' and @Id='0000FindPlusFolder']"
+)) {
+    throw "generated Store manifest is missing the Windows 11 modern context-menu command"
+}
+if (-not $ValidatedManifest.SelectSingleNode(
+    "//*[local-name()='Class' and @Id='63C58E48-6D45-49A7-9B4F-39D76C75C2A1']"
+)) {
+    throw "generated Store manifest is missing the context-menu COM class"
 }
 if (-not (Get-Content -LiteralPath $ManifestPath -TotalCount 1).StartsWith('<?xml version="1.0"')) {
     throw "generated Store manifest has an invalid XML declaration"

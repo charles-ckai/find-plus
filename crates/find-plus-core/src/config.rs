@@ -361,7 +361,7 @@ impl Default for SearchDefaults {
         Self {
             match_case: false,
             whole_word: false,
-            tokenized: true,
+            tokenized: false,
             regex: false,
             group_by_file: true,
             search_workers: 4,
@@ -502,7 +502,8 @@ mod tests {
 
         assert_eq!(config, AppConfig::default());
         assert!(!config.privacy.persist_sensitive_content);
-        assert!(config.search.tokenized);
+        assert!(!config.search.tokenized);
+        assert!(!config.search.regex);
         assert_eq!(config.ocr.language(), Some(OcrLanguage::Auto));
         assert_eq!(config.media.transcription_language, SpeechLanguage::Auto);
     }
@@ -517,7 +518,7 @@ mod tests {
             ..AppConfig::default()
         };
         config.search.whole_word = true;
-        config.search.tokenized = false;
+        config.search.tokenized = true;
         config.folder_context_menu = false;
         config.ocr.set_language(OcrLanguage::TraditionalChinese);
         config.media.transcription_language = SpeechLanguage::Spanish;
@@ -527,7 +528,7 @@ mod tests {
 
         assert_eq!(loaded, config);
         assert_eq!(loaded.language, "es");
-        assert!(!loaded.search.tokenized);
+        assert!(loaded.search.tokenized);
         assert!(!loaded.folder_context_menu);
         assert_eq!(loaded.ocr.languages, "chi_tra");
         assert_eq!(loaded.media.transcription_language, SpeechLanguage::Spanish);
@@ -544,7 +545,7 @@ mod tests {
         assert_eq!(config.theme, ThemePreference::Dark);
         assert!(config.follow_document_theme);
         assert!(config.folder_context_menu);
-        assert!(config.search.tokenized);
+        assert!(!config.search.tokenized);
         assert_eq!(config.ocr, OcrConfig::default());
         assert_eq!(config.max_results, 50_000);
     }

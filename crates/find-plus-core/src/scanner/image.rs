@@ -117,6 +117,7 @@ fn image_dimensions(path: &Path) -> Result<(f32, f32), ScanError> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::fs;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
@@ -124,8 +125,10 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+    #[cfg(unix)]
     use crate::{SearchEvent, SearchQuery, SearchSession};
 
+    #[cfg(unix)]
     #[test]
     fn image_scanner_uses_configured_tesseract_process() {
         let directory = tempdir().expect("temporary directory");

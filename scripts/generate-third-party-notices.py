@@ -34,6 +34,11 @@ ALLOWED_LICENSE_EXCEPTIONS = {
     "classpath-exception-2.0",
     "llvm-exception",
 }
+MAIN_APP_PACKAGES = {
+    "find-plus-core",
+    "find-plus-gpui",
+    "find-plus-shell",
+}
 LICENSE_OVERRIDES = {
     ("ovba", "0.7.1"): "MIT",
 }
@@ -247,7 +252,9 @@ def write_notice_listing(output: object, title: str, packages: list[dict[str, An
             output.write(f"  Authors: {authors}\n")
         if (package["name"], package["version"]) in LICENSE_OVERRIDES:
             output.write("  License metadata source: reviewed crate license file\n")
-        if not license_files(package):
+        if package["name"] in MAIN_APP_PACKAGES:
+            output.write("  License file: LICENSE (workspace root)\n")
+        elif not license_files(package):
             output.write("  Upstream notice: no standalone license file in the crate archive\n")
         output.write("\n")
 
@@ -278,7 +285,34 @@ def write_mpl_source_offer(output: object, packages: list[dict[str, Any]]) -> No
     output.write("\n")
 
 
-def generate(metadata: dict[str, Any], root: Path, output_path: Path) -> None:
+def write_platform_runtime_note(output: object, target: str) -> None:
+    output.write("Platform runtime note\n")
+    output.write("=====================\n\n")
+    if "windows" in target.lower():
+        output.write(
+            "The Windows runtime is pinned to Tesseract 5.5.6. Its libtiff build "
+            "excludes the GPL JBIG-KIT library; the downloader and packaging "
+            "scripts reject libjbig files, and packaging requires the generated "
+            "Tesseract SBOM, notices, and source references.\n\n"
+        )
+    elif "linux" in target.lower():
+        output.write(
+            "This notice covers the Rust dependency closure and the shared "
+            "runtime license bundle. The Linux runtime uses libtiff 4.7.2 built "
+            "without GPL JBIG-KIT and includes the libtiff and zlib source "
+            "archives. Packaging continues to reject any libjbig file.\n\n"
+        )
+    else:
+        output.write(
+            "This notice covers the Rust dependency closure and the shared "
+            "runtime license bundle. Platform packages must also carry the "
+            "license and source records for the exact runtime build they ship.\n\n"
+        )
+
+
+def generate(
+    metadata: dict[str, Any], root: Path, output_path: Path, target: str
+) -> None:
     packages = {package["id"]: package for package in metadata["packages"]}
     workspace_members = set(metadata["workspace_members"])
     helper_ids = {
@@ -313,9 +347,16 @@ def generate(metadata: dict[str, Any], root: Path, output_path: Path) -> None:
     header = root / "THIRD_PARTY_NOTICES.txt"
     if not header.is_file():
         raise AuditError(f"missing notice header: {header}")
+    application_license = root / "LICENSE"
+    if not application_license.is_file():
+        raise AuditError(f"missing application license: {application_license}")
 
     with temporary.open("w", encoding="utf-8", newline="\n") as output:
         output.write(header.read_text(encoding="utf-8").rstrip() + "\n\n")
+        output.write("Application license\n")
+        output.write("===================\n\n")
+        output.write(application_license.read_text(encoding="utf-8").rstrip() + "\n\n")
+        write_platform_runtime_note(output, target)
         output.write("Rust dependency package listings\n")
         output.write("================================\n\n")
         output.write(
@@ -352,7 +393,7 @@ def main() -> int:
     root = project_root()
     try:
         metadata = cargo_metadata(root, arguments.target)
-        generate(metadata, root, Path(arguments.output).resolve())
+        generate(metadata, root, Path(arguments.output).resolve(), arguments.target)
     except AuditError as error:
         print(f"license audit failed: {error}", file=sys.stderr)
         return 1

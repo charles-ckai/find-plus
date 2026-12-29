@@ -27,12 +27,7 @@ pub enum ClipboardWriteError {
 /// Writes a rich payload using native multi-format delivery on Windows and a
 /// GPUI text/image fallback elsewhere or under test support.
 pub fn write_bundle(bundle: &ClipboardBundle, cx: &mut App) -> Result<(), ClipboardWriteError> {
-    if bundle.plain_text().is_empty()
-        && bundle.rtf().is_empty()
-        && bundle.image().is_none()
-        && bundle.svg().is_none()
-        && bundle.html_fragment().is_empty()
-    {
+    if bundle_is_empty(bundle) {
         return Err(ClipboardWriteError::Unsupported);
     }
     #[cfg(all(windows, not(feature = "test-support")))]
@@ -44,6 +39,23 @@ pub fn write_bundle(bundle: &ClipboardBundle, cx: &mut App) -> Result<(), Clipbo
     {
         write_gpui_fallback(bundle, cx)
     }
+}
+
+fn bundle_is_empty(bundle: &ClipboardBundle) -> bool {
+    bundle.plain_text().is_empty()
+        && bundle.rtf().is_empty()
+        && bundle.image().is_none()
+        && bundle.svg().is_none()
+        && bundle.html_fragment().is_empty()
+}
+
+#[cfg(all(windows, not(feature = "test-support")))]
+/// Writes a native Windows clipboard payload from a background worker.
+pub fn write_bundle_worker(bundle: ClipboardBundle) -> Result<(), ClipboardWriteError> {
+    if bundle_is_empty(&bundle) {
+        return Err(ClipboardWriteError::Unsupported);
+    }
+    windows::write_bundle(&bundle)
 }
 
 #[cfg(not(all(windows, not(feature = "test-support"))))]

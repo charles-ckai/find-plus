@@ -76,6 +76,22 @@ pub fn selected_row() -> Hsla {
     color(0x2A2D2E, 0xEAEEF2)
 }
 
+const SELECTED_CONTROL_DARK: u32 = 0x0E639C;
+const SELECTED_CONTROL_LIGHT: u32 = 0x0969DA;
+const SELECTED_CONTROL_FOREGROUND_DARK: u32 = 0xFFFFFF;
+const SELECTED_CONTROL_FOREGROUND_LIGHT: u32 = 0xFFFFFF;
+
+pub fn selected_control() -> Hsla {
+    color(SELECTED_CONTROL_DARK, SELECTED_CONTROL_LIGHT)
+}
+
+pub fn selected_control_foreground() -> Hsla {
+    color(
+        SELECTED_CONTROL_FOREGROUND_DARK,
+        SELECTED_CONTROL_FOREGROUND_LIGHT,
+    )
+}
+
 pub fn hover() -> Hsla {
     color(0x252526, 0xEAEEF2)
 }
@@ -162,4 +178,56 @@ pub fn syntax_punctuation() -> Hsla {
 
 pub fn syntax_meta() -> Hsla {
     color(0xD7BA7D, 0x9A6700)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn color_for(dark: bool, dark_hex: u32, light_hex: u32) -> Hsla {
+        let hex = if dark { dark_hex } else { light_hex };
+        rgb(hex).into()
+    }
+
+    fn relative_luminance(color: Hsla) -> f32 {
+        let rgba = color.to_rgb();
+
+        fn channel(value: f32) -> f32 {
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+
+        0.2126 * channel(rgba.r) + 0.7152 * channel(rgba.g) + 0.0722 * channel(rgba.b)
+    }
+
+    fn contrast_ratio(first: Hsla, second: Hsla) -> f32 {
+        let first = relative_luminance(first);
+        let second = relative_luminance(second);
+        (first.max(second) + 0.05) / (first.min(second) + 0.05)
+    }
+
+    #[test]
+    fn selected_control_is_distinct_and_legible_in_both_themes() {
+        for dark in [true, false] {
+            let selected = color_for(dark, SELECTED_CONTROL_DARK, SELECTED_CONTROL_LIGHT);
+            let foreground = color_for(
+                dark,
+                SELECTED_CONTROL_FOREGROUND_DARK,
+                SELECTED_CONTROL_FOREGROUND_LIGHT,
+            );
+            let surface = color_for(dark, 0x1F1F1F, 0xFFFFFF);
+
+            assert!(
+                contrast_ratio(selected, surface) >= 2.,
+                "selected control should stand out from the search surface"
+            );
+            assert!(
+                contrast_ratio(foreground, selected) >= 4.5,
+                "selected control text should remain legible"
+            );
+        }
+    }
 }

@@ -9,6 +9,7 @@
 !/runtime/linux-x64/manifest.json
 !/runtime/linux-x64/env.sh
 !/runtime/linux-x64/download-models.sh
+!/runtime/linux-x64/install-libtiff-no-jbig.sh
 !/runtime/linux-x64/make-lite-pack.sh
 !/runtime/linux-x64/make-minimal-pack.sh
 !/runtime/linux-x64/make-model-pack.sh

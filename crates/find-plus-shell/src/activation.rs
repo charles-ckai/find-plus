@@ -5,18 +5,25 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use windows::Win32::Foundation::{
-    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_NOTIMPL, E_POINTER, ERROR_SUCCESS,
-    S_OK,
+    CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_NOTIMPL, E_POINTER,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HMODULE, S_OK,
 };
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
 use windows::Win32::System::Com::{
-    CoTaskMemFree, IBindCtx, IClassFactory, IClassFactory_Impl, IServiceProvider,
+    CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree, IBindCtx, IClassFactory,
+    IClassFactory_Impl, IServiceProvider,
+};
+use windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW,
 };
 use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl};
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
 use windows::Win32::UI::Shell::{
-    ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, IExplorerCommand, IExplorerCommand_Impl, IFolderView,
+    AO_NONE, ApplicationActivationManager, ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN,
+    IApplicationActivationManager, IExplorerCommand, IExplorerCommand_Impl, IFolderView,
     IPersistFolder2, IShellBrowser, IShellFolder, IShellItem, IShellItemArray,
     SHCreateItemFromIDList, SHStrDupW, SID_STopLevelBrowser, SIGDN_FILESYSPATH, ShellExecuteW,
 };
@@ -25,6 +32,8 @@ use windows::core::{BOOL, ComObject, GUID, HRESULT, IUnknown, Interface, PCWSTR,
 
 use crate::quote_command_line_argument;
 use crate::{CONTEXT_MENU_CLSID, CONTEXT_MENU_CONFIG_KEY};
+
+const PACKAGED_APPLICATION_ID: &str = "FindPlus";
 
 fn wide_null(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
@@ -97,9 +106,71 @@ fn registry_u32(value_name: &str) -> Option<u32> {
     (status == ERROR_SUCCESS && byte_len == std::mem::size_of::<u32>() as u32).then_some(value)
 }
 
+fn shared_state_string(name: &str) -> Option<String> {
+    crate::read_shell_state(name)
+}
+
+fn shared_state_enabled() -> Option<bool> {
+    shared_state_string("enabled").map(|value| value.trim() == "1")
+}
+
+fn packaged_executable() -> Option<PathBuf> {
+    let mut module = HMODULE::default();
+    let module_address = PCWSTR::from_raw(packaged_executable as *const () as *const u16);
+    // SAFETY: FROM_ADDRESS receives an address inside this DLL and the
+    // UNCHANGED_REFCOUNT flag avoids requiring a matching FreeLibrary call.
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            module_address,
+            &mut module,
+        )
+    }
+    .ok()?;
+    let mut buffer = vec![0u16; 32_768];
+    // SAFETY: buffer is writable for its full length and module belongs to this DLL.
+    let length = unsafe { GetModuleFileNameW(Some(module), &mut buffer) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return None;
+    }
+    let module = PathBuf::from(OsString::from_wide(&buffer[..length]));
+    let executable = module.parent()?.join("find-plus.exe");
+    executable.is_file().then_some(executable)
+}
+
+fn command_executable() -> Option<PathBuf> {
+    packaged_executable()
+        .or_else(|| shared_state_string("executable").map(PathBuf::from))
+        .or_else(|| registry_string("Executable").map(PathBuf::from))
+}
+
+fn command_title() -> String {
+    shared_state_string("title")
+        .or_else(|| registry_string("Title"))
+        .unwrap_or_else(|| "Open with find+".to_owned())
+}
+
+fn command_description() -> String {
+    shared_state_string("description")
+        .or_else(|| registry_string("Description"))
+        .unwrap_or_default()
+}
+
+fn command_icon() -> Option<String> {
+    shared_state_string("icon")
+        .or_else(|| registry_string("Icon"))
+        .or_else(|| command_executable().map(|path| format!("{},0", path.to_string_lossy())))
+}
+
 fn is_command_enabled() -> bool {
-    registry_u32("Enabled").is_some_and(|value| value != 0)
-        && registry_string("Executable").is_some_and(|path| !path.trim().is_empty())
+    if let Some(enabled) = shared_state_enabled() {
+        return enabled && command_executable().is_some();
+    }
+    if let Some(enabled) = registry_u32("Enabled") {
+        return enabled != 0
+            && registry_string("Executable").is_some_and(|path| !path.trim().is_empty());
+    }
+    packaged_executable().is_some()
 }
 
 fn sh_str_dup(value: &str) -> windows::core::Result<PWSTR> {
@@ -174,7 +245,74 @@ fn selected_folders(items: Ref<IShellItemArray>, site: &RefCell<Option<IUnknown>
     folders
 }
 
+fn packaged_app_user_model_id() -> Option<Vec<u16>> {
+    let mut package_family_length = 0u32;
+    // SAFETY: the length pointer is valid for writes, and passing None asks
+    // Windows for the required buffer size without writing package data.
+    let status = unsafe { GetCurrentPackageFamilyName(&mut package_family_length, None) };
+    if status != ERROR_INSUFFICIENT_BUFFER || package_family_length == 0 {
+        return None;
+    }
+
+    let mut package_family = vec![0u16; package_family_length as usize];
+    // SAFETY: package_family has the size reported by the first call and is
+    // writable for package_family_length UTF-16 units.
+    let status = unsafe {
+        GetCurrentPackageFamilyName(
+            &mut package_family_length,
+            Some(PWSTR(package_family.as_mut_ptr())),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+
+    let end = package_family
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(package_family.len());
+    if end == 0 {
+        return None;
+    }
+
+    let mut app_user_model_id = package_family[..end].to_vec();
+    app_user_model_id.extend(format!("!{PACKAGED_APPLICATION_ID}").encode_utf16());
+    app_user_model_id.push(0);
+    Some(app_user_model_id)
+}
+
+fn activate_packaged_find_plus(folder: &Path) -> Option<windows::core::Result<()>> {
+    let app_user_model_id = packaged_app_user_model_id()?;
+    // SAFETY: the shell surrogate has initialized COM before loading this
+    // in-process server, and the activation manager is an out-of-process COM class.
+    let manager: IApplicationActivationManager =
+        match unsafe { CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER) }
+        {
+            Ok(manager) => manager,
+            Err(error) => return Some(Err(error)),
+        };
+    let folder_wide = folder.as_os_str().encode_wide().collect::<Vec<_>>();
+    let mut arguments = quote_command_line_argument(&folder_wide);
+    arguments.push(0);
+    // SAFETY: both strings are null-terminated and remain live for this call.
+    Some(unsafe {
+        manager
+            .ActivateApplication(
+                PCWSTR(app_user_model_id.as_ptr()),
+                PCWSTR(arguments.as_ptr()),
+                AO_NONE,
+            )
+            .map(|_| ())
+    })
+}
+
 fn launch_find_plus(executable: &Path, folder: &Path) -> windows::core::Result<()> {
+    if let Some(result) = activate_packaged_find_plus(folder)
+        && result.is_ok()
+    {
+        return Ok(());
+    }
+
     let executable = wide_os_null(executable.as_os_str());
     let folder_wide = folder.as_os_str().encode_wide().collect::<Vec<_>>();
     let mut parameters = quote_command_line_argument(&folder_wide);
@@ -199,6 +337,29 @@ fn launch_find_plus(executable: &Path, folder: &Path) -> windows::core::Result<(
     }
 }
 
+fn set_site(site: &RefCell<Option<IUnknown>>, value: Ref<IUnknown>) -> windows::core::Result<()> {
+    *site.borrow_mut() = value.cloned();
+    Ok(())
+}
+
+fn get_site(
+    site: &RefCell<Option<IUnknown>>,
+    interface_id: *const GUID,
+    object: *mut *mut c_void,
+) -> windows::core::Result<()> {
+    if interface_id.is_null() || object.is_null() {
+        return Err(E_POINTER.into());
+    }
+    // SAFETY: both output-pointer arguments were checked for null.
+    unsafe { *object = ptr::null_mut() };
+    let site = site.borrow();
+    let Some(site) = site.as_ref() else {
+        return Err(E_FAIL.into());
+    };
+    // SAFETY: interface_id is valid and object is a writable out-pointer.
+    unsafe { site.query(interface_id, object) }.ok()
+}
+
 #[windows_core::implement(IExplorerCommand, IObjectWithSite)]
 struct ExplorerCommand {
     site: RefCell<Option<IUnknown>>,
@@ -206,17 +367,17 @@ struct ExplorerCommand {
 
 impl IExplorerCommand_Impl for ExplorerCommand_Impl {
     fn GetTitle(&self, _items: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
-        let title = registry_string("Title").unwrap_or_else(|| "Open with find+".to_owned());
+        let title = command_title();
         sh_str_dup(&title)
     }
 
     fn GetIcon(&self, _items: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
-        let icon = registry_string("Icon").or_else(|| registry_string("Executable"));
+        let icon = command_icon();
         sh_str_dup(icon.as_deref().unwrap_or_default())
     }
 
     fn GetToolTip(&self, _items: Ref<IShellItemArray>) -> windows::core::Result<PWSTR> {
-        let description = registry_string("Description").unwrap_or_default();
+        let description = command_description();
         sh_str_dup(&description)
     }
 
@@ -244,7 +405,7 @@ impl IExplorerCommand_Impl for ExplorerCommand_Impl {
         if !is_command_enabled() {
             return Ok(());
         }
-        let Some(executable) = registry_string("Executable") else {
+        let Some(executable) = command_executable() else {
             return Err(E_FAIL.into());
         };
         let folders = selected_folders(items, &self.site);
@@ -252,7 +413,7 @@ impl IExplorerCommand_Impl for ExplorerCommand_Impl {
             return Err(E_FAIL.into());
         }
         for folder in folders {
-            launch_find_plus(Path::new(&executable), &folder)?;
+            launch_find_plus(&executable, &folder)?;
         }
         Ok(())
     }
@@ -270,8 +431,7 @@ impl IExplorerCommand_Impl for ExplorerCommand_Impl {
 
 impl IObjectWithSite_Impl for ExplorerCommand_Impl {
     fn SetSite(&self, site: Ref<IUnknown>) -> windows::core::Result<()> {
-        *self.site.borrow_mut() = site.cloned();
-        Ok(())
+        set_site(&self.site, site)
     }
 
     fn GetSite(
@@ -279,17 +439,7 @@ impl IObjectWithSite_Impl for ExplorerCommand_Impl {
         interface_id: *const GUID,
         object: *mut *mut c_void,
     ) -> windows::core::Result<()> {
-        if interface_id.is_null() || object.is_null() {
-            return Err(E_POINTER.into());
-        }
-        // SAFETY: both output-pointer arguments were checked for null.
-        unsafe { *object = ptr::null_mut() };
-        let site = self.site.borrow();
-        let Some(site) = site.as_ref() else {
-            return Err(E_FAIL.into());
-        };
-        // SAFETY: interface_id is valid and object is a writable out-pointer.
-        unsafe { site.query(interface_id, object) }.ok()
+        get_site(&self.site, interface_id, object)
     }
 }
 
@@ -347,8 +497,7 @@ pub(super) unsafe fn get_class_object(
         return CLASS_E_CLASSNOTAVAILABLE;
     }
 
-    let factory = ComObject::new(ClassFactory);
-    let unknown: IUnknown = factory.into_interface();
+    let unknown: IUnknown = ComObject::new(ClassFactory).into_interface();
     // SAFETY: interface_id and object were validated above.
     match unsafe { unknown.query(interface_id, object) }.ok() {
         Ok(()) => S_OK,

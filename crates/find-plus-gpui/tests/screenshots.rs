@@ -335,8 +335,13 @@ fn open_explorer(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle)
 }
 
 fn open_explorer_file(cx: &mut HeadlessAppContext, handle: gpui_kit::AnyWindowHandle, name: &str) {
-    cx.update_window(handle, |_, window, cx| {
-        window.click(format!("explorer-{name}"), cx);
+    let explorer_id = format!("explorer-{name}");
+    let wait_id = explorer_id.clone();
+    wait_until(cx, handle, Duration::from_secs(5), move |window| {
+        window.try_find(wait_id.clone()).is_some()
+    });
+    cx.update_window(handle, move |_, window, cx| {
+        window.click(explorer_id, cx);
         window.render_frame(cx);
         assert!(window.try_find(format!("document-tab-{name}")).is_some());
     })
@@ -809,6 +814,64 @@ fn text_formats_use_distinct_syntax_highlighting() {
         open_explorer_file(&mut cx, handle, name);
         capture(&mut cx, handle, screenshot);
     }
+}
+
+#[test]
+fn long_text_viewer_has_one_editor_background() {
+    let workspace_directory = tempfile::tempdir().expect("long text workspace");
+    let source = (0..130)
+        .map(|index| format!("line {index}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(workspace_directory.path().join("long-notes.txt"), source)
+        .expect("write long text");
+
+    let mut cx = screenshot_context();
+    let (handle, workspace) = open_workspace(&mut cx);
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_theme_preference_for_test(ThemePreference::Light, cx);
+            workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
+        });
+    });
+    open_explorer(&mut cx, handle);
+    wait_until(&mut cx, handle, Duration::from_secs(5), |window| {
+        window.try_find("explorer-long-notes.txt").is_some()
+    });
+    open_explorer_file(&mut cx, handle, "long-notes.txt");
+    wait_until(&mut cx, handle, Duration::from_secs(5), |window| {
+        window
+            .try_find("text-viewer-content-long-notes.txt")
+            .is_some_and(|viewer| viewer.visible())
+    });
+
+    for _ in 0..2 {
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .expect("render long text viewer");
+        cx.run_until_parked();
+    }
+    let bounds = cx
+        .update_window(handle, |_, window, _| {
+            window.find("text-viewer-content-long-notes.txt").bounds()
+        })
+        .expect("read long text viewer bounds");
+    let captured = cx
+        .capture_screenshot(handle)
+        .expect("capture long text viewer");
+    let scale = captured.width() as f32 / WINDOW_WIDTH;
+    let x = ((f32::from(bounds.right()) - 24.0) * scale)
+        .round()
+        .clamp(0.0, captured.width().saturating_sub(1) as f32) as u32;
+    let y = ((f32::from(bounds.top()) + 24.0) * scale)
+        .round()
+        .clamp(0.0, captured.height().saturating_sub(1) as f32) as u32;
+    let pixel = captured.get_pixel(x, y).0;
+
+    assert_eq!(
+        &pixel[..3],
+        &[255, 255, 255],
+        "long text viewer should not show a muted strip below its path bar: {pixel:?}"
+    );
 }
 
 #[test]

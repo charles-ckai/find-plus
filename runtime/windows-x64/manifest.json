@@ -2,7 +2,10 @@
   "target": "windows-x64",
   "requirements": {
     "powershell": "7 or later",
-    "sevenZip": "7z.exe on PATH"
+    "sevenZip": "7z.exe on PATH",
+    "git": "git.exe on PATH for FFmpeg corresponding source archives",
+    "curl": "curl.exe on PATH for release metadata",
+    "tar": "tar.exe on PATH"
   },
   "artifacts": [
     {
@@ -12,8 +15,9 @@
     },
     {
       "name": "FFmpeg shared LGPL",
-      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-04-12-45/ffmpeg-n9.1-10-g918444b930-win64-lgpl-shared-9.1.zip",
-      "sha256": "a10520afb9358a049ced472f598f4bbefbdf57ae38e0c49e6474518375e264cd"
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip",
+      "sha256": "",
+      "checksumUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/checksums.sha256"
     },
     {
       "name": "whisper.cpp CPU",
@@ -22,8 +26,13 @@
     },
     {
       "name": "Tesseract OCR",
-      "url": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.3/tesseract-ocr-w64-setup-5.5.3.20260724.exe",
-      "sha256": "bee9e3434bd94fd65387d9be28cd467a41f61b1275383b55b0f59a1331270ae4"
+      "url": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.exe",
+      "sha256": "094084a2c183be3b2d834ae5e15a942ebb85695ea164b1364e50d650c931d7e8"
+    },
+    {
+      "name": "Tesseract SBOM",
+      "url": "https://github.com/tesseract-ocr/tesseract/releases/download/5.5.6/tesseract-ocr-w64-setup-5.5.6.20261219.spdx.json",
+      "sha256": "a6c07334b7b1c1ace36bf34e449d35eb6425d49f344f92d506df080050ed9bc7"
     },
     {
       "name": "ONNX Runtime",

@@ -140,6 +140,10 @@ impl TableSession {
         Some(geometry)
     }
 
+    pub(crate) fn prime_geometry(&mut self, page_number: u32, geometry: TableHitGrid) {
+        self.geometry_cache = RefCell::new(Some((page_number, self.layout_revision, geometry)));
+    }
+
     pub(crate) fn select_all(&mut self, selection: Option<TableSelection>) {
         self.selection = selection;
         self.anchor = selection.map(|_| TableSelectionAnchor::All);

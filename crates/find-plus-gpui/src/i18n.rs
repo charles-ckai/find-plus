@@ -193,6 +193,22 @@ mod tests {
     }
 
     #[test]
+    fn all_supported_languages_translate_context_menu_action() {
+        let expected = [
+            (Language::SimplifiedChinese, "使用 find+ 打开"),
+            (Language::TraditionalChinese, "使用 find+ 開啟"),
+            (Language::English, "Open with find+"),
+            (Language::Spanish, "Abrir con find+"),
+            (Language::Japanese, "find+ で開く"),
+        ];
+
+        for (language, label) in expected {
+            assert_eq!(open_with_find(language), label);
+            assert!(!open_with_find_description(language).trim().is_empty());
+        }
+    }
+
+    #[test]
     fn all_supported_languages_define_scope_picker_copy() {
         let keys = [
             "scope.choose",
@@ -254,6 +270,47 @@ mod tests {
                     translated, key,
                     "missing translation for {key} in {language}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn all_supported_languages_define_file_context_menu_copy() {
+        let expected = [
+            (
+                Language::SimplifiedChinese,
+                ["复制", "从系统打开", "在资源管理器中浏览"],
+            ),
+            (
+                Language::TraditionalChinese,
+                ["複製", "從系統開啟", "在檔案總管中瀏覽"],
+            ),
+            (
+                Language::English,
+                ["Copy", "Open with system", "Browse in File Explorer"],
+            ),
+            (
+                Language::Spanish,
+                [
+                    "Copiar",
+                    "Abrir con el sistema",
+                    "Mostrar en el Explorador de archivos",
+                ],
+            ),
+            (
+                Language::Japanese,
+                ["コピー", "システムで開く", "エクスプローラーで表示"],
+            ),
+        ];
+        let keys = [
+            "file_context_menu.copy",
+            "file_context_menu.open_with_system",
+            "file_context_menu.reveal_in_file_manager",
+        ];
+
+        for (language, labels) in expected {
+            for (key, label) in keys.into_iter().zip(labels) {
+                assert_eq!(rust_i18n::t!(key, locale = language.code()), label);
             }
         }
     }

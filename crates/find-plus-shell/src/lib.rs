@@ -7,7 +7,13 @@ pub mod registration;
 
 #[cfg(windows)]
 use std::ffi::c_void;
+#[cfg(windows)]
+use std::path::PathBuf;
 
+#[cfg(windows)]
+use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+#[cfg(windows)]
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 #[cfg(windows)]
 use windows::core::{GUID, HRESULT};
 
@@ -15,6 +21,29 @@ use windows::core::{GUID, HRESULT};
 pub(crate) const CONTEXT_MENU_CLSID: GUID = GUID::from_u128(0x63c58e48_6d45_49a7_9b4f_39d76c75c2a1);
 #[cfg(windows)]
 pub(crate) const CONTEXT_MENU_CONFIG_KEY: &str = r"Software\Classes\FindPlus.ContextMenu";
+
+#[cfg(windows)]
+pub(crate) fn shell_state_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .map(|profile| PathBuf::from(profile).join(".find-plus").join("shell-menu"))
+}
+
+#[cfg(windows)]
+pub(crate) fn read_shell_state(name: &str) -> Option<String> {
+    let directory = shell_state_dir()?;
+    std::fs::read_to_string(directory.join(name))
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
+#[cfg(windows)]
+pub(crate) fn has_package_identity() -> bool {
+    let mut package_full_name_length = 0u32;
+    // SAFETY: the length pointer is valid for writes, and passing None asks
+    // Windows for the required buffer size without writing package data.
+    let status = unsafe { GetCurrentPackageFullName(&mut package_full_name_length, None) };
+    status == ERROR_INSUFFICIENT_BUFFER
+}
 
 /// Quotes one command-line argument using the `CommandLineToArgvW` rules.
 #[cfg(any(windows, test))]

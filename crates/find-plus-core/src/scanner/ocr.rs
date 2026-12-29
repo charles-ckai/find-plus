@@ -252,8 +252,10 @@ fn run_tesseract_with_config(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::fs;
 
+    #[cfg(unix)]
     use tempfile::tempdir;
 
     use super::*;

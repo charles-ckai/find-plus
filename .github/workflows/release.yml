@@ -105,6 +105,7 @@ jobs:
           python scripts/package-lgpl-source.py \
             --target "${{ matrix.target }}" \
             --output dist/legal/find-plus-project-helper-source.tar.gz
+          python scripts/generate-tesseract-notices.py --check
 
       - name: Prepare Windows runtime
         if: matrix.platform == 'windows'

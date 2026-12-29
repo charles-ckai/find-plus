@@ -26,8 +26,17 @@ cargo run -p find-plus-gpui
 ./runtime/linux-x64/install-ffmpeg-lgpl.sh
 ```
 
-脚本校验归档 SHA-256，替换 `ffmpeg` 和 `ffprobe`，复制许可证，并删除旧 GPL
-归档和 Poppler 文件。
+脚本从 FFmpeg-Builds 的 `checksums.sha256` 解析当前归档 SHA-256，替换
+`ffmpeg`、`ffplay` 和 `ffprobe`，并导出精确上游源码与 FFmpeg-Builds 构建脚本。
+
+构建不带 JBIG 的 libtiff：
+
+```bash
+./runtime/linux-x64/install-libtiff-no-jbig.sh
+```
+
+脚本从固定 SHA-256 的官方源码构建 libtiff 4.7.2 和静态 zlib 1.4，拒绝
+JBIG 依赖和符号，并保存两份源码归档。
 
 ## 体积方案
 
@@ -88,7 +97,8 @@ tar -C /path/to/models-parent -czf models-linux-x64.tar.gz models-linux-x64
 | Tesseract OCR | 5.5.0 | `bin/tesseract` | 图片、扫描 PDF 和视频关键帧文字识别，包含 `chi_sim`、`chi_tra`、`eng`、`spa`、`jpn`、`osd` |
 | PDFium | 160.0.8193 | `lib/libpdfium.so` | PDF 页面和文字层访问 |
 | Noto Sans SC | Regular | `fonts/NotoSansSC-Regular.otf` | 中文富文本和 PDF 版面中的中文字形 |
-| FFmpeg | `N-129547-gf9808ae2ce-20261205`，LGPL | `bin/ffmpeg`、`bin/ffplay`、`bin/ffprobe` | 媒体探测、字幕提取、音轨读取和视频关键帧 |
+| FFmpeg | `N-131011-gd65878e7c9-20261228`，LGPL | `bin/ffmpeg`、`bin/ffplay`、`bin/ffprobe` | 媒体探测、字幕提取、音轨读取和视频关键帧 |
+| libtiff | 4.7.2，无 JBIG | `lib/libtiff.so.6` | Tesseract 和 Leptonica 的 TIFF 解码 |
 | whisper.cpp | 1.9.6 | `bin/whisper-cli` | 本地语音识别 |
 | Whisper base | `ggml-base.bin` | `models/ggml-base.bin` | Whisper 语音识别权重 |
 | ONNX Runtime | 1.32.0 | `lib/libonnxruntime.so` | SigLIP 2 和 CLAP 本地推理 |
@@ -128,19 +138,26 @@ GPUI 客户端运行需要 X11 或 Wayland 会话及对应系统运行库。重�
 ## 许可证
 
 商业包只接受关闭 `--enable-gpl` 的 FFmpeg LGPL 构建。发布脚本执行
-`ffmpeg -version`，发现 `--enable-gpl` 时拒绝打包。Poppler 不进入运行时或
-发布包。PDFium、ONNX Runtime、whisper.cpp、Noto Sans SC 和模型许可证随
-对应目录保存或列在 `manifest.json` 中。Rust 解析库的完整许可证由发行脚本
-生成到 `THIRD_PARTY_NOTICES.txt`。
+`ffmpeg -version`，发现 `--enable-gpl`、`--enable-nonfree` 或缺少
+`--enable-version3` 时拒绝打包。Poppler 和 `libjbig` 不进入运行时或发布包。
+运行 `./runtime/linux-x64/install-libtiff-no-jbig.sh` 可构建不带 JBIG 的
+libtiff 4.7.2，并把 libtiff 与静态 zlib 1.4 的许可证和源码归档写入
+`licenses/tiff/` 与 `licenses/zlib/`。运行
+`./runtime/linux-x64/install-ffmpeg-lgpl.sh` 会保存 FFmpeg 上游源码、
+FFmpeg-Builds 构建脚本和至少三年的免费源码交付声明。PDFium、ONNX Runtime、
+whisper.cpp、Noto Sans SC 和模型许可证随对应目录保存或列在 `manifest.json`
+中。Rust 解析库的完整许可证由发行脚本生成到 `THIRD_PARTY_NOTICES.txt`。
 
 | 组件 | 许可证信息 |
 |---|---|
 | Tesseract | [`share/doc/tesseract-ocr/copyright`](share/doc/tesseract-ocr/copyright) |
 | PDFium | [`licenses/pdfium/`](licenses/pdfium/) |
 | FFmpeg | [`licenses/ffmpeg/LICENSE.txt`](licenses/ffmpeg/LICENSE.txt) |
+| libtiff、zlib | [`licenses/tiff/`](licenses/tiff/)、[`licenses/zlib/`](licenses/zlib/) |
 | whisper.cpp | [`licenses/whisper.cpp/LICENSE`](licenses/whisper.cpp/LICENSE) |
 | ONNX Runtime | [`licenses/onnxruntime/LICENSE`](licenses/onnxruntime/LICENSE) |
 | Noto Sans SC | [`licenses/fonts/OFL.txt`](licenses/fonts/OFL.txt) |
-| SigLIP 2、CLAP | [`licenses/models/APACHE-2.0.txt`](licenses/models/APACHE-2.0.txt) |
+| SigLIP 2、CLAP、Whisper | [`licenses/models/NOTICE.txt`](licenses/models/NOTICE.txt) |
 
-分发本目录前应重新阅读上游许可证。模型权重和第三方编解码器可能带有独立条款。
+以上组件均允许免费商用。LGPL/MPL 组件按各自条款提供源码或源码提供承诺；
+软件专利不属于这些版权许可的授权范围。

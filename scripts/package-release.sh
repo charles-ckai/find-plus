@@ -16,12 +16,15 @@ version="${version//[^A-Za-z0-9._-]/-}"
 
 script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 project_root="$(CDPATH= cd -- "$script_dir/.." && pwd -P)"
+shared_license_dir="$project_root/packaging/licenses"
 binary="${FIND_PLUS_BINARY:-$project_root/target/$target_triple/release/find-plus-gpui}"
 project_helper="${FIND_PLUS_PROJECT_HELPER_BINARY:-$project_root/target/$target_triple/release/find-plus-project-helper}"
 dist_dir="$project_root/dist/release"
 legal_dir="$project_root/dist/legal"
 notices="$legal_dir/THIRD_PARTY_NOTICES.txt"
 lgpl_source="$legal_dir/find-plus-project-helper-source.tar.gz"
+lgpl_offer="$project_root/LGPL-SOURCE-OFFER.txt"
+privacy_policy="$project_root/PRIVACY.md"
 asset_stem="find-plus-$version-$platform-$arch"
 stage_dir="$dist_dir/$asset_stem"
 
@@ -41,6 +44,22 @@ if [[ ! -f "$lgpl_source" ]]; then
     printf 'LGPL source archive not found: %s\n' "$lgpl_source" >&2
     exit 1
 fi
+if [[ ! -f "$lgpl_offer" ]]; then
+    printf 'LGPL source offer not found: %s\n' "$lgpl_offer" >&2
+    exit 1
+fi
+if [[ ! -f "$privacy_policy" ]]; then
+    printf 'privacy policy not found: %s\n' "$privacy_policy" >&2
+    exit 1
+fi
+if [[ ! -f "$project_root/LICENSE" ]]; then
+    printf 'application license not found: %s\n' "$project_root/LICENSE" >&2
+    exit 1
+fi
+if [[ ! -d "$shared_license_dir" ]]; then
+    printf 'shared runtime license bundle not found: %s\n' "$shared_license_dir" >&2
+    exit 1
+fi
 
 case "$stage_dir" in
     "$dist_dir"/*) ;;
@@ -56,11 +75,191 @@ mkdir -p "$stage_dir"
 copy_legal_notice() {
     local destination="$1"
     mkdir -p "$destination/licenses"
+    cp "$project_root/LICENSE" "$destination/LICENSE"
+    cp "$privacy_policy" "$destination/PRIVACY.md"
     cp "$notices" "$destination/THIRD_PARTY_NOTICES.txt"
-    cp "$project_root/LGPL-SOURCE-OFFER.txt" \
+    cp "$lgpl_offer" \
         "$destination/licenses/LGPL-SOURCE-OFFER.txt"
     cp "$lgpl_source" \
         "$destination/licenses/find-plus-project-helper-source.tar.gz"
+}
+
+finalize_runtime_licenses() {
+    local runtime_destination="$1"
+    local runtime_source="$2"
+    mkdir -p "$runtime_destination/licenses"
+    local shared_entry shared_name
+    for shared_entry in "$shared_license_dir"/*; do
+        shared_name="$(basename -- "$shared_entry")"
+        if [[ "$shared_name" == "tesseract" ]]; then
+            continue
+        fi
+        cp -R "$shared_entry" "$runtime_destination/licenses/"
+    done
+
+    # The shared Tesseract SBOM describes the pinned Windows installer.
+    # Non-Windows packages carry the generic Tesseract license plus the
+    # copyright notices for the exact distribution packages in their runtime.
+    mkdir -p "$runtime_destination/licenses/tesseract"
+    cp "$shared_license_dir/tesseract/LICENSE" \
+        "$runtime_destination/licenses/tesseract/LICENSE"
+    if [[ -d "$runtime_source/share/doc" ]]; then
+        local copyright_file relative
+        while IFS= read -r -d '' copyright_file; do
+            relative="${copyright_file#"$runtime_source/share/doc/"}"
+            case "${relative%%/*}" in
+                libjbig0|libtiff6) continue ;;
+            esac
+            mkdir -p \
+                "$runtime_destination/licenses/tesseract/linux-packages/$(dirname -- "$relative")"
+            cp "$copyright_file" \
+                "$runtime_destination/licenses/tesseract/linux-packages/$relative"
+        done < <(
+            find "$runtime_source/share/doc" \
+                -mindepth 2 -maxdepth 2 -type f -name copyright -print0
+        )
+    fi
+
+    local metadata
+    for metadata in SOURCE-OFFER.txt CONFIGURE.txt BUILD-METADATA.txt; do
+        if [[ -f "$runtime_source/licenses/ffmpeg/$metadata" ]]; then
+            cp "$runtime_source/licenses/ffmpeg/$metadata" \
+                "$runtime_destination/licenses/ffmpeg/$metadata"
+        fi
+    done
+    if [[ ! -f "$runtime_destination/licenses/ffmpeg/SOURCE-OFFER.txt" &&
+        -f "$runtime_source/FFMPEG-SOURCE-OFFER.txt" ]]; then
+        cp "$runtime_source/FFMPEG-SOURCE-OFFER.txt" \
+            "$runtime_destination/licenses/ffmpeg/SOURCE-OFFER.txt"
+    fi
+
+    if [[ -x "$runtime_destination/bin/ffmpeg" &&
+        ! -f "$runtime_destination/licenses/ffmpeg/CONFIGURE.txt" ]]; then
+        local version_output configure_line
+        version_output="$(
+            "$runtime_destination/bin/ffmpeg" -hide_banner -version 2>&1 || true
+        )"
+        configure_line="$(
+            printf '%s\n' "$version_output" |
+                sed -n '/^configuration: /p' |
+                head -n 1
+        )"
+        if [[ -z "$configure_line" ]]; then
+            printf 'FFmpeg configure line is missing: %s\n' \
+                "$runtime_destination/bin/ffmpeg" >&2
+            exit 1
+        fi
+        {
+            printf 'FFmpeg configure line for the packaged %s %s build\n' \
+                "$platform" "$arch"
+            printf '============================================================\n\n'
+            printf '%s\n' "$configure_line"
+        } > "$runtime_destination/licenses/ffmpeg/CONFIGURE.txt"
+    fi
+    if [[ -x "$runtime_destination/bin/ffmpeg" &&
+        ! -f "$runtime_destination/licenses/ffmpeg/BUILD-METADATA.txt" ]]; then
+        printf '%s\n' \
+            'Generated from the packaged FFmpeg binary by scripts/package-release.sh.' \
+            > "$runtime_destination/licenses/ffmpeg/BUILD-METADATA.txt"
+    fi
+}
+
+copy_top_level_ffmpeg_offer() {
+    local legal_destination="$1"
+    local runtime_destination="$2"
+    mkdir -p "$legal_destination/licenses"
+    cp "$runtime_destination/licenses/ffmpeg/SOURCE-OFFER.txt" \
+        "$legal_destination/licenses/FFMPEG-SOURCE-OFFER.txt"
+}
+
+assert_runtime_licenses() {
+    local runtime_destination="$1"
+    local relative
+    for relative in \
+        pdfium/LICENSE \
+        pdfium/pdfium.txt \
+        onnxruntime/LICENSE \
+        onnxruntime/ThirdPartyNotices.txt \
+        whisper.cpp/LICENSE \
+        tesseract/LICENSE \
+        ffmpeg/LICENSE.txt \
+        ffmpeg/COPYING.GPLv3 \
+        ffmpeg/SOURCE-OFFER.txt \
+        ffmpeg/CONFIGURE.txt \
+        models/NOTICE.txt \
+        models/APACHE-2.0.txt \
+        models/WHISPER-MIT.txt \
+        tessdata_fast/LICENSE \
+        tessdata_fast/NOTICE.txt \
+        noto/OFL.txt \
+        liberation/LICENSE \
+        liberation/Liberation.txt; do
+        if [[ ! -f "$runtime_destination/licenses/$relative" ]]; then
+            printf 'required runtime license file is missing: %s\n' \
+                "$runtime_destination/licenses/$relative" >&2
+            exit 1
+        fi
+    done
+    if [[ -x "$runtime_destination/bin/ffmpeg" &&
+        ! -f "$runtime_destination/licenses/ffmpeg/BUILD-METADATA.txt" ]]; then
+        printf 'required runtime license file is missing: %s\n' \
+            "$runtime_destination/licenses/ffmpeg/BUILD-METADATA.txt" >&2
+        exit 1
+    fi
+    if [[ -x "$runtime_destination/bin/ffmpeg" ]]; then
+        for relative in \
+            ffmpeg/source/SOURCE-MANIFEST.json \
+            ffmpeg/SOURCE-OFFER.txt \
+            ffmpeg/CONFIGURE.txt \
+            ffmpeg/BUILD-METADATA.txt; do
+            if [[ ! -f "$runtime_destination/licenses/$relative" ]]; then
+                printf 'required FFmpeg license or source file is missing: %s\n' \
+                    "$runtime_destination/licenses/$relative" >&2
+                exit 1
+            fi
+        done
+        if ! find "$runtime_destination/licenses/ffmpeg/source" \
+            -maxdepth 1 -type f -name 'ffmpeg-*.tar.gz' \
+            -size +0c -print -quit | grep -q .; then
+            printf 'FFmpeg upstream source archive is missing under %s\n' \
+                "$runtime_destination/licenses/ffmpeg/source" >&2
+            exit 1
+        fi
+        if ! find "$runtime_destination/licenses/ffmpeg/source" \
+            -maxdepth 1 -type f -name 'ffmpeg-builds-*.tar.gz' \
+            -size +0c -print -quit | grep -q .; then
+            printf 'FFmpeg-Builds source archive is missing under %s\n' \
+                "$runtime_destination/licenses/ffmpeg/source" >&2
+            exit 1
+        fi
+    fi
+    if [[ -x "$runtime_destination/bin/tesseract" ]]; then
+        for relative in \
+            tiff/LICENSE.md \
+            tiff/BUILD-INFO.txt \
+            tiff/source/tiff-4.7.2.tar.gz \
+            tiff/source/zlib-1.4.tar.xz \
+            zlib/LICENSE; do
+            if [[ ! -f "$runtime_destination/licenses/$relative" ]]; then
+                printf 'required runtime license or source file is missing: %s\n' \
+                    "$runtime_destination/licenses/$relative" >&2
+                exit 1
+            fi
+        done
+    fi
+}
+
+assert_no_forbidden_files() {
+    local stage="$1"
+    if find "$stage" -iname '*poppler*' -print -quit | grep -q .; then
+        printf 'refusing to package Poppler files under %s\n' "$stage" >&2
+        exit 1
+    fi
+    if find "$stage" -iname 'libjbig*' -print -quit | grep -q .; then
+        printf 'refusing to package GPL-licensed JBIG runtime files under %s\n' \
+            "$stage" >&2
+        exit 1
+    fi
 }
 
 assert_lgpl_ffmpeg() {
@@ -71,8 +270,12 @@ assert_lgpl_ffmpeg() {
     fi
     local version
     version="$("$executable" -hide_banner -version 2>&1 || true)"
-    if [[ "$version" == *"--enable-gpl"* ]]; then
-        printf 'refusing to package a GPL FFmpeg build: %s\n' "$executable" >&2
+    if [[ "$version" == *"--enable-gpl"* || "$version" == *"--enable-nonfree"* ]]; then
+        printf 'refusing to package a GPL or nonfree FFmpeg build: %s\n' "$executable" >&2
+        exit 1
+    fi
+    if [[ "$version" != *"--enable-version3"* ]]; then
+        printf 'refusing to package an FFmpeg build without the pinned LGPLv3 configuration: %s\n' "$executable" >&2
         exit 1
     fi
 }
@@ -163,6 +366,12 @@ case "$platform" in
         install -m 755 "$project_helper" "$stage_dir/find-plus-project-helper"
         copy_legal_notice "$stage_dir"
         copy_runtime "$stage_dir/runtime" "$project_root/runtime/linux-x64"
+        finalize_runtime_licenses \
+            "$stage_dir/runtime" \
+            "$project_root/runtime/linux-x64"
+        copy_top_level_ffmpeg_offer "$stage_dir" "$stage_dir/runtime"
+        assert_runtime_licenses "$stage_dir/runtime"
+        assert_no_forbidden_files "$stage_dir"
         archive="$dist_dir/$asset_stem.tar.gz"
         tar -C "$dist_dir" -czf "$archive" "$asset_stem"
         ;;
@@ -174,6 +383,14 @@ case "$platform" in
             "$app_dir/Contents/MacOS/find-plus-project-helper"
         copy_legal_notice "$app_dir/Contents/Resources"
         copy_runtime "$app_dir/Contents/Resources/runtime" "$project_root/runtime/${platform}-${arch}"
+        finalize_runtime_licenses \
+            "$app_dir/Contents/Resources/runtime" \
+            "$project_root/runtime/${platform}-${arch}"
+        copy_top_level_ffmpeg_offer \
+            "$app_dir/Contents/Resources" \
+            "$app_dir/Contents/Resources/runtime"
+        assert_runtime_licenses "$app_dir/Contents/Resources/runtime"
+        assert_no_forbidden_files "$app_dir"
         bundle_version="${GITHUB_RUN_NUMBER:-1}"
         cat > "$app_dir/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -229,11 +446,6 @@ EOF
         exit 2
         ;;
 esac
-
-if find "$stage_dir" -iname '*poppler*' -print -quit | grep -q .; then
-    printf 'refusing to package Poppler files under %s\n' "$stage_dir" >&2
-    exit 1
-fi
 
 sha256_write "$archive"
 printf 'created %s\n' "$archive"

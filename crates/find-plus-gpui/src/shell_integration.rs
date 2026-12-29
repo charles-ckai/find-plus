@@ -683,13 +683,43 @@ mod tests {
 #[cfg(test)]
 mod manifest_tests {
     const WINDOWS_MANIFEST: &str = include_str!("../../../packaging/windows/AppxManifest.xml");
+    const STORE_MANIFEST: &str = include_str!("../../../packaging/windows/StoreAppxManifest.xml");
 
     #[test]
     fn windows_sparse_package_manifest_keeps_valid_identity_and_target() {
         assert!(WINDOWS_MANIFEST.starts_with("<?xml version=\"1.0\""));
+        assert!(WINDOWS_MANIFEST.contains("Name=\"FindPlus.Desktop.Shell\""));
         assert!(WINDOWS_MANIFEST.contains("Publisher=\"CN=FindPlus\""));
         assert!(WINDOWS_MANIFEST.contains("MinVersion=\"10.0.22000.0\""));
         assert!(WINDOWS_MANIFEST.contains("windows.fileExplorerContextMenus"));
+        assert!(!WINDOWS_MANIFEST.contains("windows.fileExplorerClassicContextMenuHandler"));
+        assert!(!WINDOWS_MANIFEST.contains("6A8F3A7D-1F2E-4C5B-9D8A-2B3C4D5E6F70"));
+        assert_eq!(WINDOWS_MANIFEST.matches("<com:Class").count(), 1);
+        assert!(WINDOWS_MANIFEST.contains("63C58E48-6D45-49A7-9B4F-39D76C75C2A1"));
+        assert!(WINDOWS_MANIFEST.contains(r#"Type="Directory\Background""#));
         assert!(WINDOWS_MANIFEST.contains("desktop10:ItemType Type=\"Drive\""));
+        assert!(WINDOWS_MANIFEST.contains("Id=\"0000FindPlusFolder\""));
+        assert!(WINDOWS_MANIFEST.contains(
+            "<desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>"
+        ));
+        assert!(WINDOWS_MANIFEST.contains("Name=\"unvirtualizedResources\""));
+    }
+
+    #[test]
+    fn store_manifest_exposes_early_sorted_context_menu_commands() {
+        assert!(STORE_MANIFEST.starts_with("<?xml version=\"1.0\""));
+        assert!(STORE_MANIFEST.contains("RuntimeBehavior=\"packagedClassicApp\""));
+        assert!(STORE_MANIFEST.contains("MaxVersionTested=\"10.0.26100.0\""));
+        assert!(STORE_MANIFEST.contains("windows.fileExplorerContextMenus"));
+        assert!(!STORE_MANIFEST.contains("windows.fileExplorerClassicContextMenuHandler"));
+        assert!(!STORE_MANIFEST.contains("6A8F3A7D-1F2E-4C5B-9D8A-2B3C4D5E6F70"));
+        assert_eq!(STORE_MANIFEST.matches("<com:Class").count(), 1);
+        assert!(STORE_MANIFEST.contains("63C58E48-6D45-49A7-9B4F-39D76C75C2A1"));
+        assert!(STORE_MANIFEST.contains(r#"Type="Directory\Background""#));
+        assert!(STORE_MANIFEST.contains("Id=\"0000FindPlusFolder\""));
+        assert!(STORE_MANIFEST.contains(
+            "<desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>"
+        ));
+        assert!(STORE_MANIFEST.contains("Name=\"unvirtualizedResources\""));
     }
 }

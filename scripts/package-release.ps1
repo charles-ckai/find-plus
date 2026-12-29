@@ -13,6 +13,9 @@ $Version = $Version -replace "[^A-Za-z0-9._-]", "-"
 $ScriptDir = Split-Path -Parent $PSCommandPath
 $ProjectRoot = Split-Path -Parent $ScriptDir
 $StorePackageScript = Join-Path $ScriptDir "package-msix.ps1"
+$AppLicense = Join-Path $ProjectRoot "LICENSE"
+$PrivacyPolicy = Join-Path $ProjectRoot "PRIVACY.md"
+$SharedLicenseDir = Join-Path $ProjectRoot "packaging\licenses"
 $Binary = if ($env:FIND_PLUS_BINARY) {
     $env:FIND_PLUS_BINARY
 } else {
@@ -28,6 +31,7 @@ $ShellExtension = if ($env:FIND_PLUS_SHELL_BINARY) {
 } else {
     Join-Path $ProjectRoot "target\$TargetTriple\release\find_plus_shell.dll"
 }
+$AppIcon = Join-Path $ProjectRoot "crates\find-plus-gpui\assets\find-plus.ico"
 $ShellManifest = Join-Path $ProjectRoot "packaging\windows\AppxManifest.xml"
 $ShellAssets = Join-Path $ProjectRoot "packaging\windows\Assets"
 $ShellPackage = if ($env:FIND_PLUS_SHELL_MSIX) {
@@ -39,6 +43,7 @@ $DistDir = Join-Path $ProjectRoot "dist\release"
 $LegalDir = Join-Path $ProjectRoot "dist\legal"
 $Notices = Join-Path $LegalDir "THIRD_PARTY_NOTICES.txt"
 $LgplSource = Join-Path $LegalDir "find-plus-project-helper-source.tar.gz"
+$LgplOffer = Join-Path $ProjectRoot "LGPL-SOURCE-OFFER.txt"
 $AssetStem = "find-plus-$Version-$Platform-$Arch"
 $StageDir = Join-Path $DistDir $AssetStem
 $RuntimeDir = Join-Path $ProjectRoot "runtime\windows-x64"
@@ -51,6 +56,9 @@ if (-not (Test-Path $ProjectHelper)) {
 }
 if (-not (Test-Path $ShellExtension)) {
     throw "Windows shell extension not found: $ShellExtension"
+}
+if (-not (Test-Path $AppIcon)) {
+    throw "Windows application icon not found: $AppIcon"
 }
 if (-not (Test-Path $ShellManifest)) {
     throw "Windows sparse package manifest not found: $ShellManifest"
@@ -66,6 +74,18 @@ if (-not (Test-Path $Notices)) {
 }
 if (-not (Test-Path $LgplSource)) {
     throw "LGPL source archive not found: $LgplSource"
+}
+if (-not (Test-Path -LiteralPath $LgplOffer -PathType Leaf)) {
+    throw "LGPL source offer not found: $LgplOffer"
+}
+if (-not (Test-Path -LiteralPath $AppLicense -PathType Leaf)) {
+    throw "application license not found: $AppLicense"
+}
+if (-not (Test-Path -LiteralPath $PrivacyPolicy -PathType Leaf)) {
+    throw "privacy policy not found: $PrivacyPolicy"
+}
+if (-not (Test-Path -LiteralPath $SharedLicenseDir -PathType Container)) {
+    throw "shared runtime license bundle not found: $SharedLicenseDir"
 }
 if (-not $SkipMsix -and -not (Test-Path -LiteralPath $StorePackageScript -PathType Leaf)) {
     throw "Microsoft Store MSIX packaging script not found: $StorePackageScript"
@@ -104,10 +124,16 @@ foreach ($relative in $requiredRuntimeFiles) {
         throw "Windows runtime file is missing: $candidate. Run runtime/windows-x64/download-runtime.ps1 first."
     }
 }
+$tesseract = Join-Path $RuntimeDir "bin\tesseract.exe"
+$tesseractVersion = (& $tesseract --version 2>&1 | Out-String)
+if ($tesseractVersion -notmatch "tesseract\s+v?5\.5\.6\b") {
+    throw "Windows runtime requires Tesseract 5.5.6 (without GPL JBIG); found: $($tesseractVersion.Trim())"
+}
 
 Copy-Item $Binary (Join-Path $StageDir "find-plus.exe")
 Copy-Item $ProjectHelper (Join-Path $StageDir "find-plus-project-helper.exe")
 Copy-Item $ShellExtension (Join-Path $StageDir "find_plus_shell.dll")
+Copy-Item $AppIcon (Join-Path $StageDir "find-plus.ico")
 if ($Version -match "^(\d+)\.(\d+)\.(\d+)") {
     $ManifestVersion = "$($Matches[1]).$($Matches[2]).$($Matches[3]).0"
 } else {
@@ -186,21 +212,99 @@ foreach ($item in @("lib", "licenses")) {
             }
     }
 }
+$stagedLicenseDir = Join-Path $stagedRuntime "licenses"
+New-Item -ItemType Directory -Force -Path $stagedLicenseDir | Out-Null
+Copy-Item -Path (Join-Path $SharedLicenseDir "*") `
+    -Destination $stagedLicenseDir `
+    -Recurse -Force
+$runtimeLicenseDir = Join-Path $RuntimeDir "licenses"
+foreach ($generatedLicense in @("SOURCE-OFFER.txt", "CONFIGURE.txt", "BUILD-METADATA.txt")) {
+    $source = Join-Path $runtimeLicenseDir "ffmpeg\$generatedLicense"
+    if (Test-Path -LiteralPath $source -PathType Leaf) {
+        Copy-Item -LiteralPath $source `
+            -Destination (Join-Path $stagedLicenseDir "ffmpeg\$generatedLicense") `
+            -Force
+    }
+}
 Get-ChildItem (Join-Path $RuntimeDir "bin") -File |
     Where-Object { $_.Name -match "^(vcruntime|msvcp|concrt).*\.dll$" } |
     ForEach-Object { Copy-Item $_.FullName (Join-Path $StageDir $_.Name) -Force }
 Copy-Item $Notices (Join-Path $StageDir "THIRD_PARTY_NOTICES.txt")
+Copy-Item -LiteralPath $AppLicense (Join-Path $StageDir "LICENSE")
+Copy-Item -LiteralPath $PrivacyPolicy (Join-Path $StageDir "PRIVACY.md")
 $licenseDir = Join-Path $StageDir "licenses"
 New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
-Copy-Item (Join-Path $ProjectRoot "LGPL-SOURCE-OFFER.txt") $licenseDir
+Copy-Item -LiteralPath $LgplOffer (Join-Path $licenseDir "LGPL-SOURCE-OFFER.txt")
 Copy-Item $LgplSource $licenseDir
-Copy-Item (Join-Path $RuntimeDir "FFMPEG-SOURCE-OFFER.txt") $licenseDir
+Copy-Item (Join-Path $stagedRuntime "licenses\ffmpeg\SOURCE-OFFER.txt") `
+    (Join-Path $licenseDir "FFMPEG-SOURCE-OFFER.txt")
 
 foreach ($ffmpegTool in @("ffmpeg.exe", "ffplay.exe", "ffprobe.exe")) {
     $ffmpeg = Join-Path $RuntimeDir "bin\$ffmpegTool"
     $ffmpegVersion = (& $ffmpeg -hide_banner -version 2>&1 | Out-String)
-    if ($ffmpegVersion -match "--enable-gpl") {
-        throw "refusing to package a GPL FFmpeg build: $ffmpeg"
+    if ($ffmpegVersion -match "--enable-(gpl|nonfree)") {
+        throw "refusing to package a GPL or nonfree FFmpeg build: $ffmpeg"
+    }
+    if ($ffmpegVersion -notmatch "--enable-version3") {
+        throw "refusing to package an FFmpeg build without the pinned LGPLv3 configuration: $ffmpeg"
+    }
+}
+$requiredLicenses = @(
+    "pdfium\LICENSE",
+    "pdfium\pdfium.txt",
+    "onnxruntime\LICENSE",
+    "onnxruntime\ThirdPartyNotices.txt",
+    "whisper.cpp\LICENSE",
+    "tesseract\LICENSE",
+    "tesseract\THIRD_PARTY_NOTICES.txt",
+    "tesseract\SOURCE-OFFER.txt",
+    "tesseract\SBOM.spdx.json",
+    "ffmpeg\LICENSE.txt",
+    "ffmpeg\COPYING.GPLv3",
+    "ffmpeg\SOURCE-OFFER.txt",
+    "ffmpeg\CONFIGURE.txt",
+    "ffmpeg\BUILD-METADATA.txt",
+    "ffmpeg\source\SOURCE-MANIFEST.json",
+    "models\NOTICE.txt",
+    "models\APACHE-2.0.txt",
+    "models\WHISPER-MIT.txt",
+    "tessdata_fast\LICENSE",
+    "tessdata_fast\NOTICE.txt",
+    "noto\OFL.txt",
+    "liberation\LICENSE",
+    "liberation\Liberation.txt"
+)
+foreach ($relative in $requiredLicenses) {
+    $candidate = Join-Path (Join-Path $stagedRuntime "licenses") $relative
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        throw "required runtime license file is missing: $candidate"
+    }
+}
+$ffmpegLicenseRoot = Join-Path $stagedRuntime "licenses\ffmpeg"
+$ffmpegSourceManifest = Get-Content `
+    (Join-Path $ffmpegLicenseRoot "source\SOURCE-MANIFEST.json") `
+    -Raw |
+    ConvertFrom-Json
+$ffmpegLicensePrefix = [System.IO.Path]::GetFullPath($ffmpegLicenseRoot) +
+    [System.IO.Path]::DirectorySeparatorChar
+foreach ($relativeArchive in @(
+    $ffmpegSourceManifest.ffmpeg.upstreamSourceArchive,
+    $ffmpegSourceManifest.buildScripts.archive
+)) {
+    if ([string]::IsNullOrWhiteSpace($relativeArchive)) {
+        throw "FFmpeg source manifest contains an empty archive path"
+    }
+    $candidate = [System.IO.Path]::GetFullPath(
+        (Join-Path $ffmpegLicenseRoot $relativeArchive)
+    )
+    if (-not $candidate.StartsWith(
+        $ffmpegLicensePrefix,
+        [System.StringComparison]::OrdinalIgnoreCase
+    )) {
+        throw "FFmpeg source manifest escapes the license directory: $relativeArchive"
+    }
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+        throw "FFmpeg corresponding source archive is missing: $candidate"
     }
 }
 $forbiddenFile = Get-ChildItem $StageDir -Recurse -File |
@@ -208,6 +312,12 @@ $forbiddenFile = Get-ChildItem $StageDir -Recurse -File |
     Select-Object -First 1
 if ($forbiddenFile) {
     throw "refusing to package Poppler file: $($forbiddenFile.FullName)"
+}
+$forbiddenJbig = Get-ChildItem $StageDir -Recurse -File |
+    Where-Object { $_.Name -match "(?i)^libjbig" } |
+    Select-Object -First 1
+if ($forbiddenJbig) {
+    throw "refusing to package GPL-licensed JBIG runtime file: $($forbiddenJbig.FullName)"
 }
 
 $Archive = Join-Path $DistDir "$AssetStem.zip"

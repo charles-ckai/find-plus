@@ -2,8 +2,8 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -207,9 +207,34 @@ fn spawn_frame_reader(
 }
 
 fn stop_processes(processes: &mut Vec<Child>) {
-    for process in processes {
-        let _ = process.kill();
-        let _ = process.wait();
+    if processes.is_empty() {
+        return;
+    }
+    let pending = Arc::new(Mutex::new(std::mem::take(processes)));
+    let worker_pending = Arc::clone(&pending);
+    match std::thread::Builder::new()
+        .name("find-plus-media-stop".to_owned())
+        .spawn(move || {
+            let mut processes = worker_pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for process in processes.iter_mut() {
+                let _ = process.kill();
+                let _ = process.wait();
+            }
+            processes.clear();
+        }) {
+        Ok(_) => {}
+        Err(_) => {
+            let mut processes = pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for process in processes.iter_mut() {
+                let _ = process.kill();
+                let _ = process.wait();
+            }
+            processes.clear();
+        }
     }
 }
 

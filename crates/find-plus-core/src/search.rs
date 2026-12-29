@@ -243,6 +243,7 @@ fn entry_path(entry: &DirEntry) -> &std::path::Path {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::PathBuf;
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::Duration;
 
@@ -385,14 +386,12 @@ mod tests {
         let files = events
             .iter()
             .filter_map(|event| match event {
-                SearchEvent::FileMatches { file, .. } => {
-                    Some(file.relative_path.to_string_lossy().into_owned())
-                }
+                SearchEvent::FileMatches { file, .. } => Some(file.relative_path.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>();
 
-        assert_eq!(files, ["src/lib.rs"]);
+        assert_eq!(files, [PathBuf::from("src/lib.rs")]);
     }
 
     #[test]
@@ -413,9 +412,7 @@ mod tests {
             let mut files = events
                 .iter()
                 .filter_map(|event| match event {
-                    SearchEvent::FileMatches { file, .. } => {
-                        Some(file.relative_path.to_string_lossy().into_owned())
-                    }
+                    SearchEvent::FileMatches { file, .. } => Some(file.relative_path.clone()),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -426,11 +423,17 @@ mod tests {
         // Act & Assert: selecting a folder includes nested files; exact file exclusion wins.
         assert_eq!(
             run("src/**", "src/nested/keep.md"),
-            ["src/main.rs", "src/nested/deep.rs"]
+            [
+                PathBuf::from("src/main.rs"),
+                PathBuf::from("src/nested/deep.rs")
+            ]
         );
 
         // Act & Assert: excluding a subfolder removes every descendant despite parent include.
-        assert_eq!(run("src/**", "src/nested/**"), ["src/main.rs"]);
+        assert_eq!(
+            run("src/**", "src/nested/**"),
+            [PathBuf::from("src/main.rs")]
+        );
 
         // Act & Assert: exclude always wins when the same folder is included and excluded.
         assert!(run("src/**", "src/**").is_empty());

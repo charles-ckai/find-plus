@@ -1,22 +1,17 @@
 FFmpeg source offer
 ===================
 
-The Linux runtime uses the FFmpeg LGPL archive identified in manifest.json as:
+The Linux runtime installer writes the authoritative build-specific source
+information to runtime/licenses/ffmpeg/:
 
-ffmpeg-master-latest-linux64-lgpl.tar.xz
+- SOURCE-OFFER.txt
+- CONFIGURE.txt
+- BUILD-METADATA.txt
+- source/SOURCE-MANIFEST.json
+- source/ffmpeg-<commit>.tar.gz
+- source/ffmpeg-builds-<commit>.tar.gz
 
-Binary archive:
-
-https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-lgpl.tar.xz
-
-Exact binary build source:
-
-https://github.com/FFmpeg-Builds/FFmpeg-Builds
-
-Upstream FFmpeg source commit:
-
-https://github.com/FFmpeg/FFmpeg/commit/f9808ae2ce
-
-The archive SHA-256 and configuration are recorded in manifest.json and the
-installed `ffmpeg -version` output. The package includes the upstream FFmpeg
-license under runtime/licenses/ffmpeg.
+The package includes these files under runtime/licenses/ffmpeg/ and copies the
+source offer to licenses/FFMPEG-SOURCE-OFFER.txt. The manifest records the
+verified binary archive, and the written offer remains valid for at least three
+years after distribution.

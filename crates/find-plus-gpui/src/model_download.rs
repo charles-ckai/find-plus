@@ -53,6 +53,7 @@ impl ModelCategory {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModelDownloadState {
+    Checking,
     NotInstalled,
     Downloading { bytes: u64, total: u64 },
     Installed,
@@ -68,6 +69,7 @@ impl ModelDownloadState {
                 (*bytes as f32 / *total as f32).clamp(0.0, 1.0)
             }
             Self::Installed => 1.0,
+            Self::Checking => 0.0,
             Self::Downloading { .. }
             | Self::Uninstalling
             | Self::NotInstalled
@@ -698,6 +700,7 @@ mod tests {
             0.5
         );
         assert_eq!(ModelDownloadState::Installed.progress(), 1.0);
+        assert_eq!(ModelDownloadState::Checking.progress(), 0.0);
     }
 
     #[test]

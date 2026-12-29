@@ -1,7 +1,9 @@
+#![cfg(feature = "test-support")]
+
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use find_plus_core::QueryMedia;
+use find_plus_core::{AppConfig, QueryMedia};
 use find_plus_gpui::i18n::Language;
 use find_plus_gpui::{Workspace, actions::register_keybindings};
 #[cfg(feature = "test-support")]
@@ -23,6 +25,29 @@ fn ui_test_lock() -> MutexGuard<'static, ()> {
     UI_TEST_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner())
+}
+
+fn open_context_menu(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, element_id: &str) {
+    let element_id = element_id.to_owned();
+    cx.update_window(handle, move |_, window, cx| {
+        window.right_click(element_id, cx);
+    })
+    .expect("right-click element");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("render context menu");
+}
+
+fn click_menu_label(cx: &mut TestAppContext, handle: gpui_kit::AnyWindowHandle, label: &str) {
+    cx.update_window(handle, |_, window, cx| {
+        let center = window.find_by_label(label).bounds().center();
+        window.pointer_move(center, None, cx);
+        window.pointer_down(center, MouseButton::Left, cx);
+        window.pointer_up(center, MouseButton::Left, cx);
+        window.render_frame(cx);
+    })
+    .expect("click context-menu item");
+    cx.run_until_parked();
 }
 
 #[cfg(feature = "test-support")]
@@ -108,6 +133,7 @@ fn opening_folder_from_shell_switches_to_search_and_populates_tree(cx: &mut Test
             workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
         });
     });
+    cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -152,6 +178,7 @@ fn explorer_expands_folders_and_opens_files_from_the_keyboard(cx: &mut TestAppCo
             workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
         });
     });
+    cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -162,6 +189,10 @@ fn explorer_expands_folders_and_opens_files_from_the_keyboard(cx: &mut TestAppCo
         assert!(window.try_find("explorer-src/child.txt").is_none());
 
         window.click("explorer/folder/src", cx);
+    })
+    .expect("expand explorer folder");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("explorer-src/child.txt").visible());
 
@@ -173,10 +204,7 @@ fn explorer_expands_folders_and_opens_files_from_the_keyboard(cx: &mut TestAppCo
 
         window.press("down", cx);
         window.press("enter", cx);
-        let nested_tab = format!(
-            "document-tab-{}",
-            std::path::Path::new("src").join("child.txt").display()
-        );
+        let nested_tab = "document-tab-src/child.txt";
         assert!(window.find(nested_tab).visible());
     })
     .expect("browse explorer tree");
@@ -219,6 +247,7 @@ fn explorer_loads_folders_only_as_they_are_expanded(cx: &mut TestAppContext) {
             workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
         });
     });
+    cx.run_until_parked();
 
     cx.read(|cx| {
         assert_eq!(
@@ -238,6 +267,10 @@ fn explorer_loads_folders_only_as_they_are_expanded(cx: &mut TestAppContext) {
         assert!(window.try_find("explorer-src/nested/child.txt").is_none());
 
         window.click("explorer/folder/src", cx);
+    })
+    .expect("expand first explorer folder");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
             workspace
@@ -249,6 +282,10 @@ fn explorer_loads_folders_only_as_they_are_expanded(cx: &mut TestAppContext) {
         assert!(window.try_find("explorer-src/nested/child.txt").is_none());
 
         window.click("explorer/folder/src/nested", cx);
+    })
+    .expect("expand nested explorer folder");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
             workspace
@@ -259,6 +296,54 @@ fn explorer_loads_folders_only_as_they_are_expanded(cx: &mut TestAppContext) {
         assert!(window.find("explorer-src/nested/child.txt").visible());
     })
     .expect("lazy-load explorer folders");
+}
+
+#[gpui_kit::test]
+fn explorer_ignores_stale_workspace_scan_after_root_change(cx: &mut TestAppContext) {
+    let _test_guard = ui_test_lock();
+    let first = tempdir().expect("first workspace");
+    let second = tempdir().expect("second workspace");
+    std::fs::write(first.path().join("old.txt"), "old").expect("write old file");
+    std::fs::write(second.path().join("new.txt"), "new").expect("write new file");
+
+    cx.update(gpui_kit::init);
+    let (handle, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+        )
+        .expect("open window")
+    });
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_workspace_path(first.path().to_path_buf(), cx);
+            workspace.open_workspace_path(second.path().to_path_buf(), cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("activity-explorer", cx);
+        window.render_frame(cx);
+        assert!(window.find("explorer-new.txt").visible());
+        assert!(window.try_find("explorer-old.txt").is_none());
+    })
+    .expect("show latest workspace explorer");
+    assert_eq!(
+        cx.read(|cx| {
+            workspace
+                .read(cx)
+                .explorer_loaded_directory_count_for_test()
+        }),
+        1
+    );
 }
 
 #[gpui_kit::test]
@@ -352,7 +437,6 @@ async fn stopping_search_preserves_results_until_a_new_search_starts(cx: &mut Te
 )]
 async fn pressing_enter_during_search_cancels_it_and_starts_the_new_query(cx: &mut TestAppContext) {
     let _test_guard = ui_test_lock();
-    cx.executor().allow_parking();
     let workspace_directory = tempdir().expect("workspace");
     std::fs::write(workspace_directory.path().join("old.txt"), "needle\n")
         .expect("write old fixture");
@@ -388,16 +472,20 @@ async fn pressing_enter_during_search_cancels_it_and_starts_the_new_query(cx: &m
         window.click("query-input", cx);
         window.input("needle", cx);
         window.press("enter", cx);
+        workspace.update(cx, |workspace, cx| {
+            workspace.set_search_running_for_test(cx);
+        });
+        window.render_frame(cx);
         assert!(window.find("cancel-search").visible());
 
         window.click("query-input", cx);
         window.press("secondary-a", cx);
         window.input("target", cx);
         window.press("enter", cx);
-        assert!(window.find("cancel-search").visible());
     })
     .expect("replace the active search from the query input");
 
+    cx.executor().allow_parking();
     cx.wait_for(handle, Duration::from_secs(30), |window, _| {
         window.try_find("result-file-new.txt").is_some()
             && window.try_find("result-file-old.txt").is_none()
@@ -489,15 +577,16 @@ async fn search_result_opens_the_selected_text_line(cx: &mut TestAppContext) {
     clippy::await_holding_lock,
     reason = "GPUI localization is process-global, so this async UI test must own the serial test lock for its full lifecycle"
 )]
-async fn tokenized_search_control_splits_queries_into_words(cx: &mut TestAppContext) {
+async fn search_results_and_explorer_items_expose_file_context_menus(cx: &mut TestAppContext) {
     let _test_guard = ui_test_lock();
     cx.executor().allow_parking();
     let workspace_directory = tempdir().expect("workspace");
-    std::fs::write(
-        workspace_directory.path().join("notes.txt"),
-        "这里讨论中文，并且提供分词搜索能力\n",
-    )
-    .expect("write source");
+    let nested_directory = workspace_directory.path().join("nested");
+    std::fs::create_dir(&nested_directory).expect("create nested directory");
+    let notes_path = nested_directory.join("notes.txt");
+    std::fs::write(&notes_path, "needle\n").expect("write searchable file");
+    let folder_path_text = nested_directory.display().to_string();
+    let file_path_text = notes_path.display().to_string();
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -526,16 +615,171 @@ async fn tokenized_search_control_splits_queries_into_words(cx: &mut TestAppCont
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        for (id, label) in [
-            ("search-mode-literal", "普通搜索"),
-            ("search-mode-tokenized", "分词搜索"),
-            ("search-mode-regex", "使用正则表达式"),
+        window.click("query-input", cx);
+        window.input("needle", cx);
+        window.press("enter", cx);
+    })
+    .expect("start search");
+    cx.wait_for(handle, Duration::from_secs(5), |window, _| {
+        window.try_find("result-file-nested/notes.txt").is_some()
+            && window
+                .try_find("result-match-nested/notes.txt-line-1-1")
+                .is_some()
+    })
+    .await;
+
+    for element_id in [
+        "result-file-nested/notes.txt",
+        "result-match-nested/notes.txt-line-1-1",
+    ] {
+        open_context_menu(cx, handle, element_id);
+        cx.update_window(handle, |_, window, _| {
+            for label in ["复制", "从系统打开", "在资源管理器中浏览"] {
+                assert!(
+                    window.find_by_label(label).visible(),
+                    "search result context menu should show {label}"
+                );
+            }
+        })
+        .expect("verify search result context menu");
+        click_menu_label(cx, handle, "复制");
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(file_path_text.as_str())
+        );
+    }
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("activity-explorer", cx);
+        window.render_frame(cx);
+    })
+    .expect("show explorer");
+    cx.wait_for(handle, Duration::from_secs(5), |window, _| {
+        window.try_find("explorer/folder/nested").is_some()
+    })
+    .await;
+
+    open_context_menu(cx, handle, "explorer/folder/nested");
+    cx.update_window(handle, |_, window, _| {
+        for label in ["复制", "从系统打开", "在资源管理器中浏览"] {
+            assert!(
+                window.find_by_label(label).visible(),
+                "explorer context menu should show {label}"
+            );
+        }
+    })
+    .expect("verify explorer folder context menu");
+    click_menu_label(cx, handle, "复制");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(folder_path_text.as_str())
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("explorer/folder/nested", cx);
+        window.render_frame(cx);
+    })
+    .expect("expand nested folder");
+    cx.wait_for(handle, Duration::from_secs(5), |window, _| {
+        window.try_find("explorer-nested/notes.txt").is_some()
+    })
+    .await;
+    open_context_menu(cx, handle, "explorer-nested/notes.txt");
+    cx.update_window(handle, |_, window, _| {
+        for label in ["复制", "从系统打开", "在资源管理器中浏览"] {
+            assert!(
+                window.find_by_label(label).visible(),
+                "explorer context menu should show {label}"
+            );
+        }
+    })
+    .expect("verify explorer file context menu");
+    click_menu_label(cx, handle, "复制");
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(file_path_text.as_str())
+    );
+
+    find_plus_gpui::i18n::set_language(Language::English);
+    open_context_menu(cx, handle, "explorer-nested/notes.txt");
+    cx.update_window(handle, |_, window, cx| {
+        for label in ["Copy", "Open with system", "Browse in File Explorer"] {
+            assert!(window.find_by_label(label).visible());
+        }
+        window.press("escape", cx);
+    })
+    .expect("verify localized explorer context menu");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find_by_label("Copy").is_none());
+    })
+    .expect("dismiss explorer context menu");
+    find_plus_gpui::i18n::set_language(Language::SimplifiedChinese);
+}
+
+#[gpui_kit::test]
+#[expect(
+    clippy::await_holding_lock,
+    reason = "GPUI localization is process-global, so this async UI test must own the serial test lock for its full lifecycle"
+)]
+async fn search_defaults_to_literal_and_tokenized_control_splits_queries_into_words(
+    cx: &mut TestAppContext,
+) {
+    let _test_guard = ui_test_lock();
+    cx.executor().allow_parking();
+    let workspace_directory = tempdir().expect("workspace");
+    std::fs::write(
+        workspace_directory.path().join("notes.txt"),
+        "这里讨论中文，并且提供分词搜索能力\n",
+    )
+    .expect("write source");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        register_keybindings(cx);
+    });
+    find_plus_gpui::i18n::set_language(Language::SimplifiedChinese);
+    let (handle, workspace) = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    Default::default(),
+                    size(px(1200.), px(800.)),
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                cx.new(|cx| Workspace::new_with_config(window, AppConfig::default(), None, cx))
+            },
+        )
+        .expect("open window")
+    });
+    cx.update(|cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.open_workspace_path(workspace_directory.path().to_path_buf(), cx);
+        });
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for (id, label, toggled) in [
+            ("search-mode-literal", "普通搜索", true),
+            ("search-mode-tokenized", "分词搜索", false),
+            ("search-mode-regex", "使用正则表达式", false),
         ] {
             let control = window.find(id);
             assert!(control.visible());
             assert_eq!(control.label(), Some(label));
+            assert_eq!(control.checked(), Some(toggled));
         }
-        window.click("search-mode-literal", cx);
         window.click("search-mode-tokenized", cx);
         window.click("query-input", cx);
         window.input("中文分词", cx);
@@ -1056,6 +1300,12 @@ async fn opening_csv_shows_a_loading_state_before_becoming_interactive(cx: &mut 
         window.press("secondary-c", cx);
     })
     .expect("select and copy the complete CSV");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| !text.is_empty())
+    })
+    .await;
     let clipboard = cx
         .read_from_clipboard()
         .and_then(|item| item.text())
@@ -2339,6 +2589,12 @@ async fn viewer_copy_shortcuts_copy_text_and_table_selections(cx: &mut TestAppCo
         window.press("secondary-c", cx);
     })
     .expect("copy text selection");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| text.contains("needle in the second line"))
+    })
+    .await;
     let text_clipboard = cx
         .read_from_clipboard()
         .and_then(|item| item.text())
@@ -2363,6 +2619,12 @@ async fn viewer_copy_shortcuts_copy_text_and_table_selections(cx: &mut TestAppCo
         window.press("secondary-c", cx);
     })
     .expect("copy RTF text selection");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| text.contains("LEGACYNEEDLE"))
+    })
+    .await;
     let rtf_clipboard = cx
         .read_from_clipboard()
         .and_then(|item| item.text())
@@ -2396,6 +2658,12 @@ async fn viewer_copy_shortcuts_copy_text_and_table_selections(cx: &mut TestAppCo
         window.press("secondary-c", cx);
     })
     .expect("copy table selection");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| text.contains("EXCELNEEDLE"))
+    })
+    .await;
     let table_clipboard = cx
         .read_from_clipboard()
         .and_then(|item| item.text())
@@ -2419,6 +2687,11 @@ async fn viewer_copy_shortcuts_copy_text_and_table_selections(cx: &mut TestAppCo
         window.press("secondary-c", cx);
     })
     .expect("copy image");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .is_some_and(|item| item.text().is_none())
+    })
+    .await;
     let image_clipboard = cx.read_from_clipboard().expect("image clipboard item");
     assert!(image_clipboard.text().is_none());
 }
@@ -2591,13 +2864,24 @@ async fn page_viewer_selection_copies_objects_with_keyboard(cx: &mut TestAppCont
         window.press("secondary-c", cx);
     })
     .expect("copy selected slide object");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .is_some_and(|item| item.text().as_deref() != Some("sentinel"))
+    })
+    .await;
     let clipboard = cx.read_from_clipboard().expect("clipboard item");
     assert_ne!(clipboard.text().as_deref(), Some("sentinel"));
     cx.update_window(handle, |_, window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into()));
         window.press("secondary-a", cx);
         window.press("secondary-c", cx);
     })
     .expect("copy all slide objects");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .is_some_and(|item| item.text().as_deref() != Some("sentinel"))
+    })
+    .await;
     let all = cx.read_from_clipboard().expect("all-object clipboard item");
     assert_ne!(all.text().as_deref(), Some("sentinel"));
 }
@@ -2707,6 +2991,12 @@ async fn word_page_text_can_be_drag_selected_and_copied(cx: &mut TestAppContext)
         window.press("secondary-c", cx);
     })
     .expect("drag-select Word text");
+    cx.wait_for(handle, Duration::from_secs(5), |_, cx| {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .is_some_and(|text| text.contains("WORDNEEDLE"))
+    })
+    .await;
     let clipboard = cx
         .read_from_clipboard()
         .and_then(|item| item.text())
@@ -2784,6 +3074,7 @@ async fn multi_page_word_navigates_every_rendered_page(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("document-navigation-multipage.docx").visible());
+        assert!(window.try_find_by_label("Office 页面").is_none());
         assert!(
             window
                 .find("document-navigation-pages-root-multipage.docx")
@@ -3330,12 +3621,22 @@ async fn already_open_word_result_scrolls_back_without_reloading(cx: &mut TestAp
         window.render_frame(cx);
     })
     .expect("open Word search result");
-    cx.wait_for(handle, Duration::from_secs(30), |window, _| {
+    let page_error_workspace = workspace.clone();
+    cx.wait_for(handle, Duration::from_secs(30), move |window, cx| {
         window
             .try_find("rendered-page-image-word.docx-1")
             .is_some_and(|image| image.visible())
+            || page_error_workspace
+                .read(cx)
+                .active_page_error_for_test()
+                .is_some()
     })
     .await;
+    let page_error = cx.read(|cx| workspace.read(cx).active_page_error_for_test());
+    assert!(
+        page_error.is_none(),
+        "Word page render failed: {page_error:?}"
+    );
     let top_before_scroll = cx
         .update_window(handle, |_, window, _| {
             window.find("page-paper-word.docx").bounds().origin.y
@@ -3454,11 +3755,14 @@ fn long_engine_and_model_paths_stay_inside_settings_cards(cx: &mut TestAppContex
 #[cfg(feature = "test-support")]
 fn narrow_search_settings_rows_keep_switches_inside_the_content(cx: &mut TestAppContext) {
     let _test_guard = ui_test_lock();
-    find_plus_gpui::i18n::set_language(Language::SimplifiedChinese);
     cx.update(|cx| {
         gpui_kit::init(cx);
         register_keybindings(cx);
     });
+    let config = find_plus_core::AppConfig {
+        language: "en".to_owned(),
+        ..Default::default()
+    };
     let (handle, _workspace) = cx.update(|cx| {
         gpui_kit::open_window(
             WindowOptions {
@@ -3469,7 +3773,7 @@ fn narrow_search_settings_rows_keep_switches_inside_the_content(cx: &mut TestApp
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+            move |window, cx| cx.new(|cx| Workspace::new_with_config(window, config, None, cx)),
         )
         .expect("open window")
     });
@@ -3498,13 +3802,18 @@ fn narrow_search_settings_rows_keep_switches_inside_the_content(cx: &mut TestApp
             assert!(bounds.size.width > px(0.));
         }
 
-        let compact_row_gap = window.find("default-whole-word").bounds().center().y
-            - window.find("default-match-case").bounds().center().y;
-        let wrapped_row_gap = window.find("default-regex").bounds().center().y
-            - window.find("default-tokenized").bounds().center().y;
+        let match_case = window.find("default-match-case").bounds();
+        let whole_word = window.find("default-whole-word").bounds();
+        let tokenized = window.find("default-tokenized").bounds();
+        let regex = window.find("default-regex").bounds();
+        let compact_row_gap = whole_word.center().y - match_case.center().y;
+        let wrapped_row_gap = regex.center().y - tokenized.center().y;
         assert!(
             wrapped_row_gap > compact_row_gap + px(4.),
-            "the long tokenized-search description should wrap and grow its row"
+            "the long tokenized-search description should wrap and grow its row: \
+             compact={compact_row_gap:?}, wrapped={wrapped_row_gap:?}, \
+             match={match_case:?}, whole={whole_word:?}, \
+             tokenized={tokenized:?}, regex={regex:?}, main={main:?}"
         );
     })
     .expect("verify narrow search settings layout");

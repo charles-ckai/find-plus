@@ -26,6 +26,25 @@ pub struct RuntimeCapabilities {
 }
 
 impl RuntimeCapabilities {
+    /// Returns placeholder statuses while runtime probes run on a background thread.
+    pub fn pending() -> Self {
+        let pending = |name: &'static str, purpose: &str| EngineStatus {
+            name,
+            available: false,
+            version: None,
+            detail: format!("{purpose} (checking)"),
+        };
+        Self {
+            pdf_renderer: pending("PDFium", "PDF rendering and page metadata"),
+            office_converter: built_in_office_status(),
+            ocr: pending("Tesseract OCR", "image and scanned-page text recognition"),
+            media: pending("FFmpeg", "media probe, decode, subtitles, and keyframes"),
+            visual_model: pending("Visual embedding model", "visual similarity search"),
+            audio_model: pending("Audio embedding model", "audio similarity search"),
+            speech_model: pending("Speech recognition model", "audio transcription"),
+        }
+    }
+
     /// Detects capabilities without starting external engine processes.
     pub fn detect_local() -> Self {
         let tesseract = configured_executable("FIND_PLUS_TESSERACT", "tesseract");

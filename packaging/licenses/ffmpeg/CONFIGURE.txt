@@ -1,0 +1,7 @@
+FFmpeg configure line
+=====================
+
+The build-specific configure line is generated from the packaged binary's
+`ffmpeg -hide_banner -version` output while the runtime is prepared. This file
+is the fallback template used when a platform runtime does not generate its own
+build metadata.
