@@ -11,13 +11,13 @@
   xmlns:desktop10="http://schemas.microsoft.com/appx/manifest/desktop/windows10/10"
   IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5 desktop6 desktop10">
   <Identity
-    Name="FindPlus.Desktop"
-    Publisher="CN=FindPlus"
+    Name="squareandcircle.findplus"
+    Publisher="CN=D9B13FDD-E1E3-4D00-AE3C-07CA23C9BD06"
     Version="0.1.0.0"
     ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>find+</DisplayName>
-    <PublisherDisplayName>find+</PublisherDisplayName>
+    <DisplayName>find plus</DisplayName>
+    <PublisherDisplayName>square and circle</PublisherDisplayName>
     <Description>find+ local file search</Description>
     <Logo>Assets\StoreLogo.png</Logo>
     <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
@@ -47,7 +47,7 @@
       uap10:RuntimeBehavior="packagedClassicApp">
       <uap:VisualElements
         AppListEntry="default"
-        DisplayName="find+"
+        DisplayName="find plus"
         Description="find+ local file search"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"

@@ -287,17 +287,16 @@ foreach ($relativeArchive in @(
     }
 }
 
-$IdentityName = Get-EnvOrDefault "FIND_PLUS_STORE_PACKAGE_NAME" "FindPlus.Desktop"
+$IdentityName = Get-EnvOrDefault "FIND_PLUS_STORE_PACKAGE_NAME" "squareandcircle.findplus"
 if ($IdentityName -notmatch '^[A-Za-z0-9.-]{3,50}$') {
     throw "FIND_PLUS_STORE_PACKAGE_NAME must be 3-50 alphanumeric, period, or dash characters: $IdentityName"
 }
-$PublisherDefault = Get-EnvOrDefault "FIND_PLUS_WINDOWS_PUBLISHER" "CN=FindPlus"
-$Publisher = Get-EnvOrDefault "FIND_PLUS_STORE_PUBLISHER" $PublisherDefault
+$Publisher = Get-EnvOrDefault "FIND_PLUS_STORE_PUBLISHER" "CN=D9B13FDD-E1E3-4D00-AE3C-07CA23C9BD06"
 if ([string]::IsNullOrWhiteSpace($Publisher)) {
     throw "FIND_PLUS_STORE_PUBLISHER must match the Partner Center Identity/Publisher value"
 }
-$DisplayName = Get-EnvOrDefault "FIND_PLUS_STORE_DISPLAY_NAME" "find+"
-$PublisherDisplayName = Get-EnvOrDefault "FIND_PLUS_STORE_PUBLISHER_DISPLAY_NAME" $DisplayName
+$DisplayName = Get-EnvOrDefault "FIND_PLUS_STORE_DISPLAY_NAME" "find plus"
+$PublisherDisplayName = Get-EnvOrDefault "FIND_PLUS_STORE_PUBLISHER_DISPLAY_NAME" "square and circle"
 $Description = Get-EnvOrDefault "FIND_PLUS_STORE_DESCRIPTION" "find+ local file search"
 if ([string]::IsNullOrWhiteSpace($DisplayName) -or [string]::IsNullOrWhiteSpace($PublisherDisplayName)) {
     throw "Microsoft Store display names must not be empty"
@@ -421,6 +420,9 @@ if ($ValidatedManifest.SelectSingleNode("//*[local-name()='AllowExternalContent'
 }
 if ($ValidatedTarget.GetAttribute("MinVersion") -ne "10.0.19041.0") {
     throw "generated Store manifest has an invalid TargetDeviceFamily MinVersion"
+}
+if ($ValidatedTarget.GetAttribute("Name") -ne "Windows.Desktop") {
+    throw "generated Store manifest must target only Windows.Desktop"
 }
 if (-not $ValidatedManifest.SelectSingleNode(
     "/*[local-name()='Package']/*[local-name()='Capabilities']/*[local-name()='Capability' and @Name='runFullTrust']"
