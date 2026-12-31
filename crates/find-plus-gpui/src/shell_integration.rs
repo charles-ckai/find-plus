@@ -699,10 +699,9 @@ mod manifest_tests {
         assert!(WINDOWS_MANIFEST.contains(r#"Type="Directory\Background""#));
         assert!(WINDOWS_MANIFEST.contains("desktop10:ItemType Type=\"Drive\""));
         assert!(WINDOWS_MANIFEST.contains("Id=\"0000FindPlusFolder\""));
-        assert!(WINDOWS_MANIFEST.contains(
-            "<desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>"
-        ));
-        assert!(WINDOWS_MANIFEST.contains("Name=\"unvirtualizedResources\""));
+        assert!(WINDOWS_MANIFEST.contains("Name=\"runFullTrust\""));
+        assert!(!WINDOWS_MANIFEST.contains("RegistryWriteVirtualization"));
+        assert!(!WINDOWS_MANIFEST.contains("unvirtualizedResources"));
     }
 
     #[test]
@@ -717,9 +716,8 @@ mod manifest_tests {
         assert!(STORE_MANIFEST.contains("63C58E48-6D45-49A7-9B4F-39D76C75C2A1"));
         assert!(STORE_MANIFEST.contains(r#"Type="Directory\Background""#));
         assert!(STORE_MANIFEST.contains("Id=\"0000FindPlusFolder\""));
-        assert!(STORE_MANIFEST.contains(
-            "<desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>"
-        ));
-        assert!(STORE_MANIFEST.contains("Name=\"unvirtualizedResources\""));
+        assert!(STORE_MANIFEST.contains("Name=\"runFullTrust\""));
+        assert!(!STORE_MANIFEST.contains("RegistryWriteVirtualization"));
+        assert!(!STORE_MANIFEST.contains("unvirtualizedResources"));
     }
 }

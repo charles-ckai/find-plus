@@ -7,9 +7,8 @@
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:desktop10="http://schemas.microsoft.com/appx/manifest/desktop/windows10/10"
-  IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5 desktop6 desktop10">
+  IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5 desktop10">
   <Identity
     Name="squareandcircle.findplus"
     Publisher="CN=D9B13FDD-E1E3-4D00-AE3C-07CA23C9BD06"
@@ -20,7 +19,6 @@
     <PublisherDisplayName>square and circle</PublisherDisplayName>
     <Description>find+ local file search</Description>
     <Logo>Assets\StoreLogo.png</Logo>
-    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
   </Properties>
   <Resources>
     <Resource Language="zh-CN" />
@@ -37,7 +35,6 @@
   </Dependencies>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
   <Applications>
     <Application

@@ -92,7 +92,7 @@ find+ 不会使用你的文件、查询词或识别结果来训练模型、建�
 
 find+ 使用当前用户权限读取文件，不要求管理员权限。本地数据使用操作系统的文件权限保存。如果索引内容属于敏感信息，请启用设备访问控制和磁盘加密。
 
-find+ 项目不会将应用数据传输到服务器。用于模型下载或外部链接的第三方主机可能按照其自身政策，在其他司法管辖区处理网络请求。Microsoft Store 版本声明 `runFullTrust` 受限功能，用于运行本地 OCR、媒体处理和索引。它还声明 `unvirtualizedResources` 并关闭 HKCU 写入虚拟化，以便应用注册并清理当前用户的文件浏览器集成。这些声明用于支持本声明所述的本地功能。
+find+ 项目不会将应用数据传输到服务器。用于模型下载或外部链接的第三方主机可能按照其自身政策，在其他司法管辖区处理网络请求。Microsoft Store 版本声明 `runFullTrust` 受限功能，用于运行本地 OCR、媒体处理和索引。文件浏览器集成由包清单和当前用户配置目录提供，不声明 `unvirtualizedResources`，也不关闭 HKCU 写入虚拟化。
 
 ### 儿童隐私
 
@@ -204,7 +204,7 @@ find+ 不會使用你的檔案、搜尋詞或辨識結果來訓練模型、建�
 
 find+ 使用目前使用者權限讀取檔案，不要求系統管理員權限。本機資料依作業系統的檔案權限儲存。如果索引內容屬於敏感資訊，請啟用裝置存取控制和磁碟加密。
 
-find+ 專案不會將應用程式資料傳輸到伺服器。用於模型下載或外部連結的第三方主機可能依其自身政策，在其他司法管轄區處理網路要求。Microsoft Store 版本宣告 `runFullTrust` 受限功能，用於執行本機 OCR、媒體處理和索引。它還宣告 `unvirtualizedResources` 並關閉 HKCU 寫入虛擬化，以便應用程式註冊並清理目前使用者的檔案瀏覽器整合。這些宣告用於支援本聲明所述的本機功能。
+find+ 專案不會將應用程式資料傳輸到伺服器。用於模型下載或外部連結的第三方主機可能依其自身政策，在其他司法管轄區處理網路要求。Microsoft Store 版本宣告 `runFullTrust` 受限功能，用於執行本機 OCR、媒體處理和索引。檔案瀏覽器整合由套件資訊清單和目前使用者的設定目錄提供，不宣告 `unvirtualizedResources`，也不關閉 HKCU 寫入虛擬化。
 
 ### 兒童隱私
 
@@ -316,7 +316,7 @@ Because the project does not hold account data or server-side copies of your app
 
 find+ reads files with your current user permissions and does not require administrator privileges. Local data is stored using the operating system's file permissions. If indexed content is sensitive, use device access controls and disk encryption.
 
-The find+ project does not transfer application data to a server. Third-party hosts used for model downloads or external links may process network requests in other jurisdictions under their own policies. Microsoft Store packages declare the `runFullTrust` restricted capability for local OCR, media processing, and indexing. They also declare `unvirtualizedResources` and disable HKCU write virtualization so the application can register and remove its current-user file-browser integration cleanly. These declarations support the local functions described in this statement.
+The find+ project does not transfer application data to a server. Third-party hosts used for model downloads or external links may process network requests in other jurisdictions under their own policies. Microsoft Store packages declare the `runFullTrust` restricted capability for local OCR, media processing, and indexing. File-browser integration uses the package manifest and current-user state files; the Store package does not declare `unvirtualizedResources` or disable HKCU write virtualization.
 
 ### Children's privacy
 
@@ -428,7 +428,7 @@ Como el proyecto no mantiene cuentas ni copias en servidores de tus datos de la 
 
 find+ lee archivos con los permisos de tu usuario actual y no requiere privilegios de administrador. Los datos locales se guardan con los permisos de archivos del sistema operativo. Si tu contenido indexado es sensible, utiliza controles de acceso del dispositivo y cifrado de disco.
 
-El proyecto find+ no transfiere datos de la aplicación a un servidor. Los hosts de terceros usados para descargas de modelos o enlaces externos pueden procesar solicitudes de red en otras jurisdicciones conforme a sus propias políticas. Los paquetes de Microsoft Store declaran la funcionalidad restringida `runFullTrust` para OCR, procesamiento multimedia e indexación local. También declaran `unvirtualizedResources` y desactivan la virtualización de escritura de HKCU para que la aplicación pueda registrar y quitar limpiamente su integración con el explorador de archivos del usuario actual. Estas declaraciones respaldan las funciones locales descritas en esta declaración.
+El proyecto find+ no transfiere datos de la aplicación a un servidor. Los hosts de terceros usados para descargas de modelos o enlaces externos pueden procesar solicitudes de red en otras jurisdicciones conforme a sus propias políticas. Los paquetes de Microsoft Store declaran la funcionalidad restringida `runFullTrust` para OCR, procesamiento multimedia e indexación local. La integración con el explorador de archivos usa el manifiesto del paquete y archivos de estado del usuario actual; el paquete de Store no declara `unvirtualizedResources` ni desactiva la virtualización de escritura de HKCU.
 
 ### Privacidad de menores
 
@@ -540,7 +540,7 @@ find+ は、ユーザーのファイル、クエリ、認識結果をモデル�
 
 find+ は現在のユーザー権限でファイルを読み取り、管理者権限を必要としません。ローカル データはオペレーティング システムのファイル権限で保存されます。インデックス作成対象の内容が機密である場合は、デバイスのアクセス制御とディスク暗号化を使用してください。
 
-find+ プロジェクトはアプリケーション データをサーバーへ転送しません。モデルのダウンロードや外部リンクに使用される第三者のホストは、独自のポリシーに従って別の法域でネットワーク リクエストを処理する場合があります。Microsoft Store パッケージは、ローカル OCR、メディア処理、インデックス作成のために制限付き機能 `runFullTrust` を宣言します。また、現在のユーザーのファイル ブラウザー統合を適切に登録および削除できるように、`unvirtualizedResources` を宣言し、HKCU の書き込み仮想化を無効にします。これらの宣言は、本ステートメントで説明するローカル機能をサポートします。
+find+ プロジェクトはアプリケーション データをサーバーへ転送しません。モデルのダウンロードや外部リンクに使用される第三者のホストは、独自のポリシーに従って別の法域でネットワーク リクエストを処理する場合があります。Microsoft Store パッケージは、ローカル OCR、メディア処理、インデックス作成のために制限付き機能 `runFullTrust` を宣言します。ファイル ブラウザー統合はパッケージ マニフェストと現在のユーザーの状態ファイルを使用し、Store パッケージは `unvirtualizedResources` を宣言せず、HKCU の書き込み仮想化も無効にしません。
 
 ### 子どものプライバシー
 

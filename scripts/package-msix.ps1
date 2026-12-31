@@ -429,15 +429,15 @@ if (-not $ValidatedManifest.SelectSingleNode(
 )) {
     throw "generated Store manifest is missing the runFullTrust capability"
 }
-if (-not $ValidatedManifest.SelectSingleNode(
+if ($ValidatedManifest.SelectSingleNode(
     "/*[local-name()='Package']/*[local-name()='Capabilities']/*[local-name()='Capability' and @Name='unvirtualizedResources']"
 )) {
-    throw "generated Store manifest is missing the unvirtualizedResources capability"
+    throw "generated Store manifest must not request unvirtualizedResources"
 }
-if (-not $ValidatedManifest.SelectSingleNode(
-    "/*[local-name()='Package']/*[local-name()='Properties']/*[local-name()='RegistryWriteVirtualization' and text()='disabled']"
+if ($ValidatedManifest.SelectSingleNode(
+    "/*[local-name()='Package']/*[local-name()='Properties']/*[local-name()='RegistryWriteVirtualization']"
 )) {
-    throw "generated Store manifest must disable HKCU write virtualization for legacy menu cleanup"
+    throw "generated Store manifest must not disable registry write virtualization"
 }
 if (-not $ValidatedManifest.SelectSingleNode(
     "//*[local-name()='Verb' and @Id='0000FindPlusFolder']"

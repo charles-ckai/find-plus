@@ -147,7 +147,7 @@ FIND_PLUS_STORE_DESCRIPTION
 FIND_PLUS_STORE_VERSION
 ```
 
-`Identity/Name`, `Identity/Publisher`, and `Properties/PublisherDisplayName` must match the Partner Center app identity page character for character. If unset, the script uses `squareandcircle.findplus`, `CN=D9B13FDD-E1E3-4D00-AE3C-07CA23C9BD06`, and `square and circle` as local development defaults. This product's publisher display name is `square and circle`. `Package/Properties/DisplayName` and the application display name must use the reserved name `find plus`, not the branding `find+`. The Store package only declares the `Windows.Desktop` device family. In Partner Center, select Windows 10/11 Desktop and uncheck Xbox; if market groups are used, upload the rebuilt package to every group. By default, the package version uses the first three segments of the release tag and appends `.0`. Microsoft Store requires a first segment greater than `0` and a fourth segment of `0` at build time. Tags such as `0.x` or non-numeric tags therefore require an explicit `FIND_PLUS_STORE_VERSION`. The full package declares `unvirtualizedResources` and disables HKCU write virtualization to clean up legacy `HKCU\Software\Classes` static menu registrations. Partner Center submissions must explain this restricted capability. Partner Center submission also requires a privacy policy and a desktop-app purpose description for the `runFullTrust` restricted capability. Windows CI needs Windows SDK 10.0.22621 or newer with `MakeAppx.exe`. For a local portable package only, pass `-SkipMsix` to `package-release.ps1`.
+`Identity/Name`, `Identity/Publisher`, and `Properties/PublisherDisplayName` must match the Partner Center app identity page character for character. If unset, the script uses `squareandcircle.findplus`, `CN=D9B13FDD-E1E3-4D00-AE3C-07CA23C9BD06`, and `square and circle` as local development defaults. This product's publisher display name is `square and circle`. `Package/Properties/DisplayName` and the application display name must use the reserved name `find plus`, not the branding `find+`. The Store package only declares the `Windows.Desktop` device family. In Partner Center, select Windows 10/11 Desktop and uncheck Xbox; if market groups are used, upload the rebuilt package to every group. By default, the package version uses the first three segments of the release tag and appends `.0`. Microsoft Store requires a first segment greater than `0` and a fourth segment of `0` at build time. Tags such as `0.x` or non-numeric tags therefore require an explicit `FIND_PLUS_STORE_VERSION`. The Store package declares only `runFullTrust`; file-browser integration uses the package manifest and current-user state files, so `unvirtualizedResources` is not requested. Partner Center submission requires a privacy policy and a desktop-app purpose description for the `runFullTrust` restricted capability. Windows CI needs Windows SDK 10.0.22621 or newer with `MakeAppx.exe`. For a local portable package only, pass `-SkipMsix` to `package-release.ps1`.
 
 ### Local runtime
 
@@ -387,9 +387,10 @@ Windows 10/11 Desktop，并取消勾选 Xbox；如果使用市场组，每个市
 `find plus`，不能填写品牌名 `find+`。包版本默认取发布
 标签的前三段并补 `.0`；Microsoft Store 要求首段大于 `0` 且构建时第四段为 `0`，
 因此 `0.x` 或非数字标签需通过 `FIND_PLUS_STORE_VERSION` 显式指定。
-完整包声明 `unvirtualizedResources` 并关闭 HKCU 写入虚拟化，用于清理旧版残留的
-`HKCU\Software\Classes` 静态菜单注册；提交 Partner Center 时需说明该受限能力用途。
-Partner Center 提交仍需提供隐私政策，并为 `runFullTrust` 受限能力填写桌面应用用途说明。
+Store 包只声明 `runFullTrust`；文件浏览器集成由包清单和当前用户状态文件提供，不再
+申请 `unvirtualizedResources`，也不关闭 HKCU 写入虚拟化。旧版便携安装的 HKCU 清理
+仅在便携版运行时执行。Partner Center 提交仍需提供隐私政策，并为 `runFullTrust`
+受限能力填写桌面应用用途说明。
 Windows CI 需要包含 `MakeAppx.exe` 的 Windows SDK 10.0.22621 或更新版本；本地只需
 打便携包时可给 `package-release.ps1` 传入 `-SkipMsix`。
 

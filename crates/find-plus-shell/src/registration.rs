@@ -55,21 +55,22 @@ fn shell_package_fingerprint(executable: &Path) -> Option<String> {
 
 /// Registers the folder context-menu entries for the current user.
 pub fn install(executable: &Path, label: &str, description: &str) -> Result<(), String> {
-    // Older builds registered an in-proc COM handler here. Removing it prevents
-    // a stale per-user CLSID from shadowing the package COM server.
-    delete_registry_tree(CONTEXT_MENU_CLSID_KEY)?;
     let previous_location = read_shell_state("package-location");
     let previous_fingerprint = read_shell_state("package-fingerprint");
     let package_fingerprint = shell_package_fingerprint(executable).unwrap_or_default();
     write_shared_shell_state(executable, label, description, true, &package_fingerprint)?;
 
     if has_package_identity() {
-        let _ = write_registry_metadata(executable, label, description);
-        let _ = remove_classic_commands();
+        // Packaged apps register context-menu verbs through the package
+        // manifest. The COM server reads this shared user state, so the app
+        // does not need unvirtualized HKCU registry access.
         notify_shell_changed();
         return Ok(());
     }
 
+    // Older portable builds registered an in-proc COM handler here. Removing
+    // it prevents a stale per-user CLSID from shadowing a package COM server.
+    delete_registry_tree(CONTEXT_MENU_CLSID_KEY)?;
     if activate_sparse_package(
         executable,
         previous_location.as_deref(),
@@ -89,6 +90,10 @@ pub fn install(executable: &Path, label: &str, description: &str) -> Result<(), 
 /// Removes all per-user folder context-menu registrations for find+.
 pub fn uninstall() -> Result<(), String> {
     let mut first_error = write_shared_enabled(false).err();
+    if has_package_identity() {
+        notify_shell_changed();
+        return first_error.map_or(Ok(()), Err);
+    }
     for key in [CONTEXT_MENU_CONFIG_KEY, CONTEXT_MENU_CLSID_KEY]
         .into_iter()
         .chain(CONTEXT_MENU_VERBS.into_iter().map(|(verb, _)| verb))

@@ -7,9 +7,8 @@
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
-  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:desktop10="http://schemas.microsoft.com/appx/manifest/desktop/windows10/10"
-  IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5 desktop6 desktop10">
+  IgnorableNamespaces="uap uap10 rescap com desktop4 desktop5 desktop10">
   <Identity
     Name="FindPlus.Desktop.Shell"
     Publisher="CN=FindPlus"
@@ -20,7 +19,6 @@
     <PublisherDisplayName>find+</PublisherDisplayName>
     <Logo>Assets\Square44x44Logo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
-    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
   </Properties>
   <Resources>
     <Resource Language="zh-CN" />
@@ -34,7 +32,6 @@
   </Dependencies>
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
-    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
   <Applications>
     <Application
